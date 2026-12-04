@@ -1,6 +1,7 @@
 """`data-validation-api` service package."""
 
 from .api import ValidationIssue, ValidationResult, validate_csv_rows
+from .workbooks import InvalidWorkbookError, validate_workbooks
 from .submission_service import (
     CreateSubmissionRequest,
     EditSubmissionRequest,
@@ -143,5 +144,7 @@ __all__ = [
     "ValidationResult",
     "ValidationRunApi",
     "ValidationServiceApi",
+    "InvalidWorkbookError",
     "validate_csv_rows",
+    "validate_workbooks",
 ]

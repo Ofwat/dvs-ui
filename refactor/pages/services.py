@@ -14,8 +14,7 @@ def build_services_content():
                 children=[
                     html.H3("Services catalog", className="govuk-heading-m"),
                     html.P(
-                        "The Data Validation Service accepts an XLSX file and runs Ocean schema checks "
-                        "before your dashboards go live.",
+                        "Use the Data Validation Service to check a final XLSX workbook against its template.",
                         className="govuk-body",
                     ),
                 ],

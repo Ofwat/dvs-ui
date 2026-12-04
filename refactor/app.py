@@ -1,5 +1,3 @@
-import base64
-import tempfile
 from pathlib import Path
 import sys
 
@@ -10,15 +8,14 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 import dash
-from dash import Input, Output, State, MATCH, dcc, dash_table, html
-from dash.exceptions import PreventUpdate
+from dash import Input, Output, dcc, html
 
 from components.service_navigation import build_service_navigation
 from components.header import build_auth_widget, build_header
 from components.footer import build_footer
 from components.phase import build_phase
 from pages import DEFAULT_PAGE, get_navigation_pages, get_page_by_path
-from pages.data_validation_service import register_online_mode_callbacks
+from pages.data_validation_service import register_workbook_validation_callbacks
 from pages.dimension_loader_service import register_dimension_loader_callbacks
 from pages.interim_solution_service import register_interim_solution_callbacks
 from online_auth import check_token_access, clear_authentication_state, get_current_auth_identity
@@ -68,7 +65,7 @@ app.layout = html.Div(
     ],
 )
 
-register_online_mode_callbacks(app)
+register_workbook_validation_callbacks(app)
 register_dimension_loader_callbacks(app)
 register_interim_solution_callbacks(app)
 
@@ -119,89 +116,6 @@ def render_page(pathname: str | None, search: str | None):
         page["masthead"],
         page["content"],
     )
-
-
-def save_upload_content(upload_data: dict | None) -> Path | None:
-    if not upload_data or "contents" not in upload_data:
-        return None
-    contents = upload_data["contents"]
-    if not contents:
-        return None
-
-    _, b64 = contents.split(",", 1)
-    decoded = base64.b64decode(b64)
-    temp_dir = Path(tempfile.gettempdir()) / "dqchecks-uploads"
-    temp_dir.mkdir(parents=True, exist_ok=True)
-    filename = Path(upload_data.get("filename", "upload.xlsx")).name
-    role = upload_data.get("role", "uploaded")
-    service_index = upload_data.get("service_index", "service").strip("/").replace("/", "_")
-    dest = temp_dir / f"{service_index}_{role}_{filename}"
-    dest.write_bytes(decoded)
-    return dest
-
-
-def df_to_table(df):
-    if df.empty:
-        return html.P("No issues found", className="govuk-body")
-
-    return dash_table.DataTable(
-        data=df.to_dict("records"),
-        columns=[{"name": col, "id": col} for col in df.columns],
-        sort_action="native",
-        filter_action="native",
-        page_action="none",
-        style_table={"overflowX": "auto"},
-        style_cell={"textAlign": "left", "minWidth": "120px", "whiteSpace": "normal"},
-        style_header={"fontWeight": "bold"},
-    )
-
-
-@app.callback(
-    Output({"type": "service-upload-filename", "index": MATCH, "role": MATCH}, "children"),
-    Output({"type": "service-upload-store", "index": MATCH, "role": MATCH}, "data"),
-    Input({"type": "service-detail-upload", "index": MATCH, "role": MATCH}, "contents"),
-    State({"type": "service-detail-upload", "index": MATCH, "role": MATCH}, "filename"),
-    State({"type": "service-detail-upload", "index": MATCH, "role": MATCH}, "id"),
-    prevent_initial_call=True,
-)
-def update_upload_status(contents: str | None, filename: str | None, upload_id: dict | None):
-    if not contents or not upload_id:
-        raise PreventUpdate
-
-    filename_text = filename or "Unnamed file"
-    return (
-        filename_text,
-        {
-            "contents": contents,
-            "filename": filename_text,
-            "service_index": upload_id.get("index"),
-            "role": upload_id.get("role"),
-        },
-    )
-
-
-@app.callback(
-    Output({"type": "union-table", "index": MATCH}, "children"),
-    Input({"type": "service-upload-store", "index": MATCH, "role": "template"}, "data"),
-    Input({"type": "service-upload-store", "index": MATCH, "role": "final"}, "data"),
-)
-def update_union_table(template_data, final_data):
-    if not template_data or not final_data:
-        raise PreventUpdate
-
-    # Defer the workbook-validation stack until the offline upload flow actually needs it.
-    from example_dqchecks import perform_checks
-
-    template_path = save_upload_content(template_data)
-    final_path = save_upload_content(final_data)
-    if not template_path or not final_path:
-        raise PreventUpdate
-
-    union_df = perform_checks(template_path, final_path)
-    return df_to_table(union_df)
-
-
-
 
 if __name__ == "__main__":
     app.run(debug=True)

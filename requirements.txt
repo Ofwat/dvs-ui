@@ -5,4 +5,5 @@ dash_svg
 questionary
 azure-identity
 azure-core
-
+openpyxl~=3.1.5
+pandas

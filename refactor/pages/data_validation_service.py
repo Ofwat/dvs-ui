@@ -1,10 +1,13 @@
+from base64 import b64decode
+from io import BytesIO
 import json
 
 import dash
-from dash import ALL, Input, MATCH, Output, State, dcc, html
+from dash import ALL, Input, MATCH, Output, State, dash_table, dcc, html
 from dash.exceptions import PreventUpdate
 
 from components.service_upload import build_service_upload_block
+from refactor.services.data_validation_api import InvalidWorkbookError, validate_workbooks
 from online_auth import (
     check_token_access,
     download_sharepoint_item,
@@ -22,44 +25,19 @@ SERVICE_DETAIL_PAGES = [
     {
         "label": "Data Validation Service",
         "path": "/services/data-validation",
-        "summary": "Validate datasets against GOV.UK Ocean schemas before publishing.",
-        "description": (
-            "Data Validation Service ensures every data file matches expected column structures "
-            "and formatting rules so dashboards stay consistent."
-        ),
+        "summary": "Check a final workbook against its template.",
+        "description": "Upload two XLSX files to check the final workbook.",
         "highlights": [
-            "Checks required columns, date formats, and numeric ranges.",
-            "Provides inline corrections or warnings for schema breaches.",
-            "Signals success only when an XLSX file passes all validation steps.",
+            "Compares worksheets, dimensions, and formulas.",
+            "Checks for formula errors and primary key issues.",
         ],
         "modes": [
             {
                 "slug": "offline",
-                "label": "Offline mode",
-                "summary": "Run validation locally before exposing data externally.",
-                "description": (
-                    "Upload a workbook once, share only the report, and keep "
-                    "sensitive data inside your secure network."
-                ),
-                "steps": [
-                    "Download the GOV.UK Ocean template.",
-                    "Run the validation script inside your network.",
-                    "Publish the clean report to the dashboard.",
-                ],
-            },
-            {
-                "slug": "online",
-                "label": "Online mode",
-                "summary": "Stream uploads through the hosted validation API.",
-                "description": (
-                    "Send workbooks to our secure cloud service for real-time checks "
-                    "and get instant feedback."
-                ),
-                "steps": [
-                    "Connect your data source via the secure API.",
-                    "Upload workbooks through the dashboard.",
-                    "Review validation results in seconds.",
-                ],
+                "label": "File uploads",
+                "summary": "Run workbook checks locally.",
+                "description": "Choose a template workbook and a final workbook.",
+                "steps": [],
             },
         ],
     }
@@ -78,7 +56,7 @@ def _mode_card(service: dict, mode: dict):
                 children=[html.Li(step, className="govuk-body") for step in mode.get("steps", [])],
             ),
             dcc.Link(
-                "Explore this mode",
+                "Upload workbooks",
                 href=f"{service['path']}/{mode['slug']}",
                 className="govuk-button govuk-button--secondary govuk-!-margin-top-3",
             ),
@@ -118,8 +96,6 @@ def build_offline_mode_app(service: dict):
     final_upload = {"type": "service-detail-upload", "index": service["path"], "role": "final"}
     template_filename = {"type": "service-upload-filename", "index": service["path"], "role": "template"}
     final_filename = {"type": "service-upload-filename", "index": service["path"], "role": "final"}
-    template_store = {"type": "service-upload-store", "index": service["path"], "role": "template"}
-    final_store = {"type": "service-upload-store", "index": service["path"], "role": "final"}
     table_output = {"type": "union-table", "index": service["path"]}
 
     return html.Div(
@@ -128,7 +104,6 @@ def build_offline_mode_app(service: dict):
             html.Div(
                 className="govuk-grid-column-full",
                 children=[
-                    html.H2(service["label"], className="govuk-heading-l"),
                     html.Div(
                         className="govuk-grid-row",
                         children=[
@@ -136,14 +111,12 @@ def build_offline_mode_app(service: dict):
                                 className="govuk-grid-column-one-half",
                                 children=[
                                     build_service_upload_block("Upload template", template_upload, template_filename),
-                                    dcc.Store(id=template_store),
                                 ],
                             ),
                             html.Div(
                                 className="govuk-grid-column-one-half",
                                 children=[
                                     build_service_upload_block("Upload final workbook", final_upload, final_filename),
-                                    dcc.Store(id=final_store),
                                 ],
                             ),
                         ],
@@ -151,12 +124,71 @@ def build_offline_mode_app(service: dict):
                     dcc.Loading(
                         id={"type": "service-upload-loading", "index": service["path"]},
                         children=html.Div(id=table_output, className="govuk-!-margin-top-4"),
-                        type="dot",
+                        delay_show=250,
+                        custom_spinner=html.P(
+                            "Checking workbooks…",
+                            className="govuk-body govuk-!-margin-bottom-0",
+                            role="status",
+                        ),
+                        parent_style={"minHeight": "2rem"},
                     ),
                 ],
             )
         ],
     )
+
+
+def register_workbook_validation_callbacks(app):
+    @app.callback(
+        Output({"type": "service-upload-filename", "index": MATCH, "role": MATCH}, "children"),
+        Input({"type": "service-detail-upload", "index": MATCH, "role": MATCH}, "filename"),
+    )
+    def show_upload_filename(filename):
+        return filename or "No file chosen"
+
+    @app.callback(
+        Output({"type": "union-table", "index": MATCH}, "children"),
+        Input({"type": "service-detail-upload", "index": MATCH, "role": "template"}, "contents"),
+        Input({"type": "service-detail-upload", "index": MATCH, "role": "final"}, "contents"),
+    )
+    def validate_uploaded_workbooks(template_contents, final_contents):
+        if not template_contents or not final_contents:
+            return None
+
+        try:
+            with (
+                _decode_workbook_upload(template_contents, "template") as template,
+                _decode_workbook_upload(final_contents, "final") as final,
+            ):
+                issues = validate_workbooks(template, final)
+        except InvalidWorkbookError as exc:
+            return html.P(str(exc), className="govuk-error-message", role="alert")
+
+        if issues.empty:
+            return html.P("No issues found", className="govuk-body", role="status")
+
+        return dash_table.DataTable(
+            data=issues.astype(object).where(issues.notna(), None).to_dict("records"),
+            columns=[{"name": column, "id": column} for column in issues.columns],
+            sort_action="native",
+            filter_action="native",
+            page_action="none",
+            style_table={"overflowX": "auto"},
+            style_cell={"textAlign": "left", "minWidth": "120px", "whiteSpace": "normal"},
+            style_header={"fontWeight": "bold"},
+        )
+
+
+def _decode_workbook_upload(contents: str, label: str) -> BytesIO:
+    try:
+        _, separator, encoded = contents.partition(",")
+        if not separator or not encoded:
+            raise ValueError("Missing upload data")
+        return BytesIO(b64decode(encoded, validate=True))
+    except ValueError as exc:
+        raise InvalidWorkbookError(
+            f"The {label} workbook could not be read. Choose a valid XLSX file."
+        ) from exc
 
 
 def _build_online_mode_panel_children(service: dict, mode: dict, force_auth: bool = False):
