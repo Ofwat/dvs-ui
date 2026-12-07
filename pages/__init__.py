@@ -108,6 +108,7 @@ def _build_page_payload(definition: dict) -> dict:
         "path": definition["path"],
         "content": definition["content"](),
         "masthead": masthead_children,
+        "nav": definition.get("nav", False),
         "nav_class": definition.get("nav_class", "govuk-service-navigation"),
         "show_phase": definition.get("show_phase", False),
     }

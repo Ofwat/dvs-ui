@@ -2,10 +2,15 @@ from dash import Dash, dcc, html
 import dash_svg as svg
 
 
-def build_start_button(text="Get started", address="#"):
+def build_start_button(text="Get started", address="#", *, inverse=False):
+    button_classes = (
+        "govuk-button govuk-!-margin-top-6 govuk-!-margin-bottom-6 govuk-button--start"
+    )
+    if inverse:
+        button_classes += " govuk-button--inverse"
     return dcc.Link(
         href=address,
-        className="govuk-button govuk-!-margin-top-6 govuk-!-margin-bottom-0 govuk-button--start",
+        className=button_classes,
         children=[
             html.Span(text),
             svg.Svg(

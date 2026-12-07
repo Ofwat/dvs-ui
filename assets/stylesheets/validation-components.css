@@ -2,6 +2,10 @@
   display: none;
 }
 
+.app-masthead .app-masthead__title {
+  color: #fff;
+}
+
 .app-link--destructive:link,
 .app-link--destructive:visited {
   color: #d4351c;

@@ -30,6 +30,7 @@ from components.validation_service import (
 
 
 FLOW_PREVIEW_PATH = "/flow-preview"
+FLOW_START_TARGET = f"{FLOW_PREVIEW_PATH}/find-submission-id"
 
 
 def _actions(*children):
@@ -58,7 +59,7 @@ def build_start_page():
                 "Validation Service",
                 hint="Check your Excel workbook against the validation rules for your submission.",
             ),
-            build_start_button("Start now", address=f"{FLOW_PREVIEW_PATH}/find-submission-id"),
+            build_start_button("Start now", address=FLOW_START_TARGET),
         ]
     )
 

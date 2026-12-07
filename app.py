@@ -49,8 +49,8 @@ app.server.config.update(
 )
 app.index_string = build_index_string()
 
-initial_nav_items = get_navigation_pages()
 initial_page = DEFAULT_PAGE
+initial_nav_items = get_navigation_pages() if initial_page.get("nav") else []
 
 app.layout = html.Div(
     className="refactor-app",
@@ -85,7 +85,15 @@ app.layout = html.Div(
             className="govuk-width-container",
             children=initial_page["content"],
         ),
-        html.Div(id="global-footer", children=build_footer()),
+        html.Div(
+            id="global-footer",
+            children=build_service_footer(
+                help_href=f"{FLOW_PREVIEW_PATH}/help",
+                report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                source_href="#source-code",
+                version=os.getenv("APP_VERSION", "1.0.0 (example)"),
+            ),
+        ),
     ],
 )
 
@@ -224,7 +232,7 @@ def render_page(pathname: str | None, search: str | None):
 
     page = get_page_by_path(pathname)
     nav_children = build_service_navigation(
-        get_navigation_pages(),
+        get_navigation_pages() if page.get("nav") else [],
         active_path=page["path"],
         class_name=page["nav_class"],
     )
@@ -234,7 +242,16 @@ def render_page(pathname: str | None, search: str | None):
         build_phase(),
         page["masthead"],
         page["content"],
-        build_footer(),
+        (
+            build_service_footer(
+                help_href=f"{FLOW_PREVIEW_PATH}/help",
+                report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                source_href="#source-code",
+                version=os.getenv("APP_VERSION", "1.0.0 (example)"),
+            )
+            if page["path"] == "/"
+            else build_footer()
+        ),
         {},
     )
 
