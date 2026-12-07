@@ -33,18 +33,7 @@
   function initialise() {
     enhanceFormGroups(document);
     updatePageTitle();
-    const updateDashTextInput = (event) => {
-      const control = event.target;
-      if (!(control instanceof HTMLInputElement)) return;
-      const group = control.closest("[data-govuk-text-input-state-id]");
-      const stateId = group?.dataset.govukTextInputStateId;
-      if (stateId && window.dash_clientside?.set_props) {
-        window.dash_clientside.set_props(stateId, { value: control.value });
-      }
-    };
-    document.addEventListener("input", updateDashTextInput);
     document.addEventListener("change", (event) => {
-      updateDashTextInput(event);
       const optionInput = event.target;
       if (optionInput instanceof HTMLInputElement) {
         const choiceGroup = optionInput.closest("[data-govuk-choice-state-id]");

@@ -29,7 +29,7 @@ def register_public_flow_callbacks(app):
         Output("url", "pathname"),
         Output("public-flow-context", "data"),
         Input("submit-public-submission-id", "n_clicks", allow_optional=True),
-        State("submission-id--dash-state", "value", allow_optional=True),
+        State("submission-id", "value", allow_optional=True),
         State("public-flow-context", "data"),
         prevent_initial_call=True,
     )

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from html import escape as escape_html
-
 from dash import dcc, html
 
 from .choices import build_govuk_choice_markup
@@ -72,43 +70,19 @@ def build_text_input(
     error_component = _error_message(error, element_id)
     if error_component:
         children.append(error_component)
-    visible_input_id = element_id
     input_classes = "govuk-input govuk-!-width-two-thirds" + (
         " govuk-input--error" if error else ""
     )
-    input_attributes = [
-        f'type="{escape_html(input_type, quote=True)}"',
-        f'id="{escape_html(visible_input_id, quote=True)}"',
-        f'class="{input_classes}"',
-    ]
-    if value is not None:
-        input_attributes.append(f'value="{escape_html(str(value), quote=True)}"')
-    if placeholder is not None:
-        input_attributes.append(f'placeholder="{escape_html(placeholder, quote=True)}"')
-    if required:
-        input_attributes.append("required")
-    if hint_id or error_id:
-        input_attributes.append(
-            f'aria-describedby="{escape_html(_described_by(hint_id, error_id), quote=True)}"'
+    children.append(
+        dcc.Input(
+            id=element_id,
+            type=input_type,
+            value=value,
+            placeholder=placeholder,
+            required=required,
+            className=input_classes,
         )
-    if error:
-        input_attributes.append('aria-invalid="true"')
-    visible_input = html.Div(
-        [
-            dcc.Markdown(
-                f'<input {" ".join(input_attributes)}>',
-                dangerously_allow_html=True,
-            ),
-            dcc.Input(
-                id=f"{element_id}--dash-state",
-                type=input_type,
-                value=value,
-                style={"display": "none"},
-            ),
-        ],
-        **{"data-govuk-text-input-state-id": f"{element_id}--dash-state"},
     )
-    children.append(visible_input)
     return html.Div(
         children,
         className="govuk-form-group" + (" govuk-form-group--error" if error else ""),

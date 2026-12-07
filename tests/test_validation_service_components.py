@@ -95,15 +95,15 @@ class ValidationServiceComponentTests(unittest.TestCase):
             hint="Enter the ID from your invitation.",
             error="Enter a valid submission ID.",
         )
-        label, hint, error, control = component.children
-        visible_input = control.children[0]
-        state = control.children[1]
+        label, hint, error, visible_input = component.children
         self.assertEqual(label.htmlFor, "submission-id")
-        self.assertIn('id="submission-id"', visible_input.children)
-        self.assertIn('class="govuk-input govuk-!-width-two-thirds govuk-input--error"', visible_input.children)
-        self.assertIn('aria-invalid="true"', visible_input.children)
-        self.assertEqual(state.id, "submission-id--dash-state")
-        self.assertIsInstance(state, dcc.Input)
+        self.assertEqual(visible_input.id, "submission-id")
+        self.assertEqual(
+            visible_input.className,
+            "govuk-input govuk-!-width-two-thirds govuk-input--error",
+        )
+        self.assertEqual(visible_input.type, "text")
+        self.assertEqual(visible_input.required, False)
         self.assertEqual(error.id, "submission-id-error")
         self.assertEqual(component.to_plotly_json()["props"]["data-hint-id"], "submission-id-hint")
         self.assertEqual(component.to_plotly_json()["props"]["data-error-id"], "submission-id-error")
