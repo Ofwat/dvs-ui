@@ -62,23 +62,28 @@ app.layout = html.Div(
             className="govuk-skip-link",
             **{"data-module": "govuk-skip-link"},
         ),
-        build_header(),
-        html.Div(
-            id="service-navigation-wrapper",
-            className=initial_page["nav_class"],
+        html.Header(
+            className="govuk-template__header",
             children=[
+                build_header(),
                 html.Div(
-                    id="service-navigation",
-                    children=build_service_navigation(
-                        initial_nav_items,
-                        active_path=initial_page["path"],
-                        class_name=initial_page["nav_class"],
-                        auth_widget=build_auth_widget(get_current_auth_identity()),
-                    ),
+                    id="service-navigation-wrapper",
+                    className=initial_page["nav_class"],
+                    children=[
+                        html.Div(
+                            id="service-navigation",
+                            children=build_service_navigation(
+                                initial_nav_items,
+                                active_path=initial_page["path"],
+                                class_name=initial_page["nav_class"],
+                                auth_widget=build_auth_widget(get_current_auth_identity()),
+                            ),
+                        ),
+                    ],
                 ),
+                html.Div(id="phase-banner-slot", children=build_phase()),
             ],
         ),
-        html.Div(id="phase-banner-slot", children=build_phase()),
         html.Div(id="masthead-slot", children=initial_page["masthead"]),
         html.Main(
             id="main-content",
