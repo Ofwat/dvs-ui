@@ -83,6 +83,21 @@ stateDiagram-v2
 8. **Reset data when switching submissions.** Do not carry the previous submission's company, template, upload, validation job or results into the next ID.
 9. **Errors must be accessible.** For form errors, provide a summary linked to the relevant field and an inline field error. Explain service errors in plain language and provide a safe next action.
 
+## Upload privacy and lifecycle requirements
+
+- **User files must never be visible to another user.** Treat this as a security invariant for uploads, templates selected for a user's submission, validation jobs, results and generated reports. A user may access only files and related records owned by their authenticated identity (or their server-side anonymous session, if anonymous access is supported).
+- **Enforce ownership on the server for every operation.** Store an owner or tenant identifier with each flow and file reference. Before reading, validating, retrying, listing, downloading or deleting anything, authorize the current identity against that owner. Apply the same check in background workers and report-generation/download routes. Never trust a browser-supplied owner ID, filename, path or flow ID as proof of access.
+- **Prevent insecure direct object references.** Random, hard-to-guess IDs reduce discovery but do not grant access. Requests using another user's flow, upload, job or report ID must be denied, including requests made by changing a URL, form value or API payload. Do not return whether another user's file or submission exists.
+- **Keep uploaded workbooks and generated reports in memory where practical.** Enforce a configured upload-size limit before parsing and avoid placing file contents in browser storage, URLs, logs, analytics or error messages.
+- **Use temporary storage only when a validator requires a filesystem path.** Use a unique private location per flow, retain it only until validation finishes, and remove it in a `finally`/cleanup path for success, failure, cancellation and timeout. Add a short-retention cleanup job for files left behind by process crashes. Storage must not be publicly browsable or shared by predictable filenames.
+- **Keep templates distinct from submitted workbooks.** Admin-configured templates may need durable storage; user-uploaded workbooks and generated reports should follow the shortest approved retention period. Authorize template downloads against the submission or company configuration as appropriate.
+- **Do not expose storage paths or listings to users.** Downloads must be authorized against the owning flow and use private, non-cacheable responses.
+- **Test isolation explicitly before production.** Automated tests must prove that a second user/session cannot list, read, validate, retry, download or delete the first user's upload, result or report, even when given its identifier. Also test that the owner can perform each permitted operation and that access is denied after logout or session expiry.
+
+### Current demo limitation
+
+The current demo does not implement authentication or server-side owner checks, so it is not a production-secure multi-user service. Its upload widgets keep selected file data in browser-side Dash state and send it to the server for validation; the demo does not persist uploaded files in a shared file store. Before enabling real users, move authoritative flow and file references server-side, establish a trusted user/session identity, and enforce the ownership checks above on every operation.
+
 ## Context owned by the flow
 
 The state machine should operate on an explicit context rather than scattered page variables:
@@ -121,6 +136,8 @@ Keep temporary upload data and job state on the server or in an appropriate dura
 The first interactive slice is deliberately a demo adapter. It provides one sample open submission (`aaaa-bbbb-cccc-1234`) and a downloadable example workbook. Its validator verifies that the uploaded file is an intact XLSX package; it does **not** run configured submission validation rules. The success screen states this explicitly. The repository and validator are injected ports so they can be replaced without changing the state machine or page components.
 
 The flow context is stored in browser session storage for this local demo. Before production use, move authoritative state and uploaded-file references to server-side storage, replace the sample repository and demo validator with configured service adapters, and add durable validation job handling.
+
+The current demo validator processes uploaded bytes in memory. The legacy offline checker now accepts workbook bytes and parses them through in-memory streams; the command-line interface can still pass local paths. Apply the same per-flow ownership and retention controls when replacing either adapter with the production validator.
 
 ## Decisions still needed before implementation
 

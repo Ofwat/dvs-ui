@@ -1,5 +1,4 @@
 import base64
-import tempfile
 from pathlib import Path
 import sys
 
@@ -289,7 +288,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
     )
 
 
-def save_upload_content(upload_data: dict | None) -> Path | None:
+def decode_upload_content(upload_data: dict | None) -> bytes | None:
     if not upload_data or "contents" not in upload_data:
         return None
     contents = upload_data["contents"]
@@ -297,15 +296,7 @@ def save_upload_content(upload_data: dict | None) -> Path | None:
         return None
 
     _, b64 = contents.split(",", 1)
-    decoded = base64.b64decode(b64)
-    temp_dir = Path(tempfile.gettempdir()) / "dqchecks-uploads"
-    temp_dir.mkdir(parents=True, exist_ok=True)
-    filename = Path(upload_data.get("filename", "upload.xlsx")).name
-    role = upload_data.get("role", "uploaded")
-    service_index = upload_data.get("service_index", "service").strip("/").replace("/", "_")
-    dest = temp_dir / f"{service_index}_{role}_{filename}"
-    dest.write_bytes(decoded)
-    return dest
+    return base64.b64decode(b64, validate=True)
 
 
 def df_to_table(df):
@@ -356,12 +347,12 @@ def update_union_table(template_data, final_data):
     # Defer the workbook-validation stack until the offline upload flow actually needs it.
     from example_dqchecks import perform_checks
 
-    template_path = save_upload_content(template_data)
-    final_path = save_upload_content(final_data)
-    if not template_path or not final_path:
+    template_bytes = decode_upload_content(template_data)
+    final_bytes = decode_upload_content(final_data)
+    if not template_bytes or not final_bytes:
         raise PreventUpdate
 
-    union_df = perform_checks(template_path, final_path)
+    union_df = perform_checks(template_bytes, final_bytes)
     return df_to_table(union_df)
 
 

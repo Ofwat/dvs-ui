@@ -25,7 +25,10 @@ def build_govuk_choice_markup(
         attributes = [
             f'class="govuk-{component}__input"',
             f'id="{escape_html(option_id, quote=True)}"',
-            f'name="{escape_html(state_id, quote=True)}"',
+            # Keep the visible native input group separate from Dash's hidden
+            # RadioItems/checkbox state inputs, which use the component ID as
+            # their own HTML name.
+            f'name="{escape_html(f"{state_id}--govuk-choice", quote=True)}"',
             f'type="{choice_type}"',
             f'value="{escape_html(value, quote=True)}"',
         ]

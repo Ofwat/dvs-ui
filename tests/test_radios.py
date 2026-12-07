@@ -50,6 +50,8 @@ class RadioGroupTests(unittest.TestCase):
         self.assertEqual(radios.to_plotly_json()["props"]["data-module"], "govuk-radios")
         self.assertIn('class="govuk-radios__input"', markup.children)
         self.assertIn('class="govuk-label govuk-radios__label"', markup.children)
+        self.assertIn('name="dimension-loader-environment--govuk-choice"', markup.children)
+        self.assertNotIn('name="dimension-loader-environment"', markup.children)
         self.assertIn('value="dev" checked', markup.children)
         self.assertEqual(state.id, "dimension-loader-environment")
         self.assertIsInstance(state, dcc.RadioItems)
