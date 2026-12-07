@@ -7,7 +7,7 @@ def build_phase(
     feedback_text: str = "give your feedback by email",
 ):
     return html.Div(
-        className="govuk-phase-banner govuk-width-container",
+        className="govuk-phase-banner govuk-width-container govuk-!-margin-bottom-4",
         children=[
             html.P(
                 className="govuk-phase-banner__content",
