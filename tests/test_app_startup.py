@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import importlib
+import sys
+import unittest
+from pathlib import Path
+
+
+class AppStartupTests(unittest.TestCase):
+    def test_app_import_does_not_load_example_dqchecks(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("example_dqchecks", None)
+            module = importlib.import_module("app")
+            self.assertIsNotNone(module)
+            self.assertNotIn("example_dqchecks", sys.modules)
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_app_layout_includes_footer(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            layout_text = str(module.app.layout)
+            self.assertIn("govuk-footer", layout_text)
+            self.assertIn("Crown copyright", layout_text)
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_app_layout_starts_with_alpha_phase_banner(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            layout_text = str(module.app.layout)
+            self.assertIn("govuk-phase-banner", layout_text)
+            self.assertIn("Alpha", layout_text)
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_home_page_shows_phase_banner(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            home_page = module.get_page_by_path("/")
+            self.assertTrue(home_page["show_phase"])
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_service_pages_show_phase_banner(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            self.assertTrue(module.get_page_by_path("/services/data-validation")["show_phase"])
+            self.assertTrue(module.get_page_by_path("/services/dimension-loader")["show_phase"])
+            self.assertTrue(module.get_page_by_path("/services/interim-solution")["show_phase"])
+            self.assertIn("govuk-phase-banner", str(module.render_page("/component-preview", None)[2]))
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_component_preview_is_available_without_creating_a_product_page(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            result = module.render_page("/component-preview", None)
+            self.assertEqual(result[6], {"display": "none"})
+            self.assertIn("Reusable components preview", str(result[4]))
+            self.assertIsNone(result[5])
+            self.assertEqual(module.get_page_by_path("/component-preview")["path"], "/")
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_mockup_preview_uses_shared_shell_and_has_static_screen_routes(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            index = module.render_page("/flow-preview", None)
+            admin = module.render_page("/flow-preview/edit-submission", None)
+            self.assertIn("Validation Service page preview", str(index[4]))
+            self.assertIn("app-service-footer__links", str(index[5]))
+            self.assertEqual(index[6], {})
+            self.assertIn("Ofwat administration", str(admin[3]))
+            self.assertIn("Manage submissions", str(admin[1]))
+            self.assertIn("Edit submission", str(admin[4]))
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+
+if __name__ == "__main__":
+    unittest.main()

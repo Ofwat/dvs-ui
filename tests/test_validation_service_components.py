@@ -1,0 +1,346 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from components.validation_service import (
+    build_action_group,
+    build_back_link,
+    build_checkbox_group,
+    build_error_summary,
+    build_file_upload,
+    build_destructive_link,
+    build_notification_banner,
+    build_page_heading,
+    build_page_section,
+    build_primary_button,
+    build_data_table,
+    build_progress_indicator,
+    build_select,
+    build_service_footer,
+    build_text_input,
+    build_textarea,
+    build_warning_button,
+    build_warning_text,
+)
+from components.component_preview import (
+    build_component_preview,
+    format_component_preview_state,
+)
+
+
+class ValidationServiceComponentTests(unittest.TestCase):
+    def test_page_heading_supports_intro_and_step_guidance(self):
+        component = build_page_heading(
+            "Add a submission",
+            intro="Step 1 of 4",
+            hint="Create a submission before adding companies.",
+        )
+        self.assertEqual(component.children[0].children, "Step 1 of 4")
+        self.assertEqual(component.children[1].children, "Add a submission")
+        self.assertIn("Create a submission", str(component.children[2].children))
+
+    def test_page_section_and_action_group_provide_shared_layout(self):
+        section = build_page_section("Company details", [])
+        actions = build_action_group([])
+        self.assertEqual(section.className, "govuk-!-margin-bottom-8")
+        self.assertEqual(section.children[0].children, "Company details")
+        self.assertEqual(actions.className, "app-action-group")
+
+    def test_preview_keeps_download_and_continue_in_shared_action_group(self):
+        preview = build_component_preview()
+        file_actions = next(
+            child for child in preview.children
+            if getattr(child, "id", None) == "component-preview-file-actions"
+        )
+        actions = file_actions.children[3]
+        self.assertEqual(actions.className, "app-action-group")
+        self.assertEqual(actions.children[0].children, "Download AFW_APR.xlsx")
+        self.assertEqual(actions.children[1].children, "Continue")
+
+    def test_preview_demonstrates_centrally_spaced_separate_action_groups(self):
+        preview = build_component_preview()
+        section = next(
+            child for child in preview.children
+            if getattr(child, "id", None) == "component-preview-action-spacing"
+        )
+        groups = [
+            child for child in section.children
+            if getattr(child, "className", None) == "app-action-group"
+        ]
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[0].id, "component-preview-action-group-one")
+        self.assertEqual(groups[1].id, "component-preview-action-group-two")
+        self.assertEqual(groups[0].children[0].children, "Continue")
+        self.assertEqual(groups[1].children[0].children, "Download AFW_APR.xlsx")
+        self.assertTrue(
+            any(
+                "Example page content" in str(child.children)
+                for child in section.children
+                if hasattr(child, "children")
+            )
+        )
+
+    def test_text_input_has_label_hint_and_associated_error(self):
+        component = build_text_input(
+            "submission-id",
+            "Submission ID",
+            hint="Enter the ID from your invitation.",
+            error="Enter a valid submission ID.",
+        )
+        label, hint, error, control = component.children
+        self.assertEqual(label.htmlFor, "submission-id")
+        self.assertEqual(control.id, "submission-id")
+        self.assertIn("govuk-input--error", control.className)
+        self.assertEqual(error.id, "submission-id-error")
+        self.assertEqual(component.to_plotly_json()["props"]["data-hint-id"], "submission-id-hint")
+        self.assertEqual(component.to_plotly_json()["props"]["data-error-id"], "submission-id-error")
+
+    def test_textarea_uses_labelled_govuk_control(self):
+        component = build_textarea("problem-detail", "What went wrong?")
+        self.assertEqual(component.children[0].htmlFor, "problem-detail")
+        self.assertEqual(component.children[-1].id, "problem-detail")
+        self.assertIn("govuk-textarea", component.children[-1].className)
+
+    def test_checkbox_group_preserves_multiple_selection_and_hint(self):
+        component = build_checkbox_group(
+            "Checks to run",
+            "checks",
+            [{"label": "Formula errors", "value": "formula-errors"}],
+            hint="Select all that apply.",
+        )
+        fieldset = component.children
+        checklist = fieldset.children[-1]
+        self.assertEqual(fieldset.children[0].children, "Checks to run")
+        self.assertEqual(checklist.className, "govuk-checkboxes")
+        self.assertIsNone(checklist.value)
+        self.assertEqual(checklist.options[0]["value"], "formula-errors")
+        self.assertEqual(fieldset.to_plotly_json()["props"]["aria-describedby"], "checks-hint")
+
+    def test_file_upload_exposes_file_types_and_upload_feedback_target(self):
+        component = build_file_upload(
+            "Workbook template",
+            {"type": "template-upload", "index": 1},
+            accept=".xlsx",
+            hint="Upload the workbook template for this company.",
+        )
+        upload_group = component.children[-1]
+        upload = upload_group.children
+        self.assertEqual(upload.accept, ".xlsx")
+        self.assertFalse(upload.multiple)
+        self.assertEqual(upload.id, {"type": "template-upload", "index": 1})
+        self.assertIn("govuk-file-upload", upload.className)
+        self.assertEqual(component.children[0].htmlFor, "template-upload-label-1-input")
+        self.assertEqual(upload_group.to_plotly_json()["props"]["data-file-input-id"], "template-upload-label-1-input")
+
+    def test_file_upload_can_show_an_existing_configured_filename(self):
+        component = build_file_upload(
+            "Excel template (.xlsx)",
+            "company-template",
+            current_filename="AFW_QD.xlsx",
+        )
+        self.assertEqual(component.children[1].children, "Current file: AFW_QD.xlsx")
+
+    def test_select_has_empty_prompt_and_selected_value(self):
+        component = build_select(
+            "submission-status",
+            "Status",
+            [{"label": "Open", "value": "open"}, {"label": "Closed", "value": "closed"}],
+            value="open",
+            placeholder="Choose a status",
+        )
+        select = component.children[-1]
+        self.assertEqual(select.className, "govuk-select")
+        self.assertEqual(select.children[0].value, "")
+        self.assertEqual(select.value, "open")
+        self.assertEqual(select.children[0].children, "Choose a status")
+
+    def test_error_summary_links_to_problem_control(self):
+        component = build_error_summary(
+            "There is a problem",
+            [{"message": "Enter a valid submission ID.", "field_id": "submission-id"}],
+        )
+        self.assertEqual(component.to_plotly_json()["props"]["data-module"], "govuk-error-summary")
+        self.assertEqual(component.children[0].role, "alert")
+        self.assertIn("#submission-id", str(component.to_plotly_json()))
+
+    def test_notification_banner_supports_success_and_failure_states(self):
+        success = build_notification_banner("Validation complete", "All checks passed.", kind="success")
+        failure = build_notification_banner("Your workbook needs changes", "123 issues found.", kind="failure")
+        self.assertIn("govuk-notification-banner--success", success.className)
+        self.assertEqual(failure.className, "govuk-notification-banner")
+
+    def test_progress_uses_a_clamped_native_progress_value(self):
+        component = build_progress_indicator("Checking workbook", value=120, maximum=100)
+        progress = component.children[1]
+        self.assertEqual(progress.value, "100")
+        self.assertEqual(progress.max, 100)
+
+    def test_results_table_has_caption_and_rejects_misaligned_rows(self):
+        region = build_data_table(["Sheet", "Cell"], [["Inputs", "A1"]], caption="Issues found")
+        self.assertEqual(region.className, "app-table-scroll")
+        self.assertEqual(region.role, "region")
+        self.assertEqual(region.tabIndex, 0)
+        self.assertEqual(region.to_plotly_json()["props"]["aria-label"], "Issues found")
+        table = region.children
+        self.assertEqual(table.children[0].children, "Issues found")
+        self.assertEqual(table.children[1].className, "govuk-table__head")
+        self.assertEqual(table.children[1].children.children[0].className, "govuk-table__header")
+        self.assertEqual(table.children[2].children[0].children[0].className, "govuk-table__cell")
+        with self.assertRaises(ValueError):
+            build_data_table(["Sheet", "Cell"], [["Inputs"]], caption="Issues found")
+
+    def test_status_tags_use_govuk_colour_tokens(self):
+        from components.validation_service import build_status_tag
+
+        self.assertEqual(build_status_tag("Open", status="open").className, "govuk-tag govuk-tag--green")
+        self.assertEqual(build_status_tag("Closed", status="closed").className, "govuk-tag govuk-tag--grey")
+
+    def test_warning_button_uses_govuk_warning_variant(self):
+        component = build_warning_button("Remove company", element_id="remove-company")
+        self.assertEqual(component.className, "govuk-button govuk-button--warning")
+        self.assertEqual(component.id, "remove-company")
+
+    def test_action_buttons_allow_static_pages_without_control_ids(self):
+        primary = build_primary_button("Continue")
+        warning = build_warning_button("Remove company")
+        self.assertNotIn("id", primary.to_plotly_json()["props"])
+        self.assertNotIn("id", warning.to_plotly_json()["props"])
+
+    def test_company_removal_uses_red_link_and_warning_text(self):
+        link = build_destructive_link("Remove this company", "#remove-company")
+        warning = build_warning_text("The company will no longer be able to use this submission.")
+        self.assertEqual(link.className, "govuk-link app-link--destructive")
+        self.assertEqual(link.href, "#remove-company")
+        self.assertEqual(warning.className, "govuk-warning-text")
+        self.assertIn("The company will no longer be able to use this submission.", str(warning.children))
+
+    def test_footer_includes_help_reporting_source_and_version(self):
+        component = build_service_footer(
+            help_href="/help",
+            report_href="/report",
+            source_href="https://github.com/example/project",
+            version="1.2.3",
+        )
+        text = str(component.children)
+        for expected in ("Help", "Report a problem", "Source code", "1.2.3"):
+            self.assertIn(expected, text)
+
+    def test_service_footer_reuses_govuk_footer_with_service_links(self):
+        component = build_service_footer(
+            help_href="/help",
+            report_href="/report",
+            source_href="/source",
+            version="1.2.3",
+        )
+        self.assertEqual(component.className, "govuk-footer")
+        footer_container = component.children[0]
+        self.assertEqual(footer_container.className, "govuk-width-container")
+        self.assertEqual(len(footer_container.children), 2)
+        meta = footer_container.children[1]
+        license_meta = meta.children[0]
+        service_links = license_meta.children[1]
+        self.assertEqual(service_links.className, "govuk-footer__inline-list")
+        self.assertIn("Open Government Licence v3.0", str(meta.children))
+        self.assertIn("Crown copyright", str(meta.children))
+        self.assertEqual(service_links.children[0].children.children, "Help using this service")
+
+    def test_component_preview_exposes_the_component_test_page(self):
+        preview = build_component_preview()
+        text = str(preview.children)
+        for expected in (
+            "Submission ID",
+            "Process name",
+            "Select validation checks",
+            "Excel workbook (.xlsx)",
+            "There is a problem",
+            "Validation complete",
+            "Formula differences",
+            "Input_O1",
+            "component-preview-progress",
+            "Radio component demonstration",
+            "Option A",
+            "Option B",
+            "Version: 1.0.0 (example)",
+            "Signed-in account row example",
+            "Leonhard Euler from Anglian Water",
+            "component-preview-logout-example",
+            "Manage submissions",
+            "Manage",
+            "Edit",
+            "Remove this company",
+            "Edit company",
+            "Remove Anglian Water?",
+            "Remove company",
+            "The company will no longer be able to use this submission.",
+        ):
+            self.assertIn(expected, text)
+
+        management = next(
+            child for child in preview.children
+            if getattr(child, "id", None) == "component-preview-management-tables"
+        )
+        companies_table = management.children[4]
+        self.assertNotIn("Remove this company", str(companies_table))
+
+        edit_company = next(
+            child for child in preview.children
+            if getattr(child, "id", None) == "component-preview-edit-company"
+        )
+        self.assertIn("Remove this company", str(edit_company))
+
+        confirmation = next(
+            child for child in preview.children
+            if getattr(child, "id", None) == "component-preview-remove-company-confirmation"
+        )
+        self.assertIn("The company will no longer be able to use this submission.", str(confirmation))
+
+    def test_component_preview_matches_formula_differences_mockup_table(self):
+        preview = build_component_preview()
+        text = str(preview.children)
+        for expected in (
+            "Validation results for AFW_QD.xlsx",
+            "Formula differences",
+            "Examples of issues found in this workbook.",
+            "Expected",
+            "Found",
+            "Explanation",
+            "=SUM(A1:A2)",
+            "=A1+A2",
+            "Formula changed.",
+            "Input_O1",
+            "Formula added.",
+        ):
+            self.assertIn(expected, text)
+
+    def test_preview_summary_reports_radio_choice(self):
+        message = format_component_preview_state(
+            None, None, [], None, None, "option-b"
+        )
+        self.assertIn("radio: option-b", message)
+
+    def test_component_preview_feedback_reflects_user_selections(self):
+        message = format_component_preview_state(
+            "Annual Performance Review",
+            "2026 to 2027",
+            ["formula-errors", "workbook-structure"],
+            "open",
+            "completed.xlsx",
+        )
+        for expected in (
+            "Annual Performance Review",
+            "2026 to 2027",
+            "formula-errors, workbook-structure",
+            "open",
+            "completed.xlsx",
+        ):
+            self.assertIn(expected, message)
+
+
+if __name__ == "__main__":
+    unittest.main()

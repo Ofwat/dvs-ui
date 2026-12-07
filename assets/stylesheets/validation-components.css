@@ -1,0 +1,135 @@
+.app-govuk-upload {
+  margin-bottom: 5px;
+}
+
+.app-govuk-upload__control {
+  width: min(100%, 40rem);
+}
+
+.app-govuk-upload__control input[type="file"] {
+  display: block !important;
+  inset: auto !important;
+  max-width: 100%;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  position: static !important;
+}
+
+.app-auth-widget--signed-out {
+  display: none;
+}
+
+.app-link--destructive:link,
+.app-link--destructive:visited {
+  color: #d4351c;
+}
+
+.app-link--destructive:hover {
+  color: #942514;
+}
+
+.app-link--destructive:active,
+.app-link--destructive:focus {
+  color: #0b0c0c;
+}
+
+.app-action-group {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+  margin: 1.5rem 0;
+}
+
+.app-action-group .govuk-button {
+  margin-bottom: 0;
+}
+
+.app-table-scroll {
+  max-width: 100%;
+  margin-bottom: 1.25rem;
+  overflow-x: auto;
+}
+
+.app-table-scroll:focus {
+  outline: 3px solid #ffdd00;
+  outline-offset: 2px;
+}
+
+.app-table-scroll > .govuk-table {
+  min-width: 42rem;
+  margin-bottom: 0;
+}
+
+.app-validation-progress {
+  accent-color: #00703c;
+  height: 1.25rem;
+  width: min(100%, 38rem);
+}
+
+/* Match GOV.UK checkbox/radio geometry while adapting to Dash's nested markup. */
+.govuk-checkboxes.dash-options-list > .dash-options-list-option,
+.govuk-radios.dash-options-list > .dash-options-list-option {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  min-height: 44px;
+  position: relative;
+}
+
+.govuk-checkboxes.dash-options-list > .dash-options-list-option:last-child,
+.govuk-radios.dash-options-list > .dash-options-list-option:last-child {
+  margin-bottom: 0;
+}
+
+.govuk-checkboxes.dash-options-list .dash-options-list-option-wrapper,
+.govuk-radios.dash-options-list .dash-options-list-option-wrapper {
+  height: 44px;
+  left: 0;
+  position: absolute;
+  top: 0;
+  width: 44px;
+  z-index: 1;
+}
+
+.govuk-checkboxes.dash-options-list input[type="checkbox"],
+.govuk-radios.dash-options-list input[type="radio"] {
+  cursor: pointer;
+  height: 44px;
+  left: 0;
+  margin: 0;
+  opacity: 0;
+  position: absolute;
+  top: 0;
+  width: 44px;
+  z-index: 1;
+}
+
+.govuk-checkboxes.dash-options-list .dash-options-list-option-text,
+.govuk-radios.dash-options-list .dash-options-list-option-text {
+  align-self: center;
+  box-sizing: border-box;
+  cursor: pointer;
+  flex: 1 1 auto;
+  margin: 0 0 0 44px;
+  max-width: calc(100% - 44px);
+  padding: 7px 15px;
+  position: static;
+  touch-action: manipulation;
+}
+
+.govuk-checkboxes.dash-options-list > .dash-options-list-option[aria-selected="true"] .govuk-checkboxes__label::after,
+.govuk-radios.dash-options-list > .dash-options-list-option[aria-selected="true"] .govuk-radios__label::after {
+  opacity: 1;
+}
+
+.govuk-checkboxes.dash-options-list input[type="checkbox"]:focus + .govuk-checkboxes__label::before,
+.govuk-radios.dash-options-list input[type="radio"]:focus + .govuk-radios__label::before,
+.govuk-checkboxes.dash-options-list > .dash-options-list-option:focus-within .govuk-checkboxes__label::before,
+.govuk-radios.dash-options-list > .dash-options-list-option:focus-within .govuk-radios__label::before {
+  border-width: 4px;
+  outline: 3px solid transparent;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 4px #ffdd00;
+}

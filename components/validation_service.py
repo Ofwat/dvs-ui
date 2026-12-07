@@ -1,0 +1,478 @@
+"""GOV.UK-styled components used by the Validation Service flow."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from dash import dcc, html
+
+from .footer import build_footer
+
+def _described_by(*ids: str | None) -> str | None:
+    value = " ".join(item for item in ids if item)
+    return value or None
+
+
+def _error_message(message: str | None, element_id: str):
+    if not message:
+        return None
+    return html.P(
+        [html.Span("Error: ", className="govuk-visually-hidden"), message],
+        id=f"{element_id}-error",
+        className="govuk-error-message",
+    )
+
+
+def build_page_heading(title: str, intro: str | None = None, hint: str | None = None):
+    children = []
+    if intro:
+        children.append(html.P(intro, className="govuk-caption-xl"))
+    children.append(html.H1(title, className="govuk-heading-xl"))
+    if hint:
+        children.append(html.P(hint, className="govuk-body"))
+    return html.Div(children, className="app-page-heading")
+
+
+def build_page_section(title: str, children, *, element_id: str | None = None):
+    """Group a page section with a consistent GOV.UK heading and vertical rhythm."""
+    props = {"id": element_id} if element_id else {}
+    return html.Section(
+        [html.H2(title, className="govuk-heading-l"), *children],
+        className="govuk-!-margin-bottom-8",
+        **props,
+    )
+
+
+def build_action_group(children, *, element_id: str | None = None):
+    """Lay out page actions consistently, wrapping them on narrow screens."""
+    props = {"id": element_id} if element_id else {}
+    return html.Div(children, className="app-action-group", **props)
+
+
+def build_text_input(
+    element_id: str,
+    label: str,
+    *,
+    value: str | None = None,
+    hint: str | None = None,
+    error: str | None = None,
+    placeholder: str | None = None,
+    input_type: str = "text",
+    required: bool = False,
+):
+    hint_id = f"{element_id}-hint" if hint else None
+    error_id = f"{element_id}-error" if error else None
+    children = [
+        html.Label(label, htmlFor=element_id, className="govuk-label"),
+    ]
+    if hint:
+        children.append(html.Div(hint, id=hint_id, className="govuk-hint"))
+    error_component = _error_message(error, element_id)
+    if error_component:
+        children.append(error_component)
+    children.append(
+        dcc.Input(
+            id=element_id,
+            type=input_type,
+            value=value,
+            placeholder=placeholder,
+            required=required,
+            className="govuk-input govuk-!-width-two-thirds"
+            + (" govuk-input--error" if error else ""),
+        )
+    )
+    return html.Div(
+        children,
+        className="govuk-form-group" + (" govuk-form-group--error" if error else ""),
+        **{
+            "data-govuk-control": element_id,
+            "data-hint-id": hint_id,
+            "data-error-id": error_id,
+        },
+    )
+
+
+def build_textarea(
+    element_id: str,
+    label: str,
+    *,
+    value: str | None = None,
+    hint: str | None = None,
+    error: str | None = None,
+    rows: int = 5,
+):
+    hint_id = f"{element_id}-hint" if hint else None
+    error_id = f"{element_id}-error" if error else None
+    children = [html.Label(label, htmlFor=element_id, className="govuk-label")]
+    if hint:
+        children.append(html.Div(hint, id=hint_id, className="govuk-hint"))
+    error_component = _error_message(error, element_id)
+    if error_component:
+        children.append(error_component)
+    children.append(
+        html.Textarea(
+            id=element_id,
+            children=value,
+            rows=rows,
+            className="govuk-textarea" + (" govuk-textarea--error" if error else ""),
+            **{
+                "aria-describedby": _described_by(hint_id, error_id),
+                "aria-invalid": "true" if error else None,
+            },
+        )
+    )
+    return html.Div(
+        children,
+        className="govuk-form-group" + (" govuk-form-group--error" if error else ""),
+        **{
+            "data-govuk-control": element_id,
+            "data-hint-id": hint_id,
+            "data-error-id": error_id,
+        },
+    )
+
+
+def build_checkbox_group(
+    legend: str,
+    checkbox_id: str,
+    options: list[dict[str, str]],
+    *,
+    value: list[str] | None = None,
+    hint: str | None = None,
+    error: str | None = None,
+):
+    hint_id = f"{checkbox_id}-hint" if hint else None
+    error_id = f"{checkbox_id}-error" if error else None
+    described_by = _described_by(hint_id, error_id)
+    fieldset_children = [
+        html.Legend(legend, className="govuk-fieldset__legend govuk-fieldset__legend--m")
+    ]
+    if hint:
+        fieldset_children.append(html.Div(hint, id=hint_id, className="govuk-hint"))
+    error_component = _error_message(error, checkbox_id)
+    if error_component:
+        fieldset_children.append(error_component)
+    fieldset_children.append(
+        dcc.Checklist(
+            id=checkbox_id,
+            options=options,
+            value=value,
+            className="govuk-checkboxes",
+            inputClassName="govuk-checkboxes__input",
+            labelClassName="govuk-label govuk-checkboxes__label",
+            inline=False,
+        )
+    )
+    return html.Div(
+        html.Fieldset(
+            fieldset_children,
+            className="govuk-fieldset",
+            **{"aria-describedby": described_by},
+        ),
+        className="govuk-form-group" + (" govuk-form-group--error" if error else ""),
+    )
+
+
+def build_select(
+    element_id: str,
+    label: str,
+    options: list[dict[str, str]],
+    *,
+    value: str | None = None,
+    placeholder: str = "Select an option",
+    hint: str | None = None,
+    error: str | None = None,
+    store_id: str | None = None,
+):
+    hint_id = f"{element_id}-hint" if hint else None
+    error_id = f"{element_id}-error" if error else None
+    described_by = _described_by(hint_id, error_id)
+    children = [
+        html.Label(label, htmlFor=element_id, className="govuk-label"),
+    ]
+    if hint:
+        children.append(html.Div(hint, id=hint_id, className="govuk-hint"))
+    error_component = _error_message(error, element_id)
+    if error_component:
+        children.append(error_component)
+    select_options = [html.Option(placeholder, value="")]
+    select_options.extend(
+        html.Option(
+            option["label"],
+            value=option["value"],
+        )
+        for option in options
+    )
+    select_props = {
+        "aria-describedby": described_by,
+        "aria-invalid": "true" if error else None,
+    }
+    if store_id:
+        select_props["data-preview-store-id"] = store_id
+    children.append(
+        html.Select(
+            id=element_id,
+            children=select_options,
+            className="govuk-select" + (" govuk-select--error" if error else ""),
+            value=value or "",
+            **select_props,
+        )
+    )
+    return html.Div(children, className="govuk-form-group" + (" govuk-form-group--error" if error else ""))
+
+
+def build_file_upload(
+    label: str,
+    upload_id,
+    *,
+    accept: str = ".xlsx",
+    current_filename: str | None = None,
+    hint: str | None = None,
+    error: str | None = None,
+):
+    if isinstance(upload_id, str):
+        label_id = f"{upload_id}-label"
+    else:
+        id_suffix = "-".join(
+            str(upload_id[key]) for key in sorted(upload_id) if key != "type"
+        ) or "item"
+        label_id = f"{upload_id['type']}-label-{id_suffix}"
+    input_id = f"{label_id}-input"
+    hint_id = f"{label_id}-hint" if hint else None
+    error_id = f"{label_id}-error" if error else None
+    described_by = _described_by(hint_id, error_id)
+    children = [html.Label(label, htmlFor=input_id, id=label_id, className="govuk-label")]
+    if hint:
+        children.append(html.Div(hint, id=hint_id, className="govuk-hint"))
+    if current_filename:
+        children.append(
+            html.P(f"Current file: {current_filename}", className="govuk-body")
+        )
+    error_component = _error_message(error, label_id)
+    if error_component:
+        children.append(error_component)
+    children.append(
+        dcc.Upload(
+            id=upload_id,
+            children=html.Span(),
+            className="app-govuk-upload__control",
+            accept=accept,
+            multiple=False,
+        )
+    )
+    children[-1] = html.Div(
+        children[-1],
+        id=f"{label_id}-control",
+        className="govuk-file-upload-wrapper app-govuk-upload" + (" app-govuk-upload--error" if error else ""),
+        **{
+            "data-module": "govuk-file-upload",
+            "data-file-input-id": input_id,
+            "data-hint-id": hint_id,
+            "data-error-id": error_id,
+        },
+    )
+    return html.Div(children, className="govuk-form-group" + (" govuk-form-group--error" if error else ""))
+
+
+def build_error_summary(title: str, errors: Sequence[dict[str, str]], element_id: str = "error-summary"):
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.H2(title, className="govuk-error-summary__title"),
+                    html.Div(
+                        html.Ul(
+                            [
+                                html.Li(
+                                    html.A(error["message"], href=f"#{error['field_id']}")
+                                )
+                                for error in errors
+                            ],
+                            className="govuk-list govuk-error-summary__list",
+                        ),
+                        className="govuk-error-summary__body",
+                    ),
+                ],
+                role="alert",
+            ),
+        ],
+        id=element_id,
+        className="govuk-error-summary",
+        **{"data-module": "govuk-error-summary"},
+    )
+
+
+def build_notification_banner(title: str, message: str, *, kind: str = "success"):
+    if kind not in {"success", "failure"}:
+        raise ValueError("kind must be 'success' or 'failure'")
+    return html.Div(
+        [
+            html.H2(
+                title,
+                id="notification-banner-title",
+                className="govuk-notification-banner__title",
+            ),
+            html.Div(message, className="govuk-notification-banner__content"),
+        ],
+        className=(
+            "govuk-notification-banner govuk-notification-banner--success"
+            if kind == "success"
+            else "govuk-notification-banner"
+        ),
+        role="alert",
+        **{
+            "aria-labelledby": "notification-banner-title",
+            "data-module": "govuk-notification-banner",
+        },
+    )
+
+
+def build_template_download_link(filename: str, href: str):
+    return html.A(
+        f"Download {filename}",
+        href=href,
+        download=filename,
+        className="govuk-link",
+    )
+
+
+def build_primary_button(label: str, *, element_id: str | None = None, type: str = "button"):
+    props = {"id": element_id} if element_id else {}
+    return html.Button(
+        label,
+        type=type,
+        className="govuk-button",
+        **{"data-module": "govuk-button"},
+        **props,
+    )
+
+
+def build_warning_button(label: str, *, element_id: str | None = None, type: str = "button"):
+    """Render a red GOV.UK warning button for destructive actions."""
+    props = {"id": element_id} if element_id else {}
+    return html.Button(
+        label,
+        type=type,
+        className="govuk-button govuk-button--warning",
+        **{"data-module": "govuk-button"},
+        **props,
+    )
+
+
+def build_back_link(label: str = "Back", href: str = "#"):
+    return html.A(label, href=href, className="govuk-back-link")
+
+
+def build_status_tag(label: str, *, status: str):
+    allowed_statuses = {"open", "closed", "success", "failure", "pending"}
+    if status not in allowed_statuses:
+        raise ValueError(f"status must be one of: {', '.join(sorted(allowed_statuses))}")
+    colour = {
+        "open": "green",
+        "closed": "grey",
+        "success": "green",
+        "failure": "red",
+        "pending": "yellow",
+    }[status]
+    return html.Strong(label, className=f"govuk-tag govuk-tag--{colour}")
+
+
+def build_progress_indicator(
+    label: str,
+    *,
+    value: int,
+    maximum: int = 100,
+    element_id: str = "validation-progress",
+):
+    current = max(0, min(value, maximum))
+    return html.Div(
+        [
+            html.Div(label, className="govuk-body", id=f"{element_id}-label"),
+            html.Progress(
+                id=f"{element_id}-progress",
+                value=str(current),
+                max=maximum,
+                className="app-validation-progress",
+                **{
+                    "aria-labelledby": f"{element_id}-label",
+                },
+            ),
+        ],
+        className="govuk-form-group",
+    )
+
+
+def build_data_table(headers: list[str], rows: list[list[object]], *, caption: str):
+    if any(len(row) != len(headers) for row in rows):
+        raise ValueError("Each data table row must have the same number of cells as headers")
+    table = html.Table(
+        [
+            html.Caption(caption, className="govuk-visually-hidden"),
+            html.Thead(
+                html.Tr(
+                    [
+                        html.Th(header, scope="col", className="govuk-table__header")
+                        for header in headers
+                    ],
+                    className="govuk-table__row",
+                ),
+                className="govuk-table__head",
+            ),
+            html.Tbody(
+                [
+                    html.Tr(
+                        [html.Td(value, className="govuk-table__cell") for value in row],
+                        className="govuk-table__row",
+                    )
+                    for row in rows
+                ],
+                className="govuk-table__body",
+            ),
+        ],
+        className="govuk-table",
+    )
+    return html.Div(
+        table,
+        className="app-table-scroll",
+        role="region",
+        tabIndex=0,
+        **{"aria-label": caption},
+    )
+
+
+def build_destructive_link(label: str, href: str):
+    """Render a red, underlined link for a destructive company action."""
+    return html.A(label, href=href, className="govuk-link app-link--destructive")
+
+
+def build_warning_text(text: str):
+    """Render accessible GOV.UK warning text for an important consequence."""
+    return html.Div(
+        [
+            html.Span("!", className="govuk-warning-text__icon", **{"aria-hidden": "true"}),
+            html.Strong(
+                [html.Span("Warning", className="govuk-visually-hidden"), text],
+                className="govuk-warning-text__text",
+            ),
+        ],
+        className="govuk-warning-text",
+    )
+
+
+def build_service_footer(
+    *,
+    help_href: str,
+    report_href: str,
+    source_href: str,
+    version: str,
+):
+    """Add service help and reporting links to the shared GOV.UK footer."""
+    return build_footer(
+        service_links=[
+            ("Help using this service", help_href),
+            ("Report a problem with this page", report_href),
+            ("Source code", source_href),
+        ],
+        version=version,
+    )
+

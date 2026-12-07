@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en" class="govuk-template">
+  <head>
+    <title>Example - GOV.UK</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <link rel="manifest" href="/assets/manifest.json">
+    <link rel="stylesheet" href="/assets/stylesheets/govuk-frontend-5.14.0.min.css">
+  </head>
+  <body class="govuk-template__body">
+    <script>document.body.className += ' js-enabled' + ('noModule' in HTMLScriptElement.prototype ? ' govuk-frontend-supported' : '');</script>
+    <!-- component HTML -->
+    <script type="module" src="/assets/javascripts/govuk-frontend-5.14.0.min.js"></script>
+    <script type="module">
+      import { initAll } from '/assets/javascripts/govuk-frontend-5.14.0.min.js'
+      initAll()
+    </script>
+  </body>
+</html>
