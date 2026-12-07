@@ -1,7 +1,13 @@
 (() => {
   function matchingElements(root, selector) {
-    const matches = root instanceof Element && root.matches(selector) ? [root] : [];
-    return [...matches, ...root.querySelectorAll(selector)];
+    const matches = new Set();
+    if (root instanceof Element) {
+      const closestMatch = root.closest(selector);
+      if (closestMatch) matches.add(closestMatch);
+      if (root.matches(selector)) matches.add(root);
+    }
+    root.querySelectorAll(selector).forEach((element) => matches.add(element));
+    return [...matches];
   }
 
   function enhanceFormGroups(root) {
@@ -22,31 +28,36 @@
       }
     });
 
-    matchingElements(root, ".app-govuk-upload__control").forEach((upload) => {
-      const fileInput = upload.querySelector('input[type="file"]');
-      const uploadGroup = upload.closest(".app-govuk-upload");
-      const formGroup = upload.closest(".govuk-form-group");
-      const label = formGroup?.querySelector("label");
-      if (!fileInput || !uploadGroup || !label) return;
-
-      fileInput.id = uploadGroup.dataset.fileInputId;
-      fileInput.classList.add("govuk-file-upload");
-      fileInput.setAttribute("aria-labelledby", label.id);
-      const describedBy = [uploadGroup.dataset.hintId, uploadGroup.dataset.errorId]
-        .filter((id) => id && document.getElementById(id));
-      if (describedBy.length) fileInput.setAttribute("aria-describedby", describedBy.join(" "));
-      if (uploadGroup.dataset.errorId) {
-        fileInput.setAttribute("aria-invalid", "true");
-        fileInput.classList.add("govuk-file-upload--error");
-      }
-    });
-
   }
 
   function initialise() {
     enhanceFormGroups(document);
     updatePageTitle();
+    const updateDashTextInput = (event) => {
+      const control = event.target;
+      if (!(control instanceof HTMLInputElement)) return;
+      const group = control.closest("[data-govuk-text-input-state-id]");
+      const stateId = group?.dataset.govukTextInputStateId;
+      if (stateId && window.dash_clientside?.set_props) {
+        window.dash_clientside.set_props(stateId, { value: control.value });
+      }
+    };
+    document.addEventListener("input", updateDashTextInput);
     document.addEventListener("change", (event) => {
+      updateDashTextInput(event);
+      const optionInput = event.target;
+      if (optionInput instanceof HTMLInputElement) {
+        const choiceGroup = optionInput.closest("[data-govuk-choice-state-id]");
+        const stateId = choiceGroup?.dataset.govukChoiceStateId;
+        const choiceType = choiceGroup?.dataset.govukChoiceType;
+        if (stateId && window.dash_clientside?.set_props) {
+          const value = choiceType === "checkbox"
+            ? [...choiceGroup.querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.value)
+            : optionInput.checked ? optionInput.value : null;
+          window.dash_clientside.set_props(stateId, { value });
+        }
+      }
+
       const storeId = event.target?.dataset?.previewStoreId;
       if (storeId && window.dash_clientside?.set_props) {
         window.dash_clientside.set_props(storeId, { data: event.target.value });

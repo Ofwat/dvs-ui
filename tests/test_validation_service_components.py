@@ -4,6 +4,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from dash import dcc
+
 ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
@@ -94,9 +96,14 @@ class ValidationServiceComponentTests(unittest.TestCase):
             error="Enter a valid submission ID.",
         )
         label, hint, error, control = component.children
+        visible_input = control.children[0]
+        state = control.children[1]
         self.assertEqual(label.htmlFor, "submission-id")
-        self.assertEqual(control.id, "submission-id")
-        self.assertIn("govuk-input--error", control.className)
+        self.assertIn('id="submission-id"', visible_input.children)
+        self.assertIn('class="govuk-input govuk-!-width-two-thirds govuk-input--error"', visible_input.children)
+        self.assertIn('aria-invalid="true"', visible_input.children)
+        self.assertEqual(state.id, "submission-id--dash-state")
+        self.assertIsInstance(state, dcc.Input)
         self.assertEqual(error.id, "submission-id-error")
         self.assertEqual(component.to_plotly_json()["props"]["data-hint-id"], "submission-id-hint")
         self.assertEqual(component.to_plotly_json()["props"]["data-error-id"], "submission-id-error")
@@ -114,11 +121,15 @@ class ValidationServiceComponentTests(unittest.TestCase):
             [{"label": "Formula errors", "value": "formula-errors"}],
             hint="Select all that apply.",
         )
-        fieldset = component.children
-        checklist = fieldset.children[-1]
+        fieldset = component.children[0]
+        choices = fieldset.children[-1]
+        markup = choices.children.children
+        checklist = component.children[1]
         self.assertEqual(fieldset.children[0].children, "Checks to run")
-        self.assertEqual(checklist.className, "govuk-checkboxes")
-        self.assertIsNone(checklist.value)
+        self.assertEqual(choices.className, "govuk-checkboxes")
+        self.assertIn('class="govuk-checkboxes__input"', markup)
+        self.assertIn('class="govuk-label govuk-checkboxes__label"', markup)
+        self.assertEqual(checklist.value, [])
         self.assertEqual(checklist.options[0]["value"], "formula-errors")
         self.assertEqual(fieldset.to_plotly_json()["props"]["aria-describedby"], "checks-hint")
 

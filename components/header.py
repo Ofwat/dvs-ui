@@ -32,7 +32,6 @@ def build_auth_widget(identity: dict | None = None, *, logout_button_id: str = "
         [
             html.Span(
                 identity_text,
-                className="govuk-service-navigation__text",
                 title=tooltip or None,
             ),
             " ",
@@ -43,7 +42,7 @@ def build_auth_widget(identity: dict | None = None, *, logout_button_id: str = "
                 className="govuk-link govuk-link--no-visited-state",
             ),
         ],
-        className="govuk-service-navigation__text",
+        className="govuk-body govuk-!-margin-bottom-4",
     )
 
 

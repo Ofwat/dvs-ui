@@ -1,5 +1,7 @@
 from dash import dcc, html
 
+from components.choices import build_govuk_choice_markup
+
 
 def build_radio_group(
     legend: str,
@@ -14,19 +16,22 @@ def build_radio_group(
                 className="govuk-fieldset",
                 children=[
                     html.Legend(
-                        className="govuk-fieldset__legend govuk-fieldset__legend--m",
+                        className="govuk-fieldset__legend",
                         children=legend,
                     ),
-                    dcc.RadioItems(
-                        id=radio_id,
-                        options=options,
-                        value=value,
-                        className="govuk-radios",
-                        inputClassName="govuk-radios__input",
-                        labelClassName="govuk-label govuk-radios__label",
-                        inline=False,
+                    build_govuk_choice_markup(
+                        radio_id,
+                        options,
+                        {value} if value is not None else set(),
+                        choice_type="radio",
                     ),
                 ],
-            )
+            ),
+            dcc.RadioItems(
+                id=radio_id,
+                options=options,
+                value=value,
+                style={"display": "none"},
+            ),
         ],
     )

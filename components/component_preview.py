@@ -408,8 +408,8 @@ def register_component_preview_callbacks(app):
 
     @app.callback(
         Output("component-preview-feedback", "children"),
-        Input("component-preview-process", "value"),
-        Input("component-preview-period", "value"),
+        Input("component-preview-process--dash-state", "value"),
+        Input("component-preview-period--dash-state", "value"),
         Input("component-preview-checks", "value"),
         Input("component-preview-status-store", "data"),
         Input({"type": "component-preview-upload", "index": "workbook"}, "filename"),

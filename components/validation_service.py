@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from html import escape as escape_html
 
 from dash import dcc, html
 
+from .choices import build_govuk_choice_markup
 from .footer import build_footer
 
 def _described_by(*ids: str | None) -> str | None:
@@ -70,17 +72,43 @@ def build_text_input(
     error_component = _error_message(error, element_id)
     if error_component:
         children.append(error_component)
-    children.append(
-        dcc.Input(
-            id=element_id,
-            type=input_type,
-            value=value,
-            placeholder=placeholder,
-            required=required,
-            className="govuk-input govuk-!-width-two-thirds"
-            + (" govuk-input--error" if error else ""),
-        )
+    visible_input_id = element_id
+    input_classes = "govuk-input govuk-!-width-two-thirds" + (
+        " govuk-input--error" if error else ""
     )
+    input_attributes = [
+        f'type="{escape_html(input_type, quote=True)}"',
+        f'id="{escape_html(visible_input_id, quote=True)}"',
+        f'class="{input_classes}"',
+    ]
+    if value is not None:
+        input_attributes.append(f'value="{escape_html(str(value), quote=True)}"')
+    if placeholder is not None:
+        input_attributes.append(f'placeholder="{escape_html(placeholder, quote=True)}"')
+    if required:
+        input_attributes.append("required")
+    if hint_id or error_id:
+        input_attributes.append(
+            f'aria-describedby="{escape_html(_described_by(hint_id, error_id), quote=True)}"'
+        )
+    if error:
+        input_attributes.append('aria-invalid="true"')
+    visible_input = html.Div(
+        [
+            dcc.Markdown(
+                f'<input {" ".join(input_attributes)}>',
+                dangerously_allow_html=True,
+            ),
+            dcc.Input(
+                id=f"{element_id}--dash-state",
+                type=input_type,
+                value=value,
+                style={"display": "none"},
+            ),
+        ],
+        **{"data-govuk-text-input-state-id": f"{element_id}--dash-state"},
+    )
+    children.append(visible_input)
     return html.Div(
         children,
         className="govuk-form-group" + (" govuk-form-group--error" if error else ""),
@@ -145,7 +173,7 @@ def build_checkbox_group(
     error_id = f"{checkbox_id}-error" if error else None
     described_by = _described_by(hint_id, error_id)
     fieldset_children = [
-        html.Legend(legend, className="govuk-fieldset__legend govuk-fieldset__legend--m")
+        html.Legend(legend, className="govuk-fieldset__legend")
     ]
     if hint:
         fieldset_children.append(html.Div(hint, id=hint_id, className="govuk-hint"))
@@ -153,22 +181,29 @@ def build_checkbox_group(
     if error_component:
         fieldset_children.append(error_component)
     fieldset_children.append(
-        dcc.Checklist(
-            id=checkbox_id,
-            options=options,
-            value=value,
-            className="govuk-checkboxes",
-            inputClassName="govuk-checkboxes__input",
-            labelClassName="govuk-label govuk-checkboxes__label",
-            inline=False,
+        build_govuk_choice_markup(
+            checkbox_id,
+            options,
+            set(value or []),
+            choice_type="checkbox",
+            hint_id=hint_id,
+            error_id=error_id,
         )
     )
     return html.Div(
-        html.Fieldset(
-            fieldset_children,
-            className="govuk-fieldset",
-            **{"aria-describedby": described_by},
-        ),
+        [
+            html.Fieldset(
+                fieldset_children,
+                className="govuk-fieldset",
+                **{"aria-describedby": described_by},
+            ),
+            dcc.Checklist(
+                id=checkbox_id,
+                options=options,
+                value=value or [],
+                style={"display": "none"},
+            ),
+        ],
         className="govuk-form-group" + (" govuk-form-group--error" if error else ""),
     )
 
@@ -195,11 +230,12 @@ def build_select(
     error_component = _error_message(error, element_id)
     if error_component:
         children.append(error_component)
-    select_options = [html.Option(placeholder, value="")]
+    select_options = [html.Option(placeholder, value="", selected=not value)]
     select_options.extend(
         html.Option(
             option["label"],
             value=option["value"],
+            selected=option["value"] == value,
         )
         for option in options
     )
@@ -214,7 +250,6 @@ def build_select(
             id=element_id,
             children=select_options,
             className="govuk-select" + (" govuk-select--error" if error else ""),
-            value=value or "",
             **select_props,
         )
     )
@@ -255,7 +290,7 @@ def build_file_upload(
         dcc.Upload(
             id=upload_id,
             children=html.Span(),
-            className="app-govuk-upload__control",
+            className="govuk-!-width-full",
             accept=accept,
             multiple=False,
         )
@@ -263,7 +298,7 @@ def build_file_upload(
     children[-1] = html.Div(
         children[-1],
         id=f"{label_id}-control",
-        className="govuk-file-upload-wrapper app-govuk-upload" + (" app-govuk-upload--error" if error else ""),
+        className="govuk-file-upload-wrapper",
         **{
             "data-module": "govuk-file-upload",
             "data-file-input-id": input_id,
