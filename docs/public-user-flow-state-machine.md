@@ -1,0 +1,131 @@
+# Public submission flow state machine
+
+## Purpose
+
+This document defines the proposed behavior for a user submitting an Excel workbook for validation. It is the behavior contract for the public journey; it does not define the administrator setup and management journey.
+
+The flow is based on the current screen mockups in `pages/mockup_flow_preview.py`. Those routes are static previews today. The state machine described here defines the transitions and conditions that should drive the implemented flow.
+
+## State model
+
+```mermaid
+stateDiagram-v2
+    [*] --> Start
+    Start --> EnterSubmissionID: Start now
+    EnterSubmissionID --> LookingUpSubmission: Submit ID
+    LookingUpSubmission --> EnterSubmissionID: ID is invalid or not found
+    LookingUpSubmission --> SubmissionClosed: Submission is closed
+    LookingUpSubmission --> SubmissionFound: ID matches an open submission
+    SubmissionClosed --> EnterSubmissionID: Try another ID
+    SubmissionFound --> UploadWorkbook: Continue
+    UploadWorkbook --> UploadWorkbook: File missing or invalid
+    UploadWorkbook --> Validating: Submit valid XLSX
+    Validating --> ValidationError: Service cannot complete checks
+    Validating --> Passed: No issues found
+    Validating --> NeedsChanges: Issues found
+    NeedsChanges --> ViewIssueDetails: View an issue type
+    ViewIssueDetails --> NeedsChanges: Back to results
+    NeedsChanges --> UploadWorkbook: Upload corrected workbook
+    Passed --> [*]
+```
+
+## States
+
+| State | Meaning | Information to retain |
+| --- | --- | --- |
+| `Start` | The user has not started a submission journey. | None |
+| `EnterSubmissionID` | The user can enter or correct a submission ID. | Entered ID and any field-level error |
+| `LookingUpSubmission` | The service is checking the submitted ID. | Submitted ID and lookup request status |
+| `SubmissionClosed` | The ID identifies a submission that is closed. | Submission identity and a clear explanation |
+| `SubmissionFound` | The ID identifies an open submission. Its company and required template are known. | Submission, company, period and template metadata |
+| `UploadWorkbook` | The user can download the assigned template and upload a completed workbook. | Submission metadata, selected file metadata and upload errors |
+| `Validating` | The service is running validation for the submitted workbook. | Submission, file, validation job identifier and job status |
+| `ValidationError` | The service could not complete validation. This is a service failure, not a workbook result. | Submission, file, safe error message and retry context |
+| `Passed` | Validation completed and found no issues. | Submission, file and report reference |
+| `NeedsChanges` | Validation completed and found workbook issues. | Submission, file, issue summary and report reference |
+| `ViewIssueDetails` | The user is viewing details for one issue category. | Results plus selected issue category and detail-page position if applicable |
+
+## Transitions
+
+| Current state | User or system event | Guard or result | Next state |
+| --- | --- | --- | --- |
+| `Start` | Select **Start now** | Always | `EnterSubmissionID` |
+| `EnterSubmissionID` | Submit ID | ID is empty or malformed | `EnterSubmissionID` with an accessible error summary and field error |
+| `EnterSubmissionID` | Submit ID | ID has an acceptable format | `LookingUpSubmission` |
+| `LookingUpSubmission` | Lookup completes | No matching submission | `EnterSubmissionID` with a useful error; retain the entered ID |
+| `LookingUpSubmission` | Lookup completes | Match is closed | `SubmissionClosed` |
+| `LookingUpSubmission` | Lookup completes | Match is open | `SubmissionFound` |
+| `SubmissionClosed` | Select **Try another ID** | Clear data tied to the previous submission | `EnterSubmissionID` |
+| `SubmissionFound` | Select **Continue to upload** | Submission remains open | `UploadWorkbook` |
+| `SubmissionFound` | Download template | Download succeeds or fails | Remain in `SubmissionFound` |
+| `UploadWorkbook` | Submit upload | No file, wrong file type, or other upload validation error | `UploadWorkbook` with an accessible error summary and field error |
+| `UploadWorkbook` | Submit upload | File is an accepted XLSX and submission is open | `Validating` |
+| `Validating` | Validation completes | No issues found | `Passed` |
+| `Validating` | Validation completes | One or more issues found | `NeedsChanges` |
+| `Validating` | Service or processing failure | Checks did not produce a valid result | `ValidationError` |
+| `ValidationError` | Retry validation | Retry is allowed and the upload is still available | `Validating` |
+| `NeedsChanges` | Select an issue category | Category exists in this result | `ViewIssueDetails` |
+| `ViewIssueDetails` | Select **Back to validation results** | Results are still available | `NeedsChanges` |
+| `NeedsChanges` | Select **Upload corrected workbook** | Submission is still open | `UploadWorkbook` |
+| `Passed` | Download validation report | Report is available | Remain in `Passed` |
+| `NeedsChanges` | Download issue report | Report is available | Remain in `NeedsChanges` |
+| Any submission state | Change submission ID | Confirm or perform reset according to the page behavior | `EnterSubmissionID`; clear prior submission, upload, job and results context |
+
+## Behavior rules
+
+1. **Screens render from state.** A route or screen is not proof that a transition was valid. The service must check the current state and guards before accepting an action.
+2. **Downloads do not advance the journey.** Downloading a template, validation report or issue report leaves the user in the same state.
+3. **Preserve useful input on recoverable errors.** Keep the entered submission ID after a failed lookup and keep submission details after an invalid workbook upload.
+4. **Separate workbook outcomes from service failures.** Only completed checks can produce `Passed` or `NeedsChanges`. A timeout, processing error or unavailable service produces `ValidationError`.
+5. **Represent validation as a real job.** While `Validating`, retain a job identifier and current status so a refresh or repeated request can resume or retrieve the same job rather than silently launching duplicate checks.
+6. **Keep issue details inside the result context.** Returning from `ViewIssueDetails` restores the same `NeedsChanges` result and its report link.
+7. **Recheck mutable conditions before consequential transitions.** For example, confirm that a submission is still open before accepting an upload or retry.
+8. **Reset data when switching submissions.** Do not carry the previous submission's company, template, upload, validation job or results into the next ID.
+9. **Errors must be accessible.** For form errors, provide a summary linked to the relevant field and an inline field error. Explain service errors in plain language and provide a safe next action.
+
+## Context owned by the flow
+
+The state machine should operate on an explicit context rather than scattered page variables:
+
+```text
+submission_id
+submission
+selected_template
+uploaded_file_reference
+validation_job_id
+validation_status
+validation_result
+selected_issue_category
+error
+```
+
+Keep temporary upload data and job state on the server or in an appropriate durable store. The browser should receive only the identifiers and display data needed for the current interaction.
+
+## Current mockup correspondence
+
+| State | Current preview route |
+| --- | --- |
+| `Start` | `/flow-preview/start` |
+| `EnterSubmissionID` | `/flow-preview/find-submission-id` and `/flow-preview/find-submission-id-error` |
+| `SubmissionFound` | `/flow-preview/submission-found` |
+| `UploadWorkbook` | `/flow-preview/upload-workbook` and `/flow-preview/upload-workbook-error` |
+| `Validating` | `/flow-preview/checking` |
+| `Passed` | `/flow-preview/validation-success` |
+| `NeedsChanges` | `/flow-preview/validation-failure` |
+| `ViewIssueDetails` | `/flow-preview/results-*` |
+
+`LookingUpSubmission`, `SubmissionClosed` and `ValidationError` do not currently have dedicated preview screens. The administrator workflow is intentionally not mapped here and should have its own state-machine definition.
+
+## First implementation slice
+
+The first interactive slice is deliberately a demo adapter. It provides one sample open submission (`aaaa-bbbb-cccc-1234`) and a downloadable example workbook. Its validator verifies that the uploaded file is an intact XLSX package; it does **not** run configured submission validation rules. The success screen states this explicitly. The repository and validator are injected ports so they can be replaced without changing the state machine or page components.
+
+The flow context is stored in browser session storage for this local demo. Before production use, move authoritative state and uploaded-file references to server-side storage, replace the sample repository and demo validator with configured service adapters, and add durable validation job handling.
+
+## Decisions still needed before implementation
+
+- What should the user see when a submission is closed, including whether a closure date or contact is shown?
+- Which upload limits and workbook acceptance checks apply, beyond the `.xlsx` extension?
+- Should validation continue if the user closes or refreshes the browser, and for how long should the job be resumable?
+- How should retry behave after a service failure: reuse the same upload and job, or create a new validation attempt?
+- How long should results and report downloads remain available?

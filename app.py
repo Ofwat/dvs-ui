@@ -37,6 +37,9 @@ from pages.interim_solution_service import register_interim_solution_callbacks
 from online_auth import check_token_access, clear_authentication_state, get_current_auth_identity
 from template_utils import build_index_string
 from env_utils import load_env
+from public_flow.dash_adapter import register_public_flow_callbacks
+from public_flow.state_machine import FlowContext
+from public_flow.views import PUBLIC_FLOW_PATH, build_public_flow_page
 
 
 load_env()
@@ -56,6 +59,7 @@ app.layout = html.Div(
     className="refactor-app",
     children=[
         dcc.Location(id="url", refresh=False),
+        dcc.Store(id="public-flow-context", data=FlowContext().to_dict(), storage_type="session"),
         html.A(
             "Skip to main content",
             href="#main-content",
@@ -106,6 +110,7 @@ register_online_mode_callbacks(app)
 register_dimension_loader_callbacks(app)
 register_interim_solution_callbacks(app)
 register_component_preview_callbacks(app)
+register_public_flow_callbacks(app)
 
 
 @app.callback(
@@ -167,8 +172,31 @@ def render_auth_widget(_pathname: str | None, _login_clicks: int | None, _logout
     Output("global-footer", "style"),
     Input("url", "pathname"),
     Input("url", "search"),
+    Input("public-flow-context", "data"),
 )
-def render_page(pathname: str | None, search: str | None):
+def render_page(pathname: str | None, search: str | None, flow_context_data: dict | None):
+    if pathname and (
+        pathname.rstrip("/") == PUBLIC_FLOW_PATH
+        or pathname.rstrip("/").startswith(f"{PUBLIC_FLOW_PATH}/")
+    ):
+        path = pathname.rstrip("/")
+        screen = path.removeprefix(PUBLIC_FLOW_PATH).strip("/") or "submission-id"
+        context = FlowContext.from_dict(flow_context_data)
+        return (
+            "govuk-service-navigation",
+            build_service_navigation([], class_name="govuk-service-navigation"),
+            build_phase(feedback_href=f"{FLOW_PREVIEW_PATH}/help", feedback_text="get help with the service"),
+            [],
+            build_public_flow_page(screen, context),
+            build_service_footer(
+                help_href=f"{FLOW_PREVIEW_PATH}/help",
+                report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                source_href="#source-code",
+                version=os.getenv("APP_VERSION", "1.0.0 (example)"),
+            ),
+            {},
+        )
+
     if pathname and pathname.rstrip("/") == "/component-preview":
         return (
             "govuk-service-navigation",

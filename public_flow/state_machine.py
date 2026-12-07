@@ -1,0 +1,162 @@
+"""Pure state transitions for the public workbook submission journey."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, replace
+from enum import Enum
+from typing import Any
+
+
+class FlowState(str, Enum):
+    START = "start"
+    ENTER_SUBMISSION_ID = "enter_submission_id"
+    LOOKING_UP_SUBMISSION = "looking_up_submission"
+    SUBMISSION_FOUND = "submission_found"
+    SUBMISSION_CLOSED = "submission_closed"
+    UPLOAD_WORKBOOK = "upload_workbook"
+    VALIDATING = "validating"
+    SUCCEEDED = "succeeded"
+    NEEDS_CHANGES = "needs_changes"
+    SERVICE_ERROR = "service_error"
+
+
+class TransitionEvent(str, Enum):
+    START_NOW = "start_now"
+    SUBMIT_SUBMISSION_ID = "submit_submission_id"
+    SUBMISSION_RESOLVED = "submission_resolved"
+    SUBMISSION_NOT_FOUND = "submission_not_found"
+    LOOKUP_FAILED = "lookup_failed"
+    CONTINUE_TO_UPLOAD = "continue_to_upload"
+    SUBMIT_WORKBOOK = "submit_workbook"
+    UPLOAD_REJECTED = "upload_rejected"
+    VALIDATION_SUCCEEDED = "validation_succeeded"
+    VALIDATION_HAS_ISSUES = "validation_has_issues"
+    VALIDATION_FAILED = "validation_failed"
+    RETRY_UPLOAD = "retry_upload"
+    RESET = "reset"
+
+
+@dataclass(frozen=True)
+class Submission:
+    submission_id: str
+    process_name: str
+    period: str
+    company_name: str
+    template_filename: str
+    status: str = "open"
+
+
+@dataclass(frozen=True)
+class FlowContext:
+    state: FlowState = FlowState.START
+    submission_id: str = ""
+    submission: Submission | None = None
+    workbook_filename: str = ""
+    error: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "state": self.state.value,
+            "submission_id": self.submission_id,
+            "submission": asdict(self.submission) if self.submission else None,
+            "workbook_filename": self.workbook_filename,
+            "error": self.error,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "FlowContext":
+        data = data or {}
+        raw_submission = data.get("submission")
+        submission = Submission(**raw_submission) if raw_submission else None
+        return cls(
+            state=FlowState(data.get("state", FlowState.START.value)),
+            submission_id=str(data.get("submission_id", "")),
+            submission=submission,
+            workbook_filename=str(data.get("workbook_filename", "")),
+            error=str(data.get("error", "")),
+        )
+
+
+class InvalidTransition(ValueError):
+    """Raised when an event is not valid in the current flow state."""
+
+
+def transition(
+    context: FlowContext,
+    event: TransitionEvent,
+    *,
+    submission_id: str | None = None,
+    submission: Submission | None = None,
+    filename: str | None = None,
+    error: str | None = None,
+) -> FlowContext:
+    """Return a new context for an event, without performing side effects."""
+    if event is TransitionEvent.RESET:
+        return FlowContext(state=FlowState.ENTER_SUBMISSION_ID)
+
+    if event is TransitionEvent.START_NOW and context.state is FlowState.START:
+        return FlowContext(state=FlowState.ENTER_SUBMISSION_ID)
+
+    if event is TransitionEvent.SUBMIT_SUBMISSION_ID and context.state is FlowState.ENTER_SUBMISSION_ID:
+        cleaned_id = (submission_id or "").strip()
+        if not cleaned_id:
+            return replace(context, error="Enter your submission ID.")
+        return replace(
+            context,
+            state=FlowState.LOOKING_UP_SUBMISSION,
+            submission_id=cleaned_id,
+            submission=None,
+            workbook_filename="",
+            error="",
+        )
+
+    if event is TransitionEvent.SUBMISSION_RESOLVED and context.state is FlowState.LOOKING_UP_SUBMISSION:
+        if submission is None:
+            raise ValueError("A resolved submission is required.")
+        state = FlowState.SUBMISSION_FOUND if submission.status.lower() == "open" else FlowState.SUBMISSION_CLOSED
+        return replace(context, state=state, submission=submission, error="")
+
+    if event in {TransitionEvent.SUBMISSION_NOT_FOUND, TransitionEvent.LOOKUP_FAILED} and context.state is FlowState.LOOKING_UP_SUBMISSION:
+        default_error = (
+            "The submission ID is not valid. Check the ID and try again."
+            if event is TransitionEvent.SUBMISSION_NOT_FOUND
+            else "We could not look up this submission. Try again."
+        )
+        return replace(
+            context,
+            state=FlowState.ENTER_SUBMISSION_ID,
+            submission=None,
+            error=error or default_error,
+        )
+
+    if event is TransitionEvent.CONTINUE_TO_UPLOAD and context.state is FlowState.SUBMISSION_FOUND:
+        return replace(context, state=FlowState.UPLOAD_WORKBOOK, error="")
+
+    if event is TransitionEvent.SUBMIT_WORKBOOK and context.state is FlowState.UPLOAD_WORKBOOK:
+        if not filename:
+            return replace(context, error="Select an Excel workbook (.xlsx) file.")
+        if not filename.lower().endswith(".xlsx"):
+            return replace(context, error="Select an Excel workbook (.xlsx) file.")
+        return replace(
+            context,
+            state=FlowState.VALIDATING,
+            workbook_filename=filename,
+            error="",
+        )
+
+    if event is TransitionEvent.UPLOAD_REJECTED and context.state is FlowState.VALIDATING:
+        return replace(context, state=FlowState.UPLOAD_WORKBOOK, error=error or "The uploaded file could not be opened as an Excel workbook.")
+
+    if event is TransitionEvent.VALIDATION_SUCCEEDED and context.state is FlowState.VALIDATING:
+        return replace(context, state=FlowState.SUCCEEDED, error="")
+
+    if event is TransitionEvent.VALIDATION_HAS_ISSUES and context.state is FlowState.VALIDATING:
+        return replace(context, state=FlowState.NEEDS_CHANGES, error="")
+
+    if event is TransitionEvent.VALIDATION_FAILED and context.state is FlowState.VALIDATING:
+        return replace(context, state=FlowState.SERVICE_ERROR, error=error or "We could not check this workbook. Try again.")
+
+    if event is TransitionEvent.RETRY_UPLOAD and context.state is FlowState.SERVICE_ERROR:
+        return replace(context, state=FlowState.UPLOAD_WORKBOOK, error="")
+
+    raise InvalidTransition(f"Event {event.value!r} is not valid in state {context.state.value!r}.")

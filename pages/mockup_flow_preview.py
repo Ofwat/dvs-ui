@@ -27,10 +27,11 @@ from components.validation_service import (
     build_warning_button,
     build_warning_text,
 )
+from public_flow.views import PUBLIC_FLOW_START_PATH
 
 
 FLOW_PREVIEW_PATH = "/flow-preview"
-FLOW_START_TARGET = f"{FLOW_PREVIEW_PATH}/find-submission-id"
+FLOW_START_TARGET = PUBLIC_FLOW_START_PATH
 
 
 def _actions(*children):
