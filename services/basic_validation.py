@@ -10,14 +10,11 @@ import posixpath
 import tempfile
 from pathlib import Path
 from typing import Any
-from concurrent.futures import Future, ProcessPoolExecutor
-from threading import Lock
-from time import monotonic
-from uuid import uuid4
 from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 
 from openpyxl.utils.cell import range_boundaries
+from application.basic_validation_models import BasicValidationInputError, BasicValidationRequest
 
 
 MAX_WORKBOOK_BYTES = 100 * 1024 * 1024
@@ -25,10 +22,6 @@ MAX_CELLS_SCANNED = 10_000_000
 MAX_IN_MEMORY_CELLS_PER_WORKBOOK = 400_000
 SPARSE_DIMENSION_MIN_AREA = 250_000
 SPARSE_DIMENSION_RATIO = 10
-_VALIDATION_POOL = ProcessPoolExecutor(max_workers=1)
-_VALIDATION_JOBS: dict[str, tuple[Future | None, dict[str, Any] | None, float | None]] = {}
-_VALIDATION_JOBS_LOCK = Lock()
-_VALIDATION_RESULT_TTL_SECONDS = 600
 EXCEL_ERROR_TOKENS = ["#DIV/0!", "#N/A", "#NAME?", "#REF!", "#VALUE!", "#NUM!", "#NULL!"]
 _SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -40,23 +33,6 @@ CHECK_LABELS = {
     "formula_error": "Formula error",
     "unexpected_formula": "Unexpected formula",
 }
-
-
-class BasicValidationInputError(ValueError):
-    """A validation request that can be corrected by the user."""
-
-    def __init__(self, message: str, field_id: str = "basic-validation-final-label"):
-        super().__init__(message)
-        self.field_id = field_id
-
-
-@dataclass(frozen=True)
-class BasicValidationRequest:
-    candidate_contents: str | None
-    candidate_filename: str | None
-    template_contents: str | None
-    template_filename: str | None
-    selected_checks: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -72,6 +48,7 @@ class BasicCheckOutcome:
 class BasicValidationFinding:
     type: str
     rule_code: str
+    rule_label: str
     sheet_name: str | None
     cell_reference: str | None
     description: str
@@ -101,25 +78,25 @@ def _decode_upload(
     contents: str | None,
     filename: str | None,
     label: str,
-    field_id: str,
+    field: str,
 ) -> bytes:
     if not contents or not filename:
-        raise BasicValidationInputError(f"Choose the {label}.", field_id)
+        raise BasicValidationInputError(f"Choose the {label}.", field)
     if not filename.casefold().endswith(".xlsx"):
-        raise BasicValidationInputError(f"The {label} must be an Excel workbook (.xlsx).", field_id)
+        raise BasicValidationInputError(f"The {label} must be an Excel workbook (.xlsx).", field)
     header, separator, payload = contents.partition(",")
     if not separator or ";base64" not in header.casefold():
-        raise BasicValidationInputError(f"The {label} could not be read. Choose it again.", field_id)
+        raise BasicValidationInputError(f"The {label} could not be read. Choose it again.", field)
     if len(payload) > ((MAX_WORKBOOK_BYTES + 2) // 3) * 4:
-        raise BasicValidationInputError("Each Excel workbook must be 100 MB or smaller.", field_id)
+        raise BasicValidationInputError("Each Excel workbook must be 100 MB or smaller.", field)
     try:
         workbook_bytes = base64.b64decode(payload, validate=True)
     except (binascii.Error, ValueError):
-        raise BasicValidationInputError(f"The {label} could not be read. Choose it again.", field_id) from None
+        raise BasicValidationInputError(f"The {label} could not be read. Choose it again.", field) from None
     if not workbook_bytes:
-        raise BasicValidationInputError(f"The {label} is empty.", field_id)
+        raise BasicValidationInputError(f"The {label} is empty.", field)
     if len(workbook_bytes) > MAX_WORKBOOK_BYTES:
-        raise BasicValidationInputError("Each Excel workbook must be 100 MB or smaller.", field_id)
+        raise BasicValidationInputError("Each Excel workbook must be 100 MB or smaller.", field)
     return workbook_bytes
 
 
@@ -328,6 +305,7 @@ def _serialise_result(
             events.append(BasicValidationFinding(
                 type=event_type,
                 rule_code=event.rule_code,
+                rule_label=CHECK_LABELS.get(event.rule_code, event.rule_code),
                 sheet_name=event.sheet_name,
                 cell_reference=event.cell_reference,
                 description=event.description,
@@ -358,6 +336,7 @@ def _serialise_result(
             BasicValidationFinding(
                 type="not_run",
                 rule_code="unexpected_formula",
+                rule_label=CHECK_LABELS["unexpected_formula"],
                 sheet_name=None,
                 cell_reference=None,
                 description=(
@@ -402,26 +381,26 @@ def validate_basic_workbooks(request: BasicValidationRequest) -> dict[str, Any]:
     selected = set(request.selected_checks)
     unknown = selected - set(CHECK_LABELS)
     if unknown:
-        raise BasicValidationInputError("The selected validation checks are not recognised. Reload the page and try again.", "basic-validation-check-selection")
+        raise BasicValidationInputError("The selected validation checks are not recognised. Reload the page and try again.", "checks")
     if not selected:
-        raise BasicValidationInputError("Select at least one validation check.", "basic-validation-check-selection")
+        raise BasicValidationInputError("Select at least one validation check.", "checks")
 
     candidate_bytes = _decode_upload(
         request.candidate_contents,
         request.candidate_filename,
         "final Excel workbook",
-        "basic-validation-final-label",
+        "candidate_upload",
     )
     template_bytes = _decode_upload(
         request.template_contents,
         request.template_filename,
         "Excel template",
-        "basic-validation-template-label",
+        "template_upload",
     )
     if len(candidate_bytes) + len(template_bytes) > MAX_WORKBOOK_BYTES:
         raise BasicValidationInputError(
             "The two workbooks must be 100 MB or smaller in total.",
-            "basic-validation-final-label",
+            "candidate_upload",
         )
     input_colours = _template_input_colours(template_bytes) if "unexpected_formula" in selected else []
     use_sparse_in_memory_mode = _should_use_sparse_in_memory_mode(
@@ -463,57 +442,26 @@ def validate_basic_workbooks(request: BasicValidationRequest) -> dict[str, Any]:
         )
 
 
-def start_basic_validation(request: BasicValidationRequest) -> str:
-    """Submit validation to an isolated worker process and return its opaque job ID."""
-    job_id = uuid4().hex
-    future = _VALIDATION_POOL.submit(_validate_basic_workbooks_for_job, request)
-    with _VALIDATION_JOBS_LOCK:
-        now = monotonic()
-        expired = [
-            key
-            for key, (_, _, expires_at) in _VALIDATION_JOBS.items()
-            if expires_at is not None and expires_at <= now
-        ]
-        for key in expired:
-            del _VALIDATION_JOBS[key]
-        _VALIDATION_JOBS[job_id] = (future, None, None)
-    return job_id
-
-
-def _validate_basic_workbooks_for_job(request: BasicValidationRequest) -> dict[str, Any]:
-    """Convert the domain result to a JSON-safe payload in the worker process."""
-    return validate_basic_workbooks(request).to_dict()
-
-
-def get_basic_validation_job(job_id: str) -> tuple[bool, dict[str, Any] | None]:
-    """Poll a job; consume its result once complete and discard the retained Future."""
-    with _VALIDATION_JOBS_LOCK:
-        job = _VALIDATION_JOBS.get(job_id)
-        if job is None:
-            return True, {
-                "status": "service_error",
-                "message": "We could not find this validation. Upload your workbooks and try again.",
-            }
-        future, cached_result, expires_at = job
-        if cached_result is not None:
-            if expires_at is not None and expires_at <= monotonic():
-                del _VALIDATION_JOBS[job_id]
-                return True, {
-                    "status": "service_error",
-                    "message": "This validation has expired. Upload your workbooks and try again.",
-                }
-            return True, cached_result
-        assert future is not None
-        if not future.done():
-            return False, None
-        try:
-            result = future.result()
-        except BasicValidationInputError as exc:
-            result = {"status": "input_error", "message": str(exc), "field_id": exc.field_id}
-        except Exception:
-            result = {
-                "status": "service_error",
-                "message": "We could not complete validation. Try again. Your uploaded workbooks were removed.",
-            }
-        _VALIDATION_JOBS[job_id] = (None, result, monotonic() + _VALIDATION_RESULT_TTL_SECONDS)
-        return True, result
+def validate_basic_request(request: BasicValidationRequest) -> None:
+    """Validate fields and upload encodings before the web adapter clears them."""
+    selected = set(request.selected_checks)
+    if selected - set(CHECK_LABELS):
+        raise BasicValidationInputError(
+            "The selected validation checks are not recognised. Reload the page and try again.",
+            "checks",
+        )
+    if not selected:
+        raise BasicValidationInputError("Select at least one validation check.", "checks")
+    candidate = _decode_upload(
+        request.candidate_contents, request.candidate_filename,
+        "final Excel workbook", "candidate_upload",
+    )
+    template = _decode_upload(
+        request.template_contents, request.template_filename,
+        "Excel template", "template_upload",
+    )
+    if len(candidate) + len(template) > MAX_WORKBOOK_BYTES:
+        raise BasicValidationInputError(
+            "The two workbooks must be 100 MB or smaller in total.", "candidate_upload"
+        )
+    del candidate, template

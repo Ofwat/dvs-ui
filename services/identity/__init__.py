@@ -10,7 +10,7 @@ from .provider import (
     MicrosoftGraphProfileClient,
 )
 from .settings import IdentitySettings
-from .web import authenticated_action, current_principal, log_page_view, register_identity_routes
+from .web import authenticated_action, current_principal, current_session_scope, log_page_view, register_identity_routes
 
 __all__ = [
     "EntraWebIdentityProvider",
@@ -25,6 +25,7 @@ __all__ = [
     "SignInOptions",
     "authenticated_action",
     "current_principal",
+    "current_session_scope",
     "log_page_view",
     "register_identity_routes",
 ]

@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import wraps
 from typing import Any, Callable, TypeVar
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from flask import Blueprint, current_app, redirect, request, session
 
@@ -33,6 +34,23 @@ def current_principal() -> Principal | None:
         return Principal.from_session(session.get("identity_principal"))
     except RuntimeError:
         return None
+
+
+def current_session_scope() -> str:
+    """Return a non-identifying, per-user or per-anonymous-browser ownership key."""
+    principal = current_principal()
+    if principal:
+        return f"user:{principal.subject}"
+    try:
+        scope = session.get("anonymous_scope")
+        if not isinstance(scope, str):
+            scope = uuid4().hex
+            session["anonymous_scope"] = scope
+        return f"browser:{scope}"
+    except RuntimeError:
+        # Dash callback requests always have Flask context; this fallback keeps
+        # direct unit use deterministic without creating shared process state.
+        return "anonymous:unscoped"
 
 
 def safe_local_path(value: str | None, fallback: str = "/") -> str:

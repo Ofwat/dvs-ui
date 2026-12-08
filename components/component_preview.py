@@ -18,7 +18,7 @@ from components.validation_service import (
     build_page_heading,
     build_page_section,
     build_primary_button,
-    build_progress_indicator,
+    build_progress_region,
     build_select,
     build_service_footer,
     build_status_tag,
@@ -67,7 +67,6 @@ def build_component_preview():
     return html.Div(
         [
             dcc.Store(id="component-preview-status-store"),
-            dcc.Interval(id="component-preview-progress-tick", interval=400, n_intervals=0),
             build_page_heading(
                 "Reusable components preview",
                 intro="Developer preview",
@@ -356,10 +355,24 @@ def build_component_preview():
                         "123 issues found. Download the issue report, fix the workbook and upload it again.",
                         kind="failure",
                     ),
-                    build_progress_indicator(
-                        "Checking workbook (animated preview)",
+                    html.H3("Shared progress component", className="govuk-heading-m"),
+                    html.P(
+                        "The same shared component supports unknown and estimated progress. "
+                        "The first example uses the browser's indeterminate progress state; "
+                        "the second loops to demonstrate changing completion values.",
+                        className="govuk-body",
+                    ),
+                    build_progress_region(
+                        "Checking workbook (duration unknown)",
+                        value=None,
+                        element_id="component-preview-progress-indeterminate",
+                    ),
+                    build_progress_region(
+                        "Checking workbook (estimated progress preview)",
                         value=10,
                         element_id="component-preview-progress",
+                        interval_ms=400,
+                        interval_enabled=True,
                     ),
                     html.H3(
                         "Validation results for AFW_QD.xlsx",

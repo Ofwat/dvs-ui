@@ -48,9 +48,3 @@
   min-width: 42rem;
   margin-bottom: 0;
 }
-
-.app-validation-progress {
-  accent-color: #00703c;
-  height: 1.25rem;
-  width: min(100%, 38rem);
-}

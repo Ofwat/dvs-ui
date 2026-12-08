@@ -10,12 +10,12 @@ from openpyxl.styles import PatternFill
 
 from pages.basic_validation import (
     CHECK_OPTIONS,
+    build_basic_validation_content,
     _results_csv,
     _results_filename,
 )
+from application.basic_validation_models import BasicValidationInputError, BasicValidationRequest
 from services.basic_validation import (
-    BasicValidationInputError,
-    BasicValidationRequest,
     _template_input_colours,
     _should_use_sparse_in_memory_mode,
     validate_basic_workbooks,
@@ -36,6 +36,27 @@ class BasicValidationTests(unittest.TestCase):
             ["formula_difference", "sheet_structure", "formula_error", "unexpected_formula"],
         )
 
+    def test_page_uses_shared_progress_region(self):
+        def find_by_id(node, element_id):
+            if getattr(node, "id", None) == element_id:
+                return node
+            children = getattr(node, "children", None)
+            if isinstance(children, (list, tuple)):
+                for child in children:
+                    found = find_by_id(child, element_id)
+                    if found is not None:
+                        return found
+            elif children is not None:
+                return find_by_id(children, element_id)
+            return None
+
+        content = build_basic_validation_content()
+        region = find_by_id(content, "basic-validation-progress-region")
+
+        self.assertIsNotNone(region)
+        self.assertEqual(region.children[0].children[1].id, "basic-validation-progress-progress")
+        self.assertEqual(region.children[1].id, "basic-validation-progress-tick")
+
     def test_results_csv_includes_checks_findings_and_safe_filename(self):
         result_csv = _results_csv(
             {
@@ -51,6 +72,7 @@ class BasicValidationTests(unittest.TestCase):
                     {
                         "type": "error",
                         "rule_code": "formula_difference",
+                        "rule_label": "Formula difference",
                         "sheet_name": "Data",
                         "cell_reference": "A1",
                         "description": "Formula changed",
@@ -60,6 +82,7 @@ class BasicValidationTests(unittest.TestCase):
                     {
                         "type": "not_run",
                         "rule_code": "formula_error",
+                        "rule_label": "Formula error",
                         "sheet_name": None,
                         "cell_reference": None,
                         "description": "Cached formula result unavailable",
@@ -91,7 +114,65 @@ class BasicValidationTests(unittest.TestCase):
                     selected_checks=("formula_difference",),
                 )
             )
-        self.assertEqual(error.exception.field_id, "basic-validation-template-label")
+        self.assertEqual(error.exception.field, "template_upload")
+
+    def test_checkboxes_are_available_but_not_preselected(self):
+        def find_by_id(node, element_id):
+            if getattr(node, "id", None) == element_id:
+                return node
+            children = getattr(node, "children", None)
+            if isinstance(children, (list, tuple)):
+                for child in children:
+                    found = find_by_id(child, element_id)
+                    if found is not None:
+                        return found
+            elif children is not None:
+                return find_by_id(children, element_id)
+            return None
+
+        content = build_basic_validation_content()
+        checklist = find_by_id(content, "basic-validation-check-selection")
+        self.assertEqual(checklist.value, [])
+
+    def test_error_summary_is_before_the_heading_and_targets_visible_input(self):
+        from pages.basic_validation import build_basic_validation_form, _input_error_field_id
+        from components.validation_service import build_error_summary
+
+        def find_by_id(node, element_id):
+            if getattr(node, "id", None) == element_id:
+                return node
+            children = getattr(node, "children", None)
+            if isinstance(children, (list, tuple)):
+                for child in children:
+                    found = find_by_id(child, element_id)
+                    if found is not None:
+                        return found
+            elif children is not None:
+                return find_by_id(children, element_id)
+            return None
+
+        def find_link(node):
+            if getattr(node, "href", None):
+                return node
+            children = getattr(node, "children", None)
+            if isinstance(children, (list, tuple)):
+                for child in children:
+                    found = find_link(child)
+                    if found is not None:
+                        return found
+            elif children is not None:
+                return find_link(children)
+            return None
+
+        summary = build_error_summary(
+            "There is a problem",
+            [{"message": "Choose the final Excel workbook.", "field_id": _input_error_field_id("candidate_upload")}],
+        )
+        content = build_basic_validation_content()
+        self.assertEqual(content.children[0].id, "basic-validation-error-summary")
+        upload_form = build_basic_validation_form(errors={"candidate_upload": "Choose the final Excel workbook."})
+        self.assertEqual(find_link(summary).href, "#basic-validation-final-label-input")
+        self.assertIsNotNone(find_by_id(upload_form, "basic-validation-final-label-error"))
 
     def test_formula_and_structure_rules_run_against_uploaded_workbooks(self):
         template = Workbook()

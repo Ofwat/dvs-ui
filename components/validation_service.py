@@ -80,7 +80,6 @@ def build_text_input(
             value=value,
             placeholder=placeholder,
             required=required,
-            className=input_classes,
         )
     )
     return html.Div(
@@ -88,6 +87,7 @@ def build_text_input(
         className="govuk-form-group" + (" govuk-form-group--error" if error else ""),
         **{
             "data-govuk-control": element_id,
+            "data-control-class": input_classes,
             "data-hint-id": hint_id,
             "data-error-id": error_id,
         },
@@ -238,6 +238,8 @@ def build_file_upload(
     current_filename: str | None = None,
     hint: str | None = None,
     error: str | None = None,
+    contents: str | None = None,
+    filename: str | None = None,
 ):
     if isinstance(upload_id, str):
         label_id = f"{upload_id}-label"
@@ -267,6 +269,8 @@ def build_file_upload(
             className="govuk-!-width-full",
             accept=accept,
             multiple=False,
+            contents=contents,
+            filename=filename,
         )
     )
     children[-1] = html.Div(
@@ -336,6 +340,24 @@ def build_notification_banner(title: str, message: str, *, kind: str = "success"
     )
 
 
+def build_feedback_message(
+    title: str,
+    message: str,
+    *,
+    element_id: str | None = None,
+    inset: bool = False,
+):
+    """Render a heading and explanatory text using shared GOV.UK typography."""
+    content = [
+        html.H2(title, className="govuk-heading-m"),
+        html.P(message, className="govuk-body"),
+    ]
+    props = {"id": element_id} if element_id else {}
+    if inset:
+        return html.Div(content, className="govuk-inset-text", role="status", **props)
+    return html.Div(content, role="status", **props)
+
+
 def build_template_download_link(filename: str, href: str):
     return html.A(
         f"Download {filename}",
@@ -397,7 +419,6 @@ def build_progress_indicator(
     progress_attributes = {
         "id": f"{element_id}-progress",
         "max": maximum,
-        "className": "app-validation-progress",
         "aria-labelledby": f"{element_id}-label",
     }
     if current is not None:
@@ -411,7 +432,47 @@ def build_progress_indicator(
     )
 
 
-def build_data_table(headers: list[str], rows: list[list[object]], *, caption: str):
+def build_progress_region(
+    label: str,
+    *,
+    value: int | None,
+    element_id: str,
+    maximum: int = 100,
+    interval_ms: int = 300,
+    interval_enabled: bool = False,
+    hidden: bool = False,
+):
+    """Build a shared progress region with its animation/polling interval."""
+    if interval_ms < 1:
+        raise ValueError("interval_ms must be a positive integer")
+    return html.Div(
+        [
+            build_progress_indicator(
+                label,
+                value=value,
+                maximum=maximum,
+                element_id=element_id,
+            ),
+            dcc.Interval(
+                id=f"{element_id}-tick",
+                interval=interval_ms,
+                n_intervals=0,
+                disabled=not interval_enabled,
+            ),
+        ],
+        id=f"{element_id}-region",
+        hidden=hidden,
+        **{"aria-live": "polite"},
+    )
+
+
+def build_data_table(
+    headers: list[str],
+    rows: list[list[object]],
+    *,
+    caption: str,
+    first_column_is_row_header: bool = False,
+):
     if any(len(row) != len(headers) for row in rows):
         raise ValueError("Each data table row must have the same number of cells as headers")
     table = html.Table(
@@ -430,7 +491,12 @@ def build_data_table(headers: list[str], rows: list[list[object]], *, caption: s
             html.Tbody(
                 [
                     html.Tr(
-                        [html.Td(value, className="govuk-table__cell") for value in row],
+                        [
+                            html.Th(value, scope="row", className="govuk-table__header")
+                            if first_column_is_row_header and index == 0
+                            else html.Td(value, className="govuk-table__cell")
+                            for index, value in enumerate(row)
+                        ],
                         className="govuk-table__row",
                     )
                     for row in rows

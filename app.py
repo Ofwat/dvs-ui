@@ -26,6 +26,8 @@ from components.validation_service import build_service_footer
 from components.phase import build_phase
 from pages import DEFAULT_PAGE, get_navigation_pages, get_page_by_path
 from pages.basic_validation import register_basic_validation_callbacks
+from application.basic_validation import BasicValidationApplication
+from services.local_basic_validation_jobs import LocalBasicValidationJobs
 from pages.mockup_flow_preview import (
     FLOW_PREVIEW_PATH,
     build_admin_context,
@@ -47,6 +49,7 @@ from services.identity import (
     LocalInteractiveIdentityProvider,
     MicrosoftGraphProfileClient,
     current_principal,
+    current_session_scope,
     log_page_view,
     register_identity_routes,
 )
@@ -145,7 +148,8 @@ app.layout = html.Div(
 )
 
 register_online_mode_callbacks(app)
-register_basic_validation_callbacks(app)
+basic_validation_api = BasicValidationApplication(LocalBasicValidationJobs())
+register_basic_validation_callbacks(app, basic_validation_api, current_session_scope)
 register_dimension_loader_callbacks(app)
 register_interim_solution_callbacks(app)
 register_component_preview_callbacks(app)
@@ -427,4 +431,5 @@ def update_union_table(template_data, final_data):
 
 
 if __name__ == "__main__":
-    app.run(debug=True, dev_tools_ui=False)
+    # Keep the process-local job adapter in one web process during local runs.
+    app.run(debug=True, use_reloader=False, dev_tools_ui=False)

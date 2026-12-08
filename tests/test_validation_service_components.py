@@ -23,6 +23,7 @@ from components.validation_service import (
     build_primary_button,
     build_data_table,
     build_progress_indicator,
+    build_progress_region,
     build_select,
     build_service_footer,
     build_text_input,
@@ -98,13 +99,14 @@ class ValidationServiceComponentTests(unittest.TestCase):
         label, hint, error, visible_input = component.children
         self.assertEqual(label.htmlFor, "submission-id")
         self.assertEqual(visible_input.id, "submission-id")
-        self.assertEqual(
-            visible_input.className,
-            "govuk-input govuk-!-width-two-thirds govuk-input--error",
-        )
+        self.assertNotIn("className", visible_input.to_plotly_json()["props"])
         self.assertEqual(visible_input.type, "text")
         self.assertEqual(visible_input.required, False)
         self.assertEqual(error.id, "submission-id-error")
+        self.assertEqual(
+            component.to_plotly_json()["props"]["data-control-class"],
+            "govuk-input govuk-!-width-two-thirds govuk-input--error",
+        )
         self.assertEqual(component.to_plotly_json()["props"]["data-hint-id"], "submission-id-hint")
         self.assertEqual(component.to_plotly_json()["props"]["data-error-id"], "submission-id-error")
 
@@ -145,7 +147,7 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(upload.accept, ".xlsx")
         self.assertFalse(upload.multiple)
         self.assertEqual(upload.id, {"type": "template-upload", "index": 1})
-        self.assertIn("govuk-file-upload", upload.className)
+        self.assertEqual(upload_group.to_plotly_json()["props"]["data-module"], "govuk-file-upload")
         self.assertEqual(component.children[0].htmlFor, "template-upload-label-1-input")
         self.assertEqual(upload_group.to_plotly_json()["props"]["data-file-input-id"], "template-upload-label-1-input")
 
@@ -168,7 +170,8 @@ class ValidationServiceComponentTests(unittest.TestCase):
         select = component.children[-1]
         self.assertEqual(select.className, "govuk-select")
         self.assertEqual(select.children[0].value, "")
-        self.assertEqual(select.value, "open")
+        self.assertTrue(select.children[1].selected)
+        self.assertFalse(select.children[2].selected)
         self.assertEqual(select.children[0].children, "Choose a status")
 
     def test_error_summary_links_to_problem_control(self):
@@ -196,6 +199,32 @@ class ValidationServiceComponentTests(unittest.TestCase):
         component = build_progress_indicator("Checking workbook", value=None)
         progress = component.children[1]
         self.assertNotIn("value", progress.to_plotly_json()["props"])
+
+    def test_progress_region_owns_shared_markup_and_interval(self):
+        component = build_progress_region(
+            "Checking workbook",
+            value=None,
+            element_id="shared-progress",
+            hidden=True,
+        )
+        self.assertEqual(component.id, "shared-progress-region")
+        self.assertTrue(component.hidden)
+        self.assertEqual(component.to_plotly_json()["props"]["aria-live"], "polite")
+        self.assertEqual(component.children[0].className, "govuk-form-group")
+        self.assertNotIn("value", component.children[0].children[1].to_plotly_json()["props"])
+        interval = component.children[1]
+        self.assertEqual(interval.id, "shared-progress-tick")
+        self.assertEqual(interval.interval, 300)
+        self.assertTrue(interval.disabled)
+
+    def test_progress_region_rejects_invalid_interval(self):
+        with self.assertRaises(ValueError):
+            build_progress_region(
+                "Checking workbook",
+                value=None,
+                element_id="shared-progress",
+                interval_ms=0,
+            )
 
     def test_results_table_has_caption_and_rejects_misaligned_rows(self):
         region = build_data_table(["Sheet", "Cell"], [["Inputs", "A1"]], caption="Issues found")
@@ -296,6 +325,14 @@ class ValidationServiceComponentTests(unittest.TestCase):
             "The company will no longer be able to use this submission.",
         ):
             self.assertIn(expected, text)
+
+    def test_component_preview_shows_both_shared_progress_states(self):
+        preview = build_component_preview()
+        text = str(preview.children)
+
+        self.assertIn("Shared progress component", text)
+        self.assertIn("component-preview-progress-indeterminate-region", text)
+        self.assertIn("component-preview-progress-region", text)
 
         management = next(
             child for child in preview.children

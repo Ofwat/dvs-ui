@@ -104,13 +104,16 @@ The Dash view receives only `SignInOptions`. The Flask adapter owns redirects an
 
 ### Basic validation check selection
 
-The basic-validation page sends the final workbook, template and selected check IDs to one application API:
+The basic-validation page sends the final workbook, template and selected check IDs to the basic-validation application API. It does not call the validator or job runner directly:
 
 ```text
-validate_basic_workbooks(BasicValidationRequest) -> BasicValidationResult
+start(owner_id, BasicValidationRequest) -> job_id
+poll(owner_id, job_id) -> (complete, BasicValidationResult | None)
 ```
 
-`start_basic_validation(request) -> job_id` submits the typed request to the local worker process. `get_basic_validation_job(job_id) -> (complete, result)` is polled by the Dash adapter while the shared progress component animates. The worker runs the selected DataPrepKit checks, writes uploaded bytes to a per-run temporary directory because DataPrepKit currently accepts paths, removes that directory as the call returns, and returns a JSON-safe `BasicValidationResult` containing only filenames, check outcomes and findings. The Dash adapter clears both upload-control properties after accepting a run. The default checks are formula difference, structure difference, formula error and unexpected formula. The unexpected-formula rule infers candidate input fill colours from styled blank cells in the uploaded template; if none are available it reports that check as not run. The upload body is limited to 100 MB total.
+The Dash adapter gets `owner_id` from the identity/session API and makes application API calls for submit and poll. The application API validates request metadata before the adapter clears either upload control. Correctable errors use semantic field keys (`candidate_upload`, `template_upload`, `checks`); the page maps those keys to shared GOV.UK error components and visible control IDs. The local job adapter binds each opaque job ID to that owner, so another browser session cannot poll the job or read its result.
+
+The current `LocalBasicValidationJobs` adapter uses one process-pool worker, an in-memory registry, one active validation per owner and a maximum of two outstanding jobs across the local service. It is local/single-worker only; jobs are not shared across web workers or instances. The stable `BasicValidationJobs` API is the replacement point for a durable job repository and queue later. Do not add queue details to the Dash page or application use case. The worker runs selected DataPrepKit checks, writes uploads to a per-run temporary directory because DataPrepKit currently accepts paths, removes that directory on return and returns only filenames, check outcomes and findings. The four checks are available but none is selected initially. Unexpected-formula uses solid fill colours from blank template cells to infer input cells; if none are found it reports the check as not run. Combined workbook size is limited to 100 MB.
 
 The local dashboard currently coordinates jobs through a process-local registry and one process-pool worker. This is enough to keep workbook work off the Dash request handler for local end-to-end runs. It is not the production job store or queue: production must replace it with the durable job repository and queue contracts described above so jobs remain available across web workers and app instances.
 
