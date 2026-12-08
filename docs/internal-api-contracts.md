@@ -39,6 +39,8 @@ build_page(view: PageViewModel) -> dash_component
 
 The web adapter owns callbacks. It maps Dash input values to typed application commands and maps application results to a view model and navigation outcome. No hidden browser values or page-specific callback shortcuts act as internal APIs.
 
+Shared radio and checkbox groups render one visible GOV.UK input group and expose one in-memory `dcc.Store` using the group ID: `data` contains the selected value for a radio group and a list of selected values for a checkbox group. The shared choice event adapter updates this store; pages read `data` and do not mirror the controls into hidden `RadioItems` or `Checklist` components.
+
 ### 2. Application use cases
 
 The application layer is the only entry point for user and admin actions. Every call receives an explicit authenticated `Actor` and returns a typed result or stable error code.

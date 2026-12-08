@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from refactor.components.header import build_auth_widget, build_header
-from refactor.components.service_navigation import build_service_navigation
+from components.header import build_auth_widget, build_header
+from components.service_navigation import build_service_navigation
 
 
 class HeaderAuthTests(unittest.TestCase):
@@ -27,12 +27,12 @@ class HeaderAuthTests(unittest.TestCase):
         )
         payload = widget.to_plotly_json()
         children = payload["props"]["children"]
-        self.assertEqual(len(children), 2)
+        self.assertEqual(len(children), 3)
         self.assertEqual(
             children[0].to_plotly_json()["props"]["children"],
             "Example User from Ofwat",
         )
-        sign_out = children[1].to_plotly_json()
+        sign_out = children[2].to_plotly_json()
         self.assertEqual(sign_out["type"], "A")
         self.assertEqual(sign_out["props"]["children"], "Sign out")
 
@@ -41,7 +41,7 @@ class HeaderAuthTests(unittest.TestCase):
             {"signed_in": True, "display_name": "Alex Example", "organisation_name": "Example Water"},
             logout_button_id="component-preview-logout-example",
         )
-        sign_out = widget.children[1].to_plotly_json()
+        sign_out = widget.children[2].to_plotly_json()
         self.assertEqual(sign_out["props"]["id"], "component-preview-logout-example")
 
     def test_header_uses_the_govuk_product_name_treatment(self):

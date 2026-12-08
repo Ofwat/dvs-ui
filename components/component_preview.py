@@ -423,10 +423,10 @@ def register_component_preview_callbacks(app):
         Output("component-preview-feedback", "children"),
         Input("component-preview-process", "value"),
         Input("component-preview-period", "value"),
-        Input("component-preview-checks", "value"),
+        Input("component-preview-checks", "data"),
         Input("component-preview-status-store", "data"),
         Input({"type": "component-preview-upload", "index": "workbook"}, "filename"),
-        Input("component-preview-radio", "value"),
+        Input("component-preview-radio", "data"),
     )
     def update_preview_feedback(
         process_name,

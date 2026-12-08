@@ -11,6 +11,7 @@ from openpyxl.styles import PatternFill
 from pages.basic_validation import (
     CHECK_OPTIONS,
     build_basic_validation_content,
+    _form_field_errors,
     _results_csv,
     _results_filename,
 )
@@ -18,6 +19,7 @@ from application.basic_validation_models import BasicValidationInputError, Basic
 from services.basic_validation import (
     _template_input_colours,
     _should_use_sparse_in_memory_mode,
+    validate_basic_request,
     validate_basic_workbooks,
 )
 
@@ -30,6 +32,26 @@ def _upload(workbook: Workbook) -> str:
 
 
 class BasicValidationTests(unittest.TestCase):
+    def test_client_reported_upload_type_error_is_not_rendered_twice(self):
+        errors = (
+            BasicValidationInputError(
+                "The final Excel workbook must have a .xlsx extension.",
+                "candidate_upload",
+            ).errors[0],
+            BasicValidationInputError(
+                "Choose the Excel template.", "template_upload"
+            ).errors[0],
+            BasicValidationInputError(
+                "Select at least one validation check.", "checks"
+            ).errors[0],
+        )
+
+        rendered = _form_field_errors(errors, {"filename": "final.xlsm"}, None)
+
+        self.assertNotIn("candidate_upload", rendered)
+        self.assertEqual(rendered["template_upload"], "Choose the Excel template.")
+        self.assertEqual(rendered["checks"], "Select at least one validation check.")
+
     def test_page_defaults_to_the_four_dataprepkit_checks(self):
         self.assertEqual(
             [option["value"] for option in CHECK_OPTIONS],
@@ -116,6 +138,59 @@ class BasicValidationTests(unittest.TestCase):
             )
         self.assertEqual(error.exception.field, "template_upload")
 
+    def test_wrong_upload_extensions_are_reported_against_the_matching_field(self):
+        valid_workbook = _upload(Workbook())
+        cases = [
+            (
+                BasicValidationRequest(
+                    candidate_contents=valid_workbook,
+                    candidate_filename="final.xlsm",
+                    template_contents=valid_workbook,
+                    template_filename="template.xlsx",
+                    selected_checks=("formula_difference",),
+                ),
+                "candidate_upload",
+                "The final Excel workbook must have a .xlsx extension.",
+            ),
+            (
+                BasicValidationRequest(
+                    candidate_contents=valid_workbook,
+                    candidate_filename="final.xlsx",
+                    template_contents=valid_workbook,
+                    template_filename="template.xls",
+                    selected_checks=("formula_difference",),
+                ),
+                "template_upload",
+                "The Excel template must have a .xlsx extension.",
+            ),
+        ]
+        for request, field, message in cases:
+            with self.subTest(field=field):
+                with self.assertRaises(BasicValidationInputError) as error:
+                    validate_basic_workbooks(request)
+                self.assertEqual(error.exception.field, field)
+                self.assertEqual(str(error.exception), message)
+
+    def test_request_validation_reports_all_check_and_upload_errors_together(self):
+        request = BasicValidationRequest(
+            candidate_contents=None,
+            candidate_filename="final.xlsm",
+            template_contents=None,
+            template_filename=None,
+            selected_checks=(),
+        )
+        with self.assertRaises(BasicValidationInputError) as error:
+            validate_basic_request(request)
+
+        self.assertEqual(
+            [(item.field, item.message) for item in error.exception.errors],
+            [
+                ("checks", "Select at least one validation check."),
+                ("candidate_upload", "The final Excel workbook must have a .xlsx extension."),
+                ("template_upload", "Choose the Excel template."),
+            ],
+        )
+
     def test_checkboxes_are_available_but_not_preselected(self):
         def find_by_id(node, element_id):
             if getattr(node, "id", None) == element_id:
@@ -132,7 +207,9 @@ class BasicValidationTests(unittest.TestCase):
 
         content = build_basic_validation_content()
         checklist = find_by_id(content, "basic-validation-check-selection")
-        self.assertEqual(checklist.value, [])
+        self.assertEqual(checklist.data, [])
+        self.assertIsNone(find_by_id(content, "basic-validation-final-status"))
+        self.assertIsNone(find_by_id(content, "basic-validation-template-status"))
 
     def test_error_summary_is_before_the_heading_and_targets_visible_input(self):
         from pages.basic_validation import build_basic_validation_form, _input_error_field_id
@@ -169,10 +246,35 @@ class BasicValidationTests(unittest.TestCase):
             [{"message": "Choose the final Excel workbook.", "field_id": _input_error_field_id("candidate_upload")}],
         )
         content = build_basic_validation_content()
-        self.assertEqual(content.children[0].id, "basic-validation-error-summary")
+        column = content.children
+        self.assertEqual(content.className, "govuk-grid-row")
+        self.assertEqual(column.className, "govuk-grid-column-full")
+        self.assertEqual(column.children[0].id, "basic-validation-error-summary")
+        self.assertEqual(column.children[-1].id, "basic-validation-results")
         upload_form = build_basic_validation_form(errors={"candidate_upload": "Choose the final Excel workbook."})
         self.assertEqual(find_link(summary).href, "#basic-validation-final-label-input")
         self.assertIsNotNone(find_by_id(upload_form, "basic-validation-final-label-error"))
+        extension_error = "The final Excel workbook must have a .xlsx extension."
+        mismatch_form = build_basic_validation_form(errors={"candidate_upload": extension_error})
+        self.assertIn(
+            extension_error,
+            str(find_by_id(mismatch_form, "basic-validation-final-label-error")),
+        )
+        all_errors = {
+            "candidate_upload": extension_error,
+            "template_upload": "The Excel template must have a .xlsx extension.",
+            "checks": "Select at least one validation check.",
+        }
+        multiple_error_form = build_basic_validation_form(errors=all_errors)
+        self.assertIn(extension_error, str(find_by_id(multiple_error_form, "basic-validation-final-label-error")))
+        self.assertIn(
+            all_errors["template_upload"],
+            str(find_by_id(multiple_error_form, "basic-validation-template-label-error")),
+        )
+        self.assertIn(
+            all_errors["checks"],
+            str(find_by_id(multiple_error_form, "basic-validation-check-selection-error")),
+        )
 
     def test_formula_and_structure_rules_run_against_uploaded_workbooks(self):
         template = Workbook()

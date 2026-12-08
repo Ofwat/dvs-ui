@@ -42,21 +42,22 @@ class RadioGroupTests(unittest.TestCase):
         )
         fieldset = component.children[0]
         radios = fieldset.children[1]
-        markup = radios.children
+        markup = radios.children.children
         state = component.children[1]
         self.assertEqual(component.className, "govuk-form-group")
         self.assertEqual(fieldset.className, "govuk-fieldset")
         self.assertEqual(radios.className, "govuk-radios")
         self.assertEqual(radios.to_plotly_json()["props"]["data-module"], "govuk-radios")
-        self.assertIn('class="govuk-radios__input"', markup.children)
-        self.assertIn('class="govuk-label govuk-radios__label"', markup.children)
-        self.assertIn('name="dimension-loader-environment--govuk-choice"', markup.children)
-        self.assertNotIn('name="dimension-loader-environment"', markup.children)
-        self.assertIn('value="dev" data-default-checked="true"', markup.children)
+        self.assertIn('class="govuk-radios__item"', markup)
+        self.assertIn('id="dimension-loader-environment-option-0"', markup)
+        self.assertIn('class="govuk-radios__input"', markup)
+        self.assertIn('name="dimension-loader-environment--govuk-choice"', markup)
+        self.assertIn('value="dev" checked', markup)
+        self.assertIn('class="govuk-label govuk-radios__label"', markup)
         self.assertEqual(state.id, "dimension-loader-environment")
-        self.assertIsInstance(state, dcc.RadioItems)
-        self.assertEqual(state.value, "dev")
-        self.assertEqual([option["value"] for option in state.options], ["dev", "prod"])
+        self.assertIsInstance(state, dcc.Store)
+        self.assertEqual(state.data, "dev")
+        self.assertFalse(hasattr(state, "style"))
 
     def test_dimension_loader_page_uses_shared_radio_group(self):
         content = build_dimension_loader_content()

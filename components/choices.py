@@ -16,24 +16,23 @@ def build_govuk_choice_markup(
     hint_id: str | None = None,
     error_id: str | None = None,
 ):
+    if choice_type not in {"checkbox", "radio"}:
+        raise ValueError("choice_type must be 'checkbox' or 'radio'")
+
     component = "checkboxes" if choice_type == "checkbox" else "radios"
     described_by = " ".join(item for item in (hint_id, error_id) if item) or None
     option_markup = []
     for index, option in enumerate(options):
         option_id = f"{state_id}-option-{index}"
-        value = str(option["value"])
         attributes = [
             f'class="govuk-{component}__input"',
             f'id="{escape_html(option_id, quote=True)}"',
-            # Keep the visible native input group separate from Dash's hidden
-            # RadioItems/checkbox state inputs, which use the component ID as
-            # their own HTML name.
             f'name="{escape_html(f"{state_id}--govuk-choice", quote=True)}"',
             f'type="{choice_type}"',
-            f'value="{escape_html(value, quote=True)}"',
+            f'value="{escape_html(str(option["value"]), quote=True)}"',
         ]
-        if value in selected_values:
-            attributes.append('data-default-checked="true"')
+        if str(option["value"]) in selected_values:
+            attributes.append("checked")
         if described_by:
             attributes.append(f'aria-describedby="{escape_html(described_by, quote=True)}"')
         if error_id:
@@ -48,14 +47,11 @@ def build_govuk_choice_markup(
         )
 
     return html.Div(
-        dcc.Markdown(
-            "\n".join(option_markup),
-            dangerously_allow_html=True,
-        ),
+        dcc.Markdown("\n".join(option_markup), dangerously_allow_html=True),
         className=f"govuk-{component}",
         **{
             "data-module": f"govuk-{component}",
             "data-govuk-choice-state-id": state_id,
-            "data-govuk-choice-type": choice_type,
+            "data-govuk-choice-type": "checkbox" if component == "checkboxes" else "radio",
         },
     )

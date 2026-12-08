@@ -73,6 +73,7 @@ The production DataPrepKit integration should be a dedicated validation adapter 
 - `pages/` composes those components into screens and supplies labels, hints, content and component IDs.
 - Pages contain no validation policy, file processing, direct database access or per-page CSS workarounds.
 - Use Dash components with their normal `value`, `contents` and event properties. Do not mirror controls into hidden elements or copy their behavior through page-specific JavaScript.
+- Shared GOV.UK radio and checkbox inputs publish selected values through the group `dcc.Store.data` contract documented in `internal-api-contracts.md`.
 - The presentation receives a view model from the application layer and renders it. It must not treat a URL or browser state as proof that a user may access a resource.
 
 ### Web adapter: Dash callbacks and Flask routes

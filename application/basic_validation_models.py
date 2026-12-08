@@ -5,12 +5,27 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
-class BasicValidationInputError(ValueError):
-    """A correctable request error with a semantic field name, not a UI element ID."""
+@dataclass(frozen=True)
+class BasicValidationFieldError:
+    field: str
+    message: str
 
-    def __init__(self, message: str, field: str = "candidate_upload"):
-        super().__init__(message)
-        self.field = field
+
+class BasicValidationInputError(ValueError):
+    """One or more correctable field errors, independent of presentation IDs."""
+
+    def __init__(
+        self,
+        message: str | None = None,
+        field: str = "candidate_upload",
+        *,
+        errors: tuple[BasicValidationFieldError, ...] | None = None,
+    ):
+        self.errors = errors or (
+            BasicValidationFieldError(field, message or "The submitted value is invalid."),
+        )
+        self.field = self.errors[0].field
+        super().__init__(self.errors[0].message)
 
 
 class BasicValidationBusyError(RuntimeError):
@@ -24,4 +39,3 @@ class BasicValidationRequest:
     template_contents: str | None
     template_filename: str | None
     selected_checks: tuple[str, ...]
-

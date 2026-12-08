@@ -29,4 +29,3 @@ class BasicValidationApplication:
 
     def poll(self, owner_id: str, job_id: str) -> tuple[bool, dict[str, Any] | None]:
         return self.jobs.poll(owner_id, job_id)
-

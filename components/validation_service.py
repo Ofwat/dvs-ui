@@ -13,6 +13,18 @@ def _described_by(*ids: str | None) -> str | None:
     return value or None
 
 
+def _accepted_extension_hint(accept: str, hint: str | None) -> str | None:
+    extensions = [
+        item.strip()
+        for item in accept.split(",")
+        if item.strip().startswith(".")
+    ]
+    if not extensions or all(extension.casefold() in (hint or "").casefold() for extension in extensions):
+        return None
+    noun = "extension" if len(extensions) == 1 else "extensions"
+    return f"Accepted file {noun}: {', '.join(extensions)}."
+
+
 def _error_message(message: str | None, element_id: str):
     if not message:
         return None
@@ -40,6 +52,14 @@ def build_page_section(title: str, children, *, element_id: str | None = None):
         [html.H2(title, className="govuk-heading-l"), *children],
         className="govuk-!-margin-bottom-8",
         **props,
+    )
+
+
+def build_page_grid(children):
+    """Place a page's content in the full-width column of the GOV.UK grid."""
+    return html.Div(
+        html.Div(children, className="govuk-grid-column-full"),
+        className="govuk-grid-row",
     )
 
 
@@ -171,11 +191,10 @@ def build_checkbox_group(
                 className="govuk-fieldset",
                 **{"aria-describedby": described_by},
             ),
-            dcc.Checklist(
+            dcc.Store(
                 id=checkbox_id,
-                options=options,
-                value=value or [],
-                style={"display": "none"},
+                data=value or [],
+                storage_type="memory",
             ),
         ],
         className="govuk-form-group" + (" govuk-form-group--error" if error else ""),
@@ -249,19 +268,26 @@ def build_file_upload(
         ) or "item"
         label_id = f"{upload_id['type']}-label-{id_suffix}"
     input_id = f"{label_id}-input"
-    hint_id = f"{label_id}-hint" if hint else None
-    error_id = f"{label_id}-error" if error else None
-    described_by = _described_by(hint_id, error_id)
+    extension_hint = _accepted_extension_hint(accept, hint)
+    display_hint = " ".join(part for part in (hint, extension_hint) if part)
+    hint_id = f"{label_id}-hint" if display_hint else None
+    error_id = f"{label_id}-error"
+    upload_error_store_id = f"{label_id}-upload-error"
+    described_by = _described_by(hint_id, error_id if error else None)
     children = [html.Label(label, htmlFor=input_id, id=label_id, className="govuk-label")]
-    if hint:
-        children.append(html.Div(hint, id=hint_id, className="govuk-hint"))
+    if display_hint:
+        children.append(html.Div(display_hint, id=hint_id, className="govuk-hint"))
     if current_filename:
         children.append(
             html.P(f"Current file: {current_filename}", className="govuk-body")
         )
-    error_component = _error_message(error, label_id)
-    if error_component:
-        children.append(error_component)
+    error_component = _error_message(error, label_id) or html.P(
+        [],
+        id=error_id,
+        className="govuk-error-message",
+        hidden=True,
+    )
+    children.append(error_component)
     children.append(
         dcc.Upload(
             id=upload_id,
@@ -282,8 +308,10 @@ def build_file_upload(
             "data-file-input-id": input_id,
             "data-hint-id": hint_id,
             "data-error-id": error_id,
+            "data-upload-error-store-id": upload_error_store_id,
         },
     )
+    children.append(dcc.Store(id=upload_error_store_id, storage_type="memory"))
     return html.Div(children, className="govuk-form-group" + (" govuk-form-group--error" if error else ""))
 
 
@@ -311,7 +339,10 @@ def build_error_summary(title: str, errors: Sequence[dict[str, str]], element_id
         ],
         id=element_id,
         className="govuk-error-summary",
-        **{"data-module": "govuk-error-summary"},
+        **{
+            "data-module": "govuk-error-summary",
+            "data-disable-auto-focus": "true",
+        },
     )
 
 
@@ -512,6 +543,67 @@ def build_data_table(
         role="region",
         tabIndex=0,
         **{"aria-label": caption},
+    )
+
+
+def build_validation_results(
+    title: str,
+    message: str,
+    workbook_filename: str,
+    outcome_rows: list[list[object]],
+    finding_rows: list[list[object]],
+    not_run_items: list[str],
+    *,
+    download_button_id: str,
+    section_id: str,
+    heading_id: str,
+):
+    """Render workbook validation outcomes with shared GOV.UK presentation."""
+    children = [
+        build_feedback_message(title, message),
+        html.H2(
+            f"Results for {workbook_filename}",
+            id=heading_id,
+            className="govuk-heading-l",
+        ),
+        build_action_group(
+            [build_primary_button("Download results (CSV)", element_id=download_button_id)]
+        ),
+        build_data_table(
+            ["Check", "Status", "Issues", "Cells checked"],
+            outcome_rows,
+            caption="Validation check results",
+            first_column_is_row_header=True,
+        ),
+    ]
+    if finding_rows:
+        children.extend(
+            [
+                html.H3("Issues found", className="govuk-heading-m"),
+                build_data_table(
+                    ["Check", "Sheet", "Cell", "Details"],
+                    finding_rows,
+                    caption="Validation issues",
+                    first_column_is_row_header=True,
+                ),
+            ]
+        )
+    else:
+        children.append(html.P("No validation issues were reported.", className="govuk-body"))
+    if not_run_items:
+        children.extend(
+            [
+                html.H3("Checks not run", className="govuk-heading-m"),
+                html.Ul(
+                    [html.Li(item) for item in not_run_items],
+                    className="govuk-list",
+                ),
+            ]
+        )
+    return html.Section(
+        children,
+        id=section_id,
+        **{"aria-labelledby": heading_id},
     )
 
 

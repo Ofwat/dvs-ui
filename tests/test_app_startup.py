@@ -57,6 +57,21 @@ class AppStartupTests(unittest.TestCase):
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)
 
+    def test_basic_validation_uses_the_shared_service_footer(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            result = module.render_page("/basic-validation", None, None)
+            self.assertIn("govuk-footer", str(result[5]))
+            self.assertIn("Support links", str(result[5]))
+            self.assertIn("Help using this service", str(result[5]))
+            self.assertIn("Source code", str(result[5]))
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
     def test_service_pages_show_phase_banner(self):
         refactor_dir = Path(__file__).resolve().parents[1]
         sys.path.insert(0, str(refactor_dir))
@@ -66,7 +81,7 @@ class AppStartupTests(unittest.TestCase):
             self.assertTrue(module.get_page_by_path("/services/data-validation")["show_phase"])
             self.assertTrue(module.get_page_by_path("/services/dimension-loader")["show_phase"])
             self.assertTrue(module.get_page_by_path("/services/interim-solution")["show_phase"])
-            self.assertIn("govuk-phase-banner", str(module.render_page("/component-preview", None)[2]))
+            self.assertIn("govuk-phase-banner", str(module.render_page("/component-preview", None, None)[2]))
         finally:
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)
@@ -77,7 +92,7 @@ class AppStartupTests(unittest.TestCase):
         try:
             sys.modules.pop("app", None)
             module = importlib.import_module("app")
-            result = module.render_page("/component-preview", None)
+            result = module.render_page("/component-preview", None, None)
             self.assertEqual(result[6], {"display": "none"})
             self.assertIn("Reusable components preview", str(result[4]))
             self.assertIsNone(result[5])
@@ -92,10 +107,10 @@ class AppStartupTests(unittest.TestCase):
         try:
             sys.modules.pop("app", None)
             module = importlib.import_module("app")
-            index = module.render_page("/flow-preview", None)
-            admin = module.render_page("/flow-preview/edit-submission", None)
+            index = module.render_page("/flow-preview", None, None)
+            admin = module.render_page("/flow-preview/edit-submission", None, None)
             self.assertIn("Validation Service page preview", str(index[4]))
-            self.assertIn("app-service-footer__links", str(index[5]))
+            self.assertIn("govuk-footer", str(index[5]))
             self.assertEqual(index[6], {})
             self.assertIn("Ofwat administration", str(admin[3]))
             self.assertIn("Manage submissions", str(admin[1]))

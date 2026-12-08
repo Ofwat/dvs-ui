@@ -30,19 +30,19 @@ def _questionary():
 
 
 def _common():
-    from refactor.services.data_validation_api.examples import common
+    from services.data_validation_api.examples import common
 
     return common
 
 
 def _online_auth():
-    from refactor import online_auth
+    import online_auth
 
     return online_auth
 
 
 def _workflows():
-    from refactor.services.data_validation_api import workflows
+    from services.data_validation_api import workflows
 
     return workflows
 

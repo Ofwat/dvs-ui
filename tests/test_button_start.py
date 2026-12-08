@@ -29,7 +29,7 @@ class ButtonStartTests(unittest.TestCase):
         masthead = build_home_masthead()
         text = str(masthead)
         self.assertIn("govuk-button__start-icon", text)
-        self.assertIn("Get started", text)
+        self.assertIn("Start now", text)
 
 
 if __name__ == "__main__":

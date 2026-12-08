@@ -41,7 +41,7 @@ def _debug(message: str) -> None:
 
 
 def _scan_sharepoint_folder(folder_url: str) -> list[dict[str, object]]:
-    from refactor.services.data_validation_api.workflows import resolve_sharepoint_folder_listing
+    from services.data_validation_api.workflows import resolve_sharepoint_folder_listing
 
     _context, items = resolve_sharepoint_folder_listing(folder_url)
     return [item for item in items if not item.get("isFolder")]
@@ -950,7 +950,7 @@ def _sync_dimension_jobs(environment: str | None):
 def register_dimension_loader_callbacks(app):
     @app.callback(
         Output("dimension-loader-action-panel", "children"),
-        Input("dimension-loader-environment", "value"),
+        Input("dimension-loader-environment", "data"),
     )
     def update_dimension_loader_action_panel(environment):
         return _build_action_panel(environment)
@@ -968,7 +968,7 @@ def register_dimension_loader_callbacks(app):
         Output("dimension-loader-sync-poll", "disabled"),
         Input("dimension-loader-list", "n_clicks"),
         Input("dimension-loader-sync", "n_clicks"),
-        Input("dimension-loader-environment", "value"),
+        Input("dimension-loader-environment", "data"),
         prevent_initial_call=True,
     )
     def handle_dimension_loader_actions(list_clicks, sync_clicks, environment):

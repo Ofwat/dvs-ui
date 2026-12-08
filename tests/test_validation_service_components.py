@@ -28,6 +28,7 @@ from components.validation_service import (
     build_service_footer,
     build_text_input,
     build_textarea,
+    build_validation_results,
     build_warning_button,
     build_warning_text,
 )
@@ -38,6 +39,39 @@ from components.component_preview import (
 
 
 class ValidationServiceComponentTests(unittest.TestCase):
+    def test_validation_results_own_shared_result_markup(self):
+        component = build_validation_results(
+            "Validation complete",
+            "No issues were found in the selected checks.",
+            "final.xlsx",
+            [["Formula difference", "Passed", "0", "12"]],
+            [["Formula error", "Data", "A1", "Invalid formula"]],
+            ["Unexpected formula: No input cells were found."],
+            download_button_id="download-results",
+            section_id="validation-results",
+            heading_id="validation-results-heading",
+        )
+
+        def find_by_id(node, element_id):
+            if getattr(node, "id", None) == element_id:
+                return node
+            children = getattr(node, "children", None)
+            if isinstance(children, (list, tuple)):
+                for child in children:
+                    found = find_by_id(child, element_id)
+                    if found is not None:
+                        return found
+            elif children is not None:
+                return find_by_id(children, element_id)
+            return None
+
+        self.assertEqual(component.id, "validation-results")
+        self.assertEqual(getattr(component, "aria-labelledby"), "validation-results-heading")
+        self.assertIsNotNone(find_by_id(component, "validation-results-heading"))
+        self.assertIsNotNone(find_by_id(component, "download-results"))
+        self.assertIn("Validation issues", str(component.children))
+        self.assertIn("Checks not run", str(component.children))
+
     def test_page_heading_supports_intro_and_step_guidance(self):
         component = build_page_heading(
             "Add a submission",
@@ -126,13 +160,20 @@ class ValidationServiceComponentTests(unittest.TestCase):
         fieldset = component.children[0]
         choices = fieldset.children[-1]
         markup = choices.children.children
-        checklist = component.children[1]
+        state = component.children[1]
         self.assertEqual(fieldset.children[0].children, "Checks to run")
         self.assertEqual(choices.className, "govuk-checkboxes")
+        self.assertIn('class="govuk-checkboxes__item"', markup)
+        self.assertIn('id="checks-option-0"', markup)
         self.assertIn('class="govuk-checkboxes__input"', markup)
         self.assertIn('class="govuk-label govuk-checkboxes__label"', markup)
-        self.assertEqual(checklist.value, [])
-        self.assertEqual(checklist.options[0]["value"], "formula-errors")
+        self.assertEqual(
+            choices.to_plotly_json()["props"]["data-module"],
+            "govuk-checkboxes",
+        )
+        self.assertIsInstance(state, dcc.Store)
+        self.assertEqual(state.data, [])
+        self.assertFalse(hasattr(state, "style"))
         self.assertEqual(fieldset.to_plotly_json()["props"]["aria-describedby"], "checks-hint")
 
     def test_file_upload_exposes_file_types_and_upload_feedback_target(self):
@@ -142,14 +183,16 @@ class ValidationServiceComponentTests(unittest.TestCase):
             accept=".xlsx",
             hint="Upload the workbook template for this company.",
         )
-        upload_group = component.children[-1]
+        upload_group = component.children[-2]
         upload = upload_group.children
         self.assertEqual(upload.accept, ".xlsx")
+        self.assertIn("Accepted file extension: .xlsx.", component.children[1].children)
         self.assertFalse(upload.multiple)
         self.assertEqual(upload.id, {"type": "template-upload", "index": 1})
         self.assertEqual(upload_group.to_plotly_json()["props"]["data-module"], "govuk-file-upload")
         self.assertEqual(component.children[0].htmlFor, "template-upload-label-1-input")
         self.assertEqual(upload_group.to_plotly_json()["props"]["data-file-input-id"], "template-upload-label-1-input")
+        self.assertEqual(component.children[-1].id, "template-upload-label-1-upload-error")
 
     def test_file_upload_can_show_an_existing_configured_filename(self):
         component = build_file_upload(
@@ -157,7 +200,15 @@ class ValidationServiceComponentTests(unittest.TestCase):
             "company-template",
             current_filename="AFW_QD.xlsx",
         )
-        self.assertEqual(component.children[1].children, "Current file: AFW_QD.xlsx")
+        self.assertEqual(component.children[2].children, "Current file: AFW_QD.xlsx")
+
+    def test_file_upload_shows_each_accepted_extension(self):
+        component = build_file_upload(
+            "Rules file",
+            "rules-upload",
+            accept=".yaml,.yml",
+        )
+        self.assertEqual(component.children[1].children, "Accepted file extensions: .yaml, .yml.")
 
     def test_select_has_empty_prompt_and_selected_value(self):
         component = build_select(
@@ -180,6 +231,7 @@ class ValidationServiceComponentTests(unittest.TestCase):
             [{"message": "Enter a valid submission ID.", "field_id": "submission-id"}],
         )
         self.assertEqual(component.to_plotly_json()["props"]["data-module"], "govuk-error-summary")
+        self.assertEqual(component.to_plotly_json()["props"]["data-disable-auto-focus"], "true")
         self.assertEqual(component.children[0].role, "alert")
         self.assertIn("#submission-id", str(component.to_plotly_json()))
 

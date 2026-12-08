@@ -353,7 +353,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 source_href="#source-code",
                 version=os.getenv("APP_VERSION", "1.0.0 (example)"),
             )
-            if page["path"] == "/"
+            if page["path"] in {"/", "/basic-validation"}
             else build_footer()
         ),
         {},

@@ -653,7 +653,7 @@ def _build_list_results(environment: str | None):
 
 
 def _scan_sharepoint_folder(folder_url: str) -> list[dict[str, object]]:
-    from refactor.services.data_validation_api.workflows import resolve_sharepoint_folder_listing
+    from services.data_validation_api.workflows import resolve_sharepoint_folder_listing
 
     _context, items = resolve_sharepoint_folder_listing(folder_url)
     return [item for item in items if not item.get("isFolder")]
@@ -1008,7 +1008,7 @@ def _sync_dimension_jobs(environment: str | None):
 def register_interim_solution_callbacks(app):
     @app.callback(
         Output("interim-solution-action-panel", "children"),
-        Input("interim-solution-environment", "value"),
+        Input("interim-solution-environment", "data"),
     )
     def update_interim_solution_action_panel(environment):
         return _build_action_panel(environment)
@@ -1027,7 +1027,7 @@ def register_interim_solution_callbacks(app):
         Output("interim-solution-sync-poll", "disabled"),
         Input("interim-solution-list", "n_clicks"),
         Input("interim-solution-sync", "n_clicks"),
-        Input("interim-solution-environment", "value"),
+        Input("interim-solution-environment", "data"),
         prevent_initial_call=True,
     )
     def handle_interim_solution_actions(list_clicks, sync_clicks, environment):

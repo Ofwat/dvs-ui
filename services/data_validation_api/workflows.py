@@ -6,7 +6,7 @@ import json
 from typing import Any, Callable
 from uuid import UUID, uuid4
 
-from refactor.services.data_validation_api.submission_service import (
+from services.data_validation_api.submission_service import (
     CreateSubmissionRequest,
     EditSubmissionRequest,
     OrganisationSubmissionRef,
@@ -17,7 +17,7 @@ from refactor.services.data_validation_api.submission_service import (
     UNSET_NOTE,
     ValidationServiceApi,
 )
-from refactor.services.data_validation_api.validation_run_api import (
+from services.data_validation_api.validation_run_api import (
     CreateRunRequest,
     FinalizeRunRequest,
     GetRunRequest,
@@ -61,7 +61,7 @@ def _list_sharepoint_descendants(
     *,
     parent_relative_path: str = "",
 ) -> list[dict[str, Any]]:
-    from refactor.online_auth import list_sharepoint_drive_items
+    from online_auth import list_sharepoint_drive_items
 
     items_ok, items_payload = list_sharepoint_drive_items(drive_id, parent_item_id)
     require_ok("list_sharepoint_drive_items", items_ok, items_payload)
@@ -84,7 +84,7 @@ def _list_sharepoint_descendants(
 
 
 def resolve_sharepoint_folder_listing(share_url: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    from refactor.online_auth import get_drive, resolve_sharepoint_share_url
+    from online_auth import get_drive, resolve_sharepoint_share_url
 
     success, payload = resolve_sharepoint_share_url(share_url)
     require_ok("resolve_sharepoint_share_url", success, payload)
@@ -168,7 +168,7 @@ def extract_item_modified_by(item_payload: dict[str, Any]) -> str | None:
 
 
 def _build_tracked_file_from_item(drive_id: str, item_id: str, relative_path: str, item_payload: dict[str, Any] | None = None) -> TrackedFileRef:
-    from refactor.online_auth import download_sharepoint_item
+    from online_auth import download_sharepoint_item
 
     file_ok, file_payload = download_sharepoint_item(drive_id, item_id)
     require_ok("download_sharepoint_item", file_ok, file_payload)
@@ -301,7 +301,7 @@ def refresh_source_hashes(source_payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def resolve_sharepoint_file_bytes(source_payload: dict[str, Any], relative_path: str) -> tuple[bytes, dict[str, Any]]:
-    from refactor.online_auth import download_sharepoint_item
+    from online_auth import download_sharepoint_item
 
     source = SharePointSourceRef.from_dict(source_payload)
     if not source.folder_url:

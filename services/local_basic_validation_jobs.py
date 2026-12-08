@@ -19,9 +19,7 @@ from application.basic_validation_models import (
     BasicValidationInputError,
     BasicValidationRequest,
 )
-from services.basic_validation import (
-    validate_basic_workbooks,
-)
+from services.basic_validation import validate_basic_workbooks
 
 
 _RESULT_TTL_SECONDS = 600
@@ -114,4 +112,3 @@ class LocalBasicValidationJobs(BasicValidationJobs):
                     "message": "We could not find this validation. Upload your workbooks and try again.",
                 }
             return True, job["result"]
-

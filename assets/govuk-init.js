@@ -19,6 +19,146 @@ function initialiseGovukFrontend() {
       };
       const initialisedModules = new WeakSet();
       const moduleInstances = new WeakMap();
+      const focusedErrorSummaryContents = new WeakMap();
+
+      function getErrorSummarySignature(summary) {
+        return Array.from(summary.querySelectorAll(".govuk-error-summary__list a[href]"))
+          .map((link) => `${link.getAttribute("href")}\u0000${link.textContent}`)
+          .join("\u0001");
+      }
+
+      function focusErrorSummary(summary) {
+        const signature = getErrorSummarySignature(summary);
+        if (!signature || focusedErrorSummaryContents.get(summary) === signature) return;
+        focusedErrorSummaryContents.set(summary, signature);
+
+        window.requestAnimationFrame(() => {
+          if (!summary.isConnected || getErrorSummarySignature(summary) !== signature) return;
+
+          const firstErrorLink = summary.querySelector(".govuk-error-summary__list a[href]");
+          const focusTarget = firstErrorLink || summary;
+          if (document.activeElement === focusTarget) return;
+
+          if (focusTarget === summary && !summary.hasAttribute("tabindex")) {
+            summary.setAttribute("tabindex", "-1");
+            summary.addEventListener(
+              "blur",
+              () => summary.removeAttribute("tabindex"),
+              { once: true },
+            );
+          }
+          focusTarget.focus();
+        });
+      }
+
+      function focusErrorSummariesWithin(root) {
+        const summaries = new Set([
+          ...(root.matches?.(".govuk-error-summary") ? [root] : []),
+          ...root.querySelectorAll(".govuk-error-summary"),
+        ]);
+        const containingSummary = root.closest?.(".govuk-error-summary");
+        if (containingSummary) summaries.add(containingSummary);
+        summaries.forEach(focusErrorSummary);
+      }
+
+      function acceptedFileTypes(accept) {
+        return (accept || "")
+          .split(",")
+          .map((item) => item.trim().toLowerCase())
+          .filter(Boolean);
+      }
+
+      function fileMatchesAcceptedTypes(file, accept) {
+        const acceptedTypes = acceptedFileTypes(accept);
+        if (!acceptedTypes.length) return true;
+
+        const filename = file.name.toLowerCase();
+        const mimeType = (file.type || "").toLowerCase();
+        return acceptedTypes.some((type) => {
+          if (type.startsWith(".")) return filename.endsWith(type);
+          if (type.endsWith("/*")) return mimeType.startsWith(`${type.slice(0, -1)}`);
+          return type === mimeType;
+        });
+      }
+
+      function fileTypeErrorMessage(wrapper, fileInput) {
+        const label = wrapper.closest(".govuk-form-group")?.querySelector("label")?.textContent.trim();
+        const labelText = label || "The selected file";
+        const extensions = acceptedFileTypes(fileInput.accept).filter((type) => type.startsWith("."));
+        if (extensions.length === 1) {
+          return `The ${labelText} must have a ${extensions[0]} extension.`;
+        }
+        if (extensions.length > 1) {
+          return `The ${labelText} must have one of these extensions: ${extensions.join(", ")}.`;
+        }
+        return `The ${labelText} must be a file of an accepted type.`;
+      }
+
+      function refreshFileUploadDescription(wrapper, fileInput) {
+        const hintId = wrapper.dataset.hintId;
+        const errorId = wrapper.dataset.errorId;
+        const errorElement = errorId && document.getElementById(errorId);
+        const describedBy = [hintId, errorElement && !errorElement.hidden ? errorId : null]
+          .filter((id) => id && document.getElementById(id));
+        if (describedBy.length) {
+          fileInput.setAttribute("aria-describedby", describedBy.join(" "));
+        } else {
+          fileInput.removeAttribute("aria-describedby");
+        }
+        if (errorElement && !errorElement.hidden) {
+          fileInput.setAttribute("aria-invalid", "true");
+          fileInput.classList.add("govuk-file-upload--error");
+          wrapper.closest(".govuk-form-group")?.classList.add("govuk-form-group--error");
+        } else {
+          fileInput.removeAttribute("aria-invalid");
+          fileInput.classList.remove("govuk-file-upload--error");
+          wrapper.closest(".govuk-form-group")?.classList.remove("govuk-form-group--error");
+        }
+      }
+
+      function updateFileUploadError(wrapper, fileInput, file) {
+        const errorId = wrapper.dataset.errorId;
+        const errorElement = errorId && document.getElementById(errorId);
+        if (!errorElement) return;
+
+        const invalidFile = file && !fileMatchesAcceptedTypes(file, fileInput.accept);
+        if (invalidFile) {
+          const prefix = document.createElement("span");
+          prefix.className = "govuk-visually-hidden";
+          prefix.textContent = "Error: ";
+          errorElement.replaceChildren(prefix, document.createTextNode(fileTypeErrorMessage(wrapper, fileInput)));
+          errorElement.hidden = false;
+          errorElement.dataset.uploadErrorSource = "extension";
+        } else if (!file || fileMatchesAcceptedTypes(file, fileInput.accept)) {
+          errorElement.replaceChildren();
+          errorElement.hidden = true;
+          delete errorElement.dataset.uploadErrorSource;
+        }
+        refreshFileUploadDescription(wrapper, fileInput);
+
+        const storeId = wrapper.dataset.uploadErrorStoreId;
+        if (storeId && window.dash_clientside?.set_props) {
+          window.dash_clientside.set_props(storeId, {
+            data: invalidFile ? { filename: file.name } : null,
+          });
+        }
+      }
+
+      function initialiseFileTypeValidation(wrapper, fileInput) {
+        if (fileInput.dataset.fileTypeValidationInitialised === "true") return;
+        fileInput.dataset.fileTypeValidationInitialised = "true";
+        fileInput.addEventListener("change", () => {
+          updateFileUploadError(wrapper, fileInput, fileInput.files?.[0] || null);
+        }, true);
+        if (wrapper.dataset.fileTypeDropValidationInitialised !== "true") {
+          wrapper.dataset.fileTypeDropValidationInitialised = "true";
+          wrapper.addEventListener("drop", (event) => {
+            const currentInput = wrapper.querySelector('input[type="file"]');
+            const file = event.dataTransfer?.files?.[0];
+            if (file && currentInput) updateFileUploadError(wrapper, currentInput, file);
+          }, true);
+        }
+      }
 
       function prepareFileUploads(root) {
         const wrappers = [
@@ -34,13 +174,8 @@ function initialiseGovukFrontend() {
           fileInput.id = wrapper.dataset.fileInputId;
           fileInput.classList.add("govuk-file-upload");
           fileInput.setAttribute("aria-labelledby", label.id);
-          const describedBy = [wrapper.dataset.hintId, wrapper.dataset.errorId]
-            .filter((id) => id && document.getElementById(id));
-          if (describedBy.length) fileInput.setAttribute("aria-describedby", describedBy.join(" "));
-          if (wrapper.dataset.errorId) {
-            fileInput.setAttribute("aria-invalid", "true");
-            fileInput.classList.add("govuk-file-upload--error");
-          }
+          refreshFileUploadDescription(wrapper, fileInput);
+          initialiseFileTypeValidation(wrapper, fileInput);
         });
       }
 
@@ -105,6 +240,7 @@ function initialiseGovukFrontend() {
       const observer = new MutationObserver((records) => {
         const uploadsToReconcile = new Set();
         records.forEach((record) => {
+          if (record.target instanceof Element) focusErrorSummariesWithin(record.target);
           record.removedNodes.forEach((removedNode) => {
             if (!(removedNode instanceof Element)) return;
             const wrapper = record.target instanceof Element
@@ -115,6 +251,7 @@ function initialiseGovukFrontend() {
           record.addedNodes.forEach((node) => {
             if (!(node instanceof Element)) return;
             initialiseAddedNode(node);
+            focusErrorSummariesWithin(node);
             const wrapper = node.closest?.('.govuk-file-upload-wrapper[data-module="govuk-file-upload"]');
             if (wrapper) uploadsToReconcile.add(wrapper);
             if (node.matches('.govuk-file-upload-wrapper[data-module="govuk-file-upload"]')) {

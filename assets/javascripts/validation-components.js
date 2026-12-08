@@ -40,18 +40,8 @@
 
   }
 
-  function initialiseChoiceGroups(root) {
-    matchingElements(root, "[data-govuk-choice-state-id]").forEach((group) => {
-      group.querySelectorAll("input[data-default-checked]").forEach((input) => {
-        input.checked = input.dataset.defaultChecked === "true";
-        delete input.dataset.defaultChecked;
-      });
-    });
-  }
-
   function initialise() {
     enhanceFormGroups(document);
-    initialiseChoiceGroups(document);
     updatePageTitle();
     document.addEventListener("change", (event) => {
       const optionInput = event.target;
@@ -63,7 +53,7 @@
           const value = choiceType === "checkbox"
             ? [...choiceGroup.querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.value)
             : optionInput.checked ? optionInput.value : null;
-          window.dash_clientside.set_props(stateId, { value });
+          window.dash_clientside.set_props(stateId, { data: value });
         }
       }
 
@@ -78,7 +68,6 @@
         record.addedNodes.forEach((node) => {
           if (node.nodeType === Node.ELEMENT_NODE) {
             enhanceFormGroups(node);
-            initialiseChoiceGroups(node);
           }
         });
         updatePageTitle();

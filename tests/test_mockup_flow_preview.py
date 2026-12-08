@@ -97,7 +97,7 @@ class MockupFlowPreviewTests(unittest.TestCase):
         self.assertEqual(success.children[0].children[0].children, "Validation complete")
         self.assertIn("govuk-notification-banner--success", success.children[1].className)
         self.assertEqual(failure.children[0].children[0].children, "Your workbook needs changes")
-        self.assertIn("govuk-error-summary", failure.children[1].className)
+        self.assertEqual(failure.children[1].className, "govuk-notification-banner")
 
     def test_submission_created_confirmation_keeps_id_inside_success_banner(self):
         screen = get_mockup_screen("submission-created")

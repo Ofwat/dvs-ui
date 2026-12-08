@@ -10,7 +10,7 @@ ROOT_DIR = Path(__file__).resolve().parents[4]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from refactor.online_auth import (  # noqa: E402
+from online_auth import (  # noqa: E402
     check_token_access,
     download_lakehouse_file,
     get_fabric_pipeline_run,
@@ -22,7 +22,7 @@ from refactor.online_auth import (  # noqa: E402
     trigger_fabric_pipeline,
     write_lakehouse_file,
 )
-from refactor.services.data_validation_api import (  # noqa: E402
+from services.data_validation_api import (  # noqa: E402
     ListSubmissionsRequest,
     StagedAsset,
     TextBackedIdempotencyStore,
@@ -32,7 +32,7 @@ from refactor.services.data_validation_api import (  # noqa: E402
     ValidationRunApi,
     ValidationServiceApi,
 )
-from refactor.services.data_validation_api import workflows as wf  # noqa: E402
+from services.data_validation_api import workflows as wf  # noqa: E402
 
 
 def load_config(config_path: Path) -> dict[str, Any]:

@@ -19,14 +19,15 @@ from application.basic_validation_models import (
 from components.validation_service import (
     build_action_group,
     build_checkbox_group,
-    build_data_table,
     build_error_summary,
     build_feedback_message,
     build_file_upload,
     build_page_heading,
+    build_page_grid,
     build_page_section,
     build_primary_button,
     build_progress_region,
+    build_validation_results,
 )
 
 
@@ -145,7 +146,6 @@ def build_basic_validation_form(
                         contents=candidate_contents,
                         filename=candidate_filename,
                     ),
-                    html.P(id="basic-validation-final-status", className="govuk-body"),
                     build_file_upload(
                         "Excel template",
                         "basic-validation-template",
@@ -155,7 +155,6 @@ def build_basic_validation_form(
                         contents=template_contents,
                         filename=template_filename,
                     ),
-                    html.P(id="basic-validation-template-status", className="govuk-body"),
                 ],
             ),
             build_page_section(
@@ -181,12 +180,11 @@ def build_basic_validation_form(
             ),
         ],
         id="basic-validation-form-content",
-        className="govuk-grid-column-full",
     )
 
 
 def build_basic_validation_content():
-    return html.Div(
+    return build_page_grid(
         [
             html.Div(id="basic-validation-error-summary"),
             html.Div(id="basic-validation-form", children=build_basic_validation_form()),
@@ -200,8 +198,7 @@ def build_basic_validation_content():
             dcc.Store(id="basic-validation-result-store", storage_type="memory"),
             dcc.Download(id="basic-validation-download"),
             html.Div(id="basic-validation-results"),
-        ],
-        className="govuk-grid-row",
+        ]
     )
 
 
@@ -213,8 +210,22 @@ def _input_error_field_id(field: str) -> str:
     }.get(field, "basic-validation-final-label-input")
 
 
-def _form_with_error(field: str, message: str, **values):
-    return build_basic_validation_form(errors={field: message}, **values)
+def _form_with_errors(errors: dict[str, str], **values):
+    return build_basic_validation_form(errors=errors, **values)
+
+
+def _form_field_errors(errors, candidate_upload_error, template_upload_error):
+    """Avoid rendering a second copy of errors already shown by upload controls."""
+    client_reported_fields = set()
+    if candidate_upload_error:
+        client_reported_fields.add("candidate_upload")
+    if template_upload_error:
+        client_reported_fields.add("template_upload")
+    return {
+        error.field: error.message
+        for error in errors
+        if error.field not in client_reported_fields
+    }
 
 
 def register_basic_validation_callbacks(
@@ -223,27 +234,11 @@ def register_basic_validation_callbacks(
     owner_scope,
 ) -> None:
     @app.callback(
-        Output("basic-validation-final-status", "children"),
-        Input("basic-validation-final", "filename"),
-    )
-    def show_final_filename(filename: str | None):
-        return f"Selected file: {filename}" if filename else ""
-
-    @app.callback(
-        Output("basic-validation-template-status", "children"),
-        Input("basic-validation-template", "filename"),
-    )
-    def show_template_filename(filename: str | None):
-        return f"Selected file: {filename}" if filename else ""
-
-    @app.callback(
         Output("basic-validation-selection-summary", "children"),
-        Input("basic-validation-check-selection", "value"),
-        State("basic-validation-check-selection", "options"),
+        Input("basic-validation-check-selection", "data"),
     )
-    def summarize_selection(selected: list[str] | None, options: list[dict[str, str]] | None):
-        total = len(options or [])
-        return f"{len(selected or [])} of {total} checks selected."
+    def summarize_selection(selected: list[str] | None):
+        return f"{len(selected or [])} of {len(CHECK_OPTIONS)} checks selected."
 
     @app.callback(
         Output("basic-validation-job", "data"),
@@ -264,7 +259,9 @@ def register_basic_validation_callbacks(
         State("basic-validation-final", "filename"),
         State("basic-validation-template", "contents"),
         State("basic-validation-template", "filename"),
-        State("basic-validation-check-selection", "value"),
+        State("basic-validation-check-selection", "data"),
+        State("basic-validation-final-label-upload-error", "data"),
+        State("basic-validation-template-label-upload-error", "data"),
         prevent_initial_call=True,
     )
     def begin_validation(
@@ -274,9 +271,17 @@ def register_basic_validation_callbacks(
         template_contents: str | None,
         template_filename: str | None,
         selected_checks: list[str] | None,
+        candidate_upload_error: dict | None,
+        template_upload_error: dict | None,
     ):
         if not n_clicks:
             raise PreventUpdate
+        if candidate_upload_error:
+            candidate_contents = None
+            candidate_filename = candidate_upload_error.get("filename") or candidate_filename
+        if template_upload_error:
+            template_contents = None
+            template_filename = template_upload_error.get("filename") or template_filename
         request = BasicValidationRequest(
             candidate_contents=candidate_contents,
             candidate_filename=candidate_filename,
@@ -289,16 +294,25 @@ def register_basic_validation_callbacks(
         except BasicValidationInputError as exc:
             summary = build_error_summary(
                 "There is a problem",
-                [{"message": str(exc), "field_id": _input_error_field_id(exc.field)}],
+                [
+                    {
+                        "message": error.message,
+                        "field_id": _input_error_field_id(error.field),
+                    }
+                    for error in exc.errors
+                ],
                 element_id="basic-validation-error-summary-component",
             )
             return (
                 None, True, None, "", True, None, False,
                 no_update, no_update, no_update, no_update,
                 summary,
-                _form_with_error(
-                    exc.field,
-                    str(exc),
+                _form_with_errors(
+                    _form_field_errors(
+                        exc.errors,
+                        candidate_upload_error,
+                        template_upload_error,
+                    ),
                     candidate_contents=candidate_contents,
                     candidate_filename=candidate_filename,
                     template_contents=template_contents,
@@ -425,51 +439,18 @@ def register_basic_validation_callbacks(
             if event["type"] in {"error", "warning"}
         ]
         not_run_events = [event for event in result["events"] if event["type"] == "not_run"]
-        content = [
-            build_feedback_message(title, message),
-            html.H3(
-                f"Results for {result['candidate_filename']}",
-                id="basic-validation-results-heading",
-                className="govuk-heading-l",
-            ),
-            build_action_group(
-                [build_primary_button("Download results (CSV)", element_id="basic-validation-download-button")]
-            ),
-            build_data_table(
-                ["Check", "Status", "Issues", "Cells checked"],
-                outcome_rows,
-                caption="Validation check results",
-                first_column_is_row_header=True,
-            ),
+        not_run_items = [
+            f"{event.get('rule_label', event['rule_code'])}: {event['description']}"
+            for event in not_run_events
         ]
-        if finding_rows:
-            content.extend(
-                [
-                    html.H3("Issues found", className="govuk-heading-m"),
-                    build_data_table(
-                        ["Check", "Sheet", "Cell", "Details"],
-                        finding_rows,
-                        caption="Validation issues",
-                        first_column_is_row_header=True,
-                    ),
-                ]
-            )
-        else:
-            content.append(html.P("No validation issues were reported.", className="govuk-body"))
-        if not_run_events:
-            content.extend(
-                [
-                    html.H3("Checks not run", className="govuk-heading-m"),
-                    html.Ul(
-                        [
-                            html.Li(
-                f"{event.get('rule_label', event['rule_code'])}: "
-                                f"{event['description']}"
-                            )
-                            for event in not_run_events
-                        ],
-                        className="govuk-list",
-                    ),
-                ]
-            )
-        return html.Section(content, **{"aria-labelledby": "basic-validation-results-heading"})
+        return build_validation_results(
+            title,
+            message,
+            result["candidate_filename"],
+            outcome_rows,
+            finding_rows,
+            not_run_items,
+            download_button_id="basic-validation-download-button",
+            section_id="basic-validation-results-section",
+            heading_id="basic-validation-results-heading",
+        )

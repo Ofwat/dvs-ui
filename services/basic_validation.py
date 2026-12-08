@@ -14,7 +14,11 @@ from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 
 from openpyxl.utils.cell import range_boundaries
-from application.basic_validation_models import BasicValidationInputError, BasicValidationRequest
+from application.basic_validation_models import (
+    BasicValidationFieldError,
+    BasicValidationInputError,
+    BasicValidationRequest,
+)
 
 
 MAX_WORKBOOK_BYTES = 100 * 1024 * 1024
@@ -80,10 +84,12 @@ def _decode_upload(
     label: str,
     field: str,
 ) -> bytes:
-    if not contents or not filename:
+    if not filename:
         raise BasicValidationInputError(f"Choose the {label}.", field)
     if not filename.casefold().endswith(".xlsx"):
-        raise BasicValidationInputError(f"The {label} must be an Excel workbook (.xlsx).", field)
+        raise BasicValidationInputError(f"The {label} must have a .xlsx extension.", field)
+    if not contents:
+        raise BasicValidationInputError(f"Choose the {label}.", field)
     header, separator, payload = contents.partition(",")
     if not separator or ";base64" not in header.casefold():
         raise BasicValidationInputError(f"The {label} could not be read. Choose it again.", field)
@@ -378,30 +384,7 @@ def _serialise_result(
 
 def validate_basic_workbooks(request: BasicValidationRequest) -> dict[str, Any]:
     """Run selected DataPrepKit checks; upload bytes are deleted when this call returns."""
-    selected = set(request.selected_checks)
-    unknown = selected - set(CHECK_LABELS)
-    if unknown:
-        raise BasicValidationInputError("The selected validation checks are not recognised. Reload the page and try again.", "checks")
-    if not selected:
-        raise BasicValidationInputError("Select at least one validation check.", "checks")
-
-    candidate_bytes = _decode_upload(
-        request.candidate_contents,
-        request.candidate_filename,
-        "final Excel workbook",
-        "candidate_upload",
-    )
-    template_bytes = _decode_upload(
-        request.template_contents,
-        request.template_filename,
-        "Excel template",
-        "template_upload",
-    )
-    if len(candidate_bytes) + len(template_bytes) > MAX_WORKBOOK_BYTES:
-        raise BasicValidationInputError(
-            "The two workbooks must be 100 MB or smaller in total.",
-            "candidate_upload",
-        )
+    selected, candidate_bytes, template_bytes = _validate_basic_request_inputs(request)
     input_colours = _template_input_colours(template_bytes) if "unexpected_formula" in selected else []
     use_sparse_in_memory_mode = _should_use_sparse_in_memory_mode(
         candidate_bytes,
@@ -444,24 +427,56 @@ def validate_basic_workbooks(request: BasicValidationRequest) -> dict[str, Any]:
 
 def validate_basic_request(request: BasicValidationRequest) -> None:
     """Validate fields and upload encodings before the web adapter clears them."""
-    selected = set(request.selected_checks)
-    if selected - set(CHECK_LABELS):
-        raise BasicValidationInputError(
-            "The selected validation checks are not recognised. Reload the page and try again.",
-            "checks",
-        )
-    if not selected:
-        raise BasicValidationInputError("Select at least one validation check.", "checks")
-    candidate = _decode_upload(
-        request.candidate_contents, request.candidate_filename,
-        "final Excel workbook", "candidate_upload",
-    )
-    template = _decode_upload(
-        request.template_contents, request.template_filename,
-        "Excel template", "template_upload",
-    )
-    if len(candidate) + len(template) > MAX_WORKBOOK_BYTES:
-        raise BasicValidationInputError(
-            "The two workbooks must be 100 MB or smaller in total.", "candidate_upload"
-        )
+    _, candidate, template = _validate_basic_request_inputs(request)
     del candidate, template
+
+
+def _validate_basic_request_inputs(
+    request: BasicValidationRequest,
+) -> tuple[set[str], bytes, bytes]:
+    selected = set(request.selected_checks)
+    errors: list[BasicValidationFieldError] = []
+    if selected - set(CHECK_LABELS):
+        errors.append(
+            BasicValidationFieldError(
+                "checks",
+                "The selected validation checks are not recognised. Reload the page and try again.",
+            )
+        )
+    elif not selected:
+        errors.append(BasicValidationFieldError("checks", "Select at least one validation check."))
+
+    candidate = None
+    try:
+        candidate = _decode_upload(
+            request.candidate_contents,
+            request.candidate_filename,
+            "final Excel workbook",
+            "candidate_upload",
+        )
+    except BasicValidationInputError as exc:
+        errors.extend(exc.errors)
+
+    template = None
+    try:
+        template = _decode_upload(
+            request.template_contents,
+            request.template_filename,
+            "Excel template",
+            "template_upload",
+        )
+    except BasicValidationInputError as exc:
+        errors.extend(exc.errors)
+
+    if candidate is not None and template is not None and len(candidate) + len(template) > MAX_WORKBOOK_BYTES:
+        errors.append(
+            BasicValidationFieldError(
+                "candidate_upload",
+                "The two workbooks must be 100 MB or smaller in total.",
+            )
+        )
+
+    if errors:
+        raise BasicValidationInputError(errors=tuple(errors))
+    assert candidate is not None and template is not None
+    return selected, candidate, template

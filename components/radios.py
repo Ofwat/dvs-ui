@@ -27,11 +27,10 @@ def build_radio_group(
                     ),
                 ],
             ),
-            dcc.RadioItems(
+            dcc.Store(
                 id=radio_id,
-                options=options,
-                value=value,
-                style={"display": "none"},
+                data=value,
+                storage_type="memory",
             ),
         ],
     )
