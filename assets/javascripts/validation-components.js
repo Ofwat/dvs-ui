@@ -20,6 +20,16 @@
         group.dataset.errorId,
       ].filter((value) => value && document.getElementById(value));
 
+      const controlClasses = group.dataset.controlClass;
+      if (controlClasses) {
+        control.classList.add(...controlClasses.split(/\s+/).filter(Boolean));
+      }
+
+      if (control instanceof HTMLInputElement && control.classList.contains("dash-input-element")) {
+        control.closest(".dash-input-container")?.classList.remove("dash-input-container", "dash-input");
+        control.classList.remove("dash-input-element");
+      }
+
       if (describedBy.length) {
         control.setAttribute("aria-describedby", describedBy.join(" "));
       }
