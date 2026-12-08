@@ -1,6 +1,9 @@
 import base64
 from pathlib import Path
+import secrets
 import sys
+from datetime import timedelta
+from urllib.parse import parse_qs
 
 import os
 
@@ -22,6 +25,7 @@ from components.component_preview import (
 from components.validation_service import build_service_footer
 from components.phase import build_phase
 from pages import DEFAULT_PAGE, get_navigation_pages, get_page_by_path
+from pages.basic_validation import register_basic_validation_callbacks
 from pages.mockup_flow_preview import (
     FLOW_PREVIEW_PATH,
     build_admin_context,
@@ -33,22 +37,57 @@ from pages.mockup_flow_preview import (
 from pages.data_validation_service import register_online_mode_callbacks
 from pages.dimension_loader_service import register_dimension_loader_callbacks
 from pages.interim_solution_service import register_interim_solution_callbacks
-from online_auth import check_token_access, clear_authentication_state, get_current_auth_identity
 from template_utils import build_index_string
 from env_utils import load_env
+from services.identity import (
+    EntraWebIdentityProvider,
+    IdentityService,
+    IdentitySettings,
+    LocalAccountProvider,
+    LocalInteractiveIdentityProvider,
+    MicrosoftGraphProfileClient,
+    current_principal,
+    log_page_view,
+    register_identity_routes,
+)
+from services.identity.views import build_sign_in_page
+from services.identity.web import safe_local_path
 from public_flow.dash_adapter import register_public_flow_callbacks
 from public_flow.state_machine import FlowContext
 from public_flow.views import PUBLIC_FLOW_PATH, build_public_flow_page
 
 
 load_env()
+DEFAULT_APP_ENV = "production" if os.getenv("WEBSITE_SITE_NAME") else "local"
+APP_ENV = os.getenv("APP_ENV", DEFAULT_APP_ENV).strip().casefold()
+identity_settings = IdentitySettings.from_environment()
+configured_secret = os.getenv("DASH_SECRET_KEY")
+if os.getenv("WEBSITE_SITE_NAME") and APP_ENV == "local":
+    raise RuntimeError("APP_ENV cannot be local when running on Azure App Service.")
+if APP_ENV != "local" and not configured_secret:
+    raise RuntimeError("DASH_SECRET_KEY must be set outside local development.")
+if APP_ENV != "local" and not identity_settings.entra_web_configured:
+    raise RuntimeError("Entra identity settings must be configured outside local development.")
+
 app = dash.Dash(__name__, suppress_callback_exceptions=True)
 app.title = "Validation Service – GOV.UK"
-app.server.secret_key = os.getenv("DASH_SECRET_KEY", "replace-me-with-strong-secret")
+app.server.secret_key = configured_secret or secrets.token_urlsafe(32)
 app.server.config.update(
-    SESSION_COOKIE_SAMESITE="None",
-    SESSION_COOKIE_SECURE=False,
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=1),
+    MAX_CONTENT_LENGTH=(100 * 1024 * 1024 * 4 // 3) + (1024 * 1024),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=APP_ENV != "local",
+    SESSION_REFRESH_EACH_REQUEST=False,
 )
+graph_profile_client = MicrosoftGraphProfileClient()
+identity_service = IdentityService(
+    identity_settings,
+    web_sign_in=EntraWebIdentityProvider(identity_settings, graph_profile_client),
+    interactive_sign_in=LocalInteractiveIdentityProvider(identity_settings, graph_profile_client),
+    local_account=LocalAccountProvider(),
+)
+register_identity_routes(app.server, identity_service)
 app.index_string = build_index_string()
 
 initial_page = DEFAULT_PAGE
@@ -79,7 +118,7 @@ app.layout = html.Div(
                                 initial_nav_items,
                                 active_path=initial_page["path"],
                                 class_name=initial_page["nav_class"],
-                                auth_widget=build_auth_widget(get_current_auth_identity()),
+                                auth_widget=build_auth_widget(),
                             ),
                         ),
                     ],
@@ -106,6 +145,7 @@ app.layout = html.Div(
 )
 
 register_online_mode_callbacks(app)
+register_basic_validation_callbacks(app)
 register_dimension_loader_callbacks(app)
 register_interim_solution_callbacks(app)
 register_component_preview_callbacks(app)
@@ -115,24 +155,12 @@ register_public_flow_callbacks(app)
 @app.callback(
     Output("auth-widget", "children"),
     Input("url", "pathname"),
-    Input("auth-login-button", "n_clicks", allow_optional=True),
-    Input("auth-logout-button", "n_clicks", allow_optional=True),
 )
-def render_auth_widget(_pathname: str | None, _login_clicks: int | None, _logout_clicks: int | None):
-    triggered_id = dash.callback_context.triggered_id
-    if triggered_id == "auth-login-button":
-        success, payload = check_token_access(force=True)
-        if not success:
-            return build_auth_widget(
-                {
-                    "signed_in": False,
-                    "status_message": f"Sign in failed: {payload}",
-                }
-            )
-    elif triggered_id == "auth-logout-button":
-        clear_authentication_state()
-
+def render_auth_widget(_pathname: str | None):
     if _pathname and _pathname.startswith(f"{FLOW_PREVIEW_PATH}/"):
+        principal = current_principal()
+        if principal and principal.auth_method == "local":
+            return build_auth_widget(principal.to_header_identity())
         slug = _pathname.removeprefix(f"{FLOW_PREVIEW_PATH}/").strip("/")
         audience = get_mockup_audience(slug)
         if audience == "public-signed-out":
@@ -158,7 +186,8 @@ def render_auth_widget(_pathname: str | None, _login_clicks: int | None, _logout
         if audience == "admin-signed-out":
             return build_auth_widget()
 
-    return build_auth_widget(get_current_auth_identity())
+    principal = current_principal()
+    return build_auth_widget(principal.to_header_identity() if principal else None)
 
 
 @app.callback(
@@ -174,10 +203,49 @@ def render_auth_widget(_pathname: str | None, _login_clicks: int | None, _logout
     Input("public-flow-context", "data"),
 )
 def render_page(pathname: str | None, search: str | None, flow_context_data: dict | None):
+    try:
+        triggered_props = [item.get("prop_id", "") for item in dash.callback_context.triggered]
+    except Exception:
+        triggered_props = []
+    if not triggered_props or any(prop.startswith(("url.pathname", "url.search")) for prop in triggered_props):
+        log_page_view(current_principal(), pathname)
+
+    if pathname and pathname.rstrip("/") == "/auth":
+        query = parse_qs((search or "").lstrip("?"))
+        next_path = safe_local_path((query.get("next") or [None])[0], "/")
+        error = (query.get("error") or [None])[0]
+        return (
+            "govuk-service-navigation",
+            build_service_navigation([], class_name="govuk-service-navigation"),
+            build_phase(),
+            [],
+            build_sign_in_page(
+                identity_service.sign_in_options(),
+                next_path=next_path,
+                principal=current_principal(),
+                error=error,
+            ),
+            build_footer(),
+            {},
+        )
+
     if pathname and (
         pathname.rstrip("/") == PUBLIC_FLOW_PATH
         or pathname.rstrip("/").startswith(f"{PUBLIC_FLOW_PATH}/")
     ):
+        if not current_principal():
+            requested_path = safe_local_path(pathname.rstrip("/"), "/public-flow/start")
+            if search:
+                requested_path = f"{requested_path}{search if search.startswith('?') else f'?{search}'}"
+            return (
+                "govuk-service-navigation",
+                build_service_navigation([], class_name="govuk-service-navigation"),
+                build_phase(),
+                [],
+                build_sign_in_page(identity_service.sign_in_options(), next_path=requested_path),
+                build_footer(),
+                {},
+            )
         path = pathname.rstrip("/")
         screen = path.removeprefix(PUBLIC_FLOW_PATH).strip("/") or "submission-id"
         context = FlowContext.from_dict(flow_context_data)

@@ -52,7 +52,7 @@ class RadioGroupTests(unittest.TestCase):
         self.assertIn('class="govuk-label govuk-radios__label"', markup.children)
         self.assertIn('name="dimension-loader-environment--govuk-choice"', markup.children)
         self.assertNotIn('name="dimension-loader-environment"', markup.children)
-        self.assertIn('value="dev" checked', markup.children)
+        self.assertIn('value="dev" data-default-checked="true"', markup.children)
         self.assertEqual(state.id, "dimension-loader-environment")
         self.assertIsInstance(state, dcc.RadioItems)
         self.assertEqual(state.value, "dev")

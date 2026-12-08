@@ -38,7 +38,7 @@ def build_auth_widget(identity: dict | None = None, *, logout_button_id: str = "
             html.A(
                 "Sign out",
                 id=logout_button_id,
-                href=f"#{logout_button_id}",
+                href="/auth/logout",
                 className="govuk-link govuk-link--no-visited-state",
             ),
         ],

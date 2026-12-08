@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+from functools import wraps
+from typing import Any, Callable, TypeVar
+from urllib.parse import urlsplit
+
+from flask import Blueprint, current_app, redirect, request, session
+
+from .application import AuthenticatedSignIn, IdentityApplicationPort
+from .errors import AuthenticationError
+from .models import Principal
+
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def authenticated_action(callback: F) -> F:
+    """Require an identity at a Dash adapter boundary before running the action."""
+    @wraps(callback)
+    def wrapped(*args, **kwargs):
+        if current_principal() is None:
+            from dash.exceptions import PreventUpdate
+
+            raise PreventUpdate
+        return callback(*args, **kwargs)
+
+    return wrapped  # type: ignore[return-value]
+
+
+def current_principal() -> Principal | None:
+    """Return the principal for this request's session; no process-wide user state."""
+    try:
+        return Principal.from_session(session.get("identity_principal"))
+    except RuntimeError:
+        return None
+
+
+def safe_local_path(value: str | None, fallback: str = "/") -> str:
+    if not value:
+        return fallback
+    if "\\" in value or any(ord(character) < 32 for character in value):
+        return fallback
+    parsed = urlsplit(value)
+    if parsed.scheme or parsed.netloc or not parsed.path.startswith("/") or parsed.path.startswith("//"):
+        return fallback
+    return value
+
+
+def _store_principal(principal: Principal) -> None:
+    session.clear()
+    session.permanent = True
+    session["identity_principal"] = principal.to_session()
+    current_app.logger.info(
+        "User signed in",
+        extra={"tenant_id": principal.tenant_id, "object_id": principal.object_id},
+    )
+
+
+def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
+    """Register login/logout routes. Per-user state lives only in Flask's signed session."""
+
+    blueprint = Blueprint("identity", __name__)
+
+    @blueprint.get("/auth/login")
+    def login():
+        next_path = safe_local_path(request.args.get("next"), "/")
+        if current_principal():
+            return redirect(next_path)
+        try:
+            result = identity.begin_sign_in()
+        except AuthenticationError:
+            return redirect("/auth?error=signin")
+        except Exception as exc:
+            current_app.logger.warning("Could not start Microsoft sign-in (%s)", type(exc).__name__)
+            return redirect("/auth?error=signin")
+
+        if isinstance(result, AuthenticatedSignIn):
+            _store_principal(result.principal)
+            return redirect(next_path)
+
+        session.clear()
+        session.permanent = True
+        session["entra_auth_flow"] = dict(result.flow)
+        session["auth_next_path"] = next_path
+        return redirect(result.authorization_uri)
+
+    @blueprint.get("/auth/callback")
+    def callback():
+        flow = session.pop("entra_auth_flow", None)
+        next_path = safe_local_path(session.pop("auth_next_path", None), "/")
+        if not isinstance(flow, dict):
+            session.clear()
+            return redirect("/auth?error=expired")
+        try:
+            principal = identity.complete_sign_in(flow, request.args.to_dict(flat=True))
+        except AuthenticationError:
+            session.clear()
+            current_app.logger.info("Microsoft sign-in did not complete successfully")
+            return redirect("/auth?error=signin")
+        except Exception as exc:
+            session.clear()
+            current_app.logger.warning("Microsoft sign-in callback failed (%s)", type(exc).__name__)
+            return redirect("/auth?error=signin")
+
+        # Replace pre-authentication data with the verified principal.
+        _store_principal(principal)
+        return redirect(next_path)
+
+    @blueprint.get("/auth/local")
+    def local_admin_login():
+        try:
+            principal = identity.create_local_account()
+        except AuthenticationError:
+            return "Not found", 404
+        _store_principal(principal)
+        return redirect("/flow-preview/manage-submissions")
+
+    @blueprint.get("/auth/logout")
+    def logout():
+        principal = current_principal()
+        if principal:
+            current_app.logger.info(
+                "User signed out",
+                extra={"tenant_id": principal.tenant_id, "object_id": principal.object_id},
+            )
+        session.clear()
+        return redirect("/")
+
+    server.register_blueprint(blueprint)
+
+
+def log_page_view(principal: Principal | None, pathname: str | None) -> None:
+    if principal is None or not pathname:
+        return
+    safe_path = pathname[:200].split("?", 1)[0]
+    current_app.logger.info(
+        "Page viewed",
+        extra={
+            "event_type": "PAGE_VIEW",
+            "tenant_id": principal.tenant_id,
+            "object_id": principal.object_id,
+            "page_path": safe_path,
+        },
+    )

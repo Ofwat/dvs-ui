@@ -192,6 +192,11 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(progress.value, "100")
         self.assertEqual(progress.max, 100)
 
+    def test_progress_without_a_value_uses_the_native_indeterminate_animation(self):
+        component = build_progress_indicator("Checking workbook", value=None)
+        progress = component.children[1]
+        self.assertNotIn("value", progress.to_plotly_json()["props"])
+
     def test_results_table_has_caption_and_rejects_misaligned_rows(self):
         region = build_data_table(["Sheet", "Cell"], [["Inputs", "A1"]], caption="Issues found")
         self.assertEqual(region.className, "app-table-scroll")

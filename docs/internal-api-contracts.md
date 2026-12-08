@@ -79,15 +79,40 @@ transition(current_state, event) -> TransitionDecision
 
 ### 4. Authentication and authorization
 
-The identity adapter authenticates with Microsoft Entra and constructs an immutable `Actor` from verified server-side identity data:
+The identity adapter authenticates with Microsoft Entra and constructs an immutable `Actor` from verified server-side identity data. Local development may also offer a separate local developer admin account by default in local mode; it is not an Entra identity and cannot be enabled in Azure Web Apps.
 
 ```text
 Actor = {tenant_id, object_id, email, display_name, company_name, role}
 ```
 
-The `Actor` is passed explicitly to each application use case. Domain state and UI values cannot grant identity or roles. The authorization policy checks ownership and admin role before data access. Admin role assignment uses the verified `ofwat.gov.uk` email domain. In local mode, the identity adapter can return a clearly marked local admin actor only when the local-only bypass is explicitly enabled; deployed configurations must reject that mode.
+The `Actor` is passed explicitly to each application use case. Domain state and UI values cannot grant identity or roles. The authorization policy checks ownership and admin role before data access. Admin role assignment uses the verified `ofwat.gov.uk` email domain. The local account returns a clearly marked local admin actor only when the local-only option is explicitly enabled; deployed configurations must reject that mode.
 
-Authentication responsibilities are separate from authorization: Entra login/logout establishes or ends the user session; authorization policies decide which use cases the actor may call. Company name is display metadata, not an access boundary.
+The web adapter resolves the actor from the current signed Flask session for each request. Each browser has independent session state and no current-user/token singleton exists in process memory. The session expires one hour after sign-in; access and refresh tokens are not kept in the session.
+
+Authentication responsibilities are separate from authorization: Entra login establishes the user's identity; signing out clears only the Validation Service session and leaves the Microsoft Entra browser session active. Authorization policies decide which use cases the actor may call. Company name is display metadata, not an access boundary.
+
+The authentication application API is the boundary between HTTP routes, providers and presentation:
+
+```text
+sign_in_options() -> SignInOptions
+begin_sign_in() -> RedirectSignIn | AuthenticatedSignIn
+complete_sign_in(flow, response) -> Principal
+create_local_account() -> Principal
+```
+
+The Dash view receives only `SignInOptions`. The Flask adapter owns redirects and signed-session updates; it does not inspect provider settings or create principals. Provider adapters own Entra/Azure Identity interactions and Graph profile retrieval. The local interactive browser adapter is for one local developer at a time; concurrent-user authentication uses the session-bound Entra web flow.
+
+### Basic validation check selection
+
+The basic-validation page sends the final workbook, template and selected check IDs to one application API:
+
+```text
+validate_basic_workbooks(BasicValidationRequest) -> BasicValidationResult
+```
+
+`start_basic_validation(request) -> job_id` submits the typed request to the local worker process. `get_basic_validation_job(job_id) -> (complete, result)` is polled by the Dash adapter while the shared progress component animates. The worker runs the selected DataPrepKit checks, writes uploaded bytes to a per-run temporary directory because DataPrepKit currently accepts paths, removes that directory as the call returns, and returns a JSON-safe `BasicValidationResult` containing only filenames, check outcomes and findings. The Dash adapter clears both upload-control properties after accepting a run. The default checks are formula difference, structure difference, formula error and unexpected formula. The unexpected-formula rule infers candidate input fill colours from styled blank cells in the uploaded template; if none are available it reports that check as not run. The upload body is limited to 100 MB total.
+
+The local dashboard currently coordinates jobs through a process-local registry and one process-pool worker. This is enough to keep workbook work off the Dash request handler for local end-to-end runs. It is not the production job store or queue: production must replace it with the durable job repository and queue contracts described above so jobs remain available across web workers and app instances.
 
 ### 5. Repository, storage and validation ports
 

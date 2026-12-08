@@ -389,23 +389,23 @@ def build_status_tag(label: str, *, status: str):
 def build_progress_indicator(
     label: str,
     *,
-    value: int,
+    value: int | None,
     maximum: int = 100,
     element_id: str = "validation-progress",
 ):
-    current = max(0, min(value, maximum))
+    current = None if value is None else max(0, min(value, maximum))
+    progress_attributes = {
+        "id": f"{element_id}-progress",
+        "max": maximum,
+        "className": "app-validation-progress",
+        "aria-labelledby": f"{element_id}-label",
+    }
+    if current is not None:
+        progress_attributes["value"] = str(current)
     return html.Div(
         [
             html.Div(label, className="govuk-body", id=f"{element_id}-label"),
-            html.Progress(
-                id=f"{element_id}-progress",
-                value=str(current),
-                max=maximum,
-                className="app-validation-progress",
-                **{
-                    "aria-labelledby": f"{element_id}-label",
-                },
-            ),
+            html.Progress(**progress_attributes),
         ],
         className="govuk-form-group",
     )

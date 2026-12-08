@@ -33,7 +33,7 @@ def build_govuk_choice_markup(
             f'value="{escape_html(value, quote=True)}"',
         ]
         if value in selected_values:
-            attributes.append("checked")
+            attributes.append('data-default-checked="true"')
         if described_by:
             attributes.append(f'aria-describedby="{escape_html(described_by, quote=True)}"')
         if error_id:

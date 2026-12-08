@@ -2,9 +2,6 @@ from dash import dcc, html
 
 from components.button_start import build_start_button
 from components.validation_service import build_page_section
-from pages.mockup_flow_preview import FLOW_START_TARGET
-
-
 def build_home_masthead():
     """Use the GOV.UK Design System homepage's masthead treatment."""
     return html.Div(
@@ -26,7 +23,7 @@ def build_home_masthead():
                         ),
                         build_start_button(
                             "Start now",
-                            address=FLOW_START_TARGET,
+                            address="/auth?next=%2Fpublic-flow%2Fstart",
                             inverse=True,
                         ),
                     ],
@@ -37,11 +34,25 @@ def build_home_masthead():
 
 
 def build_home_content():
-    """Provide links to the component and end-to-end flow previews."""
+    """Provide entry points for validation and the design previews."""
     return html.Div(
         [
             html.Hr(
                 className="govuk-section-break govuk-section-break--visible govuk-section-break--xl"
+            ),
+            build_page_section(
+                "Basic validation",
+                [
+                    html.P(
+                        "Upload a final Excel workbook, its template, and a YAML rules file, then choose the checks to run.",
+                        className="govuk-body",
+                    ),
+                    dcc.Link(
+                        "Open basic validation",
+                        href="/basic-validation",
+                        className="govuk-link",
+                    ),
+                ],
             ),
             build_page_section(
                 "Component preview",

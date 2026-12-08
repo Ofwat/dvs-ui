@@ -30,8 +30,18 @@
 
   }
 
+  function initialiseChoiceGroups(root) {
+    matchingElements(root, "[data-govuk-choice-state-id]").forEach((group) => {
+      group.querySelectorAll("input[data-default-checked]").forEach((input) => {
+        input.checked = input.dataset.defaultChecked === "true";
+        delete input.dataset.defaultChecked;
+      });
+    });
+  }
+
   function initialise() {
     enhanceFormGroups(document);
+    initialiseChoiceGroups(document);
     updatePageTitle();
     document.addEventListener("change", (event) => {
       const optionInput = event.target;
@@ -56,7 +66,10 @@
     const observer = new MutationObserver((records) => {
       records.forEach((record) => {
         record.addedNodes.forEach((node) => {
-          if (node.nodeType === Node.ELEMENT_NODE) enhanceFormGroups(node);
+          if (node.nodeType === Node.ELEMENT_NODE) {
+            enhanceFormGroups(node);
+            initialiseChoiceGroups(node);
+          }
         });
         updatePageTitle();
       });

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from .get_started import build_get_started_content
 from .home import build_home_content, build_home_masthead
+from .basic_validation import build_basic_validation_content
 from .services import build_services_content
 from .dimension_loader_service import (
     DIMENSION_LOADER_SERVICE,
@@ -24,6 +25,14 @@ _BASE_DEFINITIONS = [
         "path": "/",
         "content": build_home_content,
         "masthead": build_home_masthead,
+        "nav": False,
+        "nav_class": "govuk-service-navigation",
+        "show_phase": True,
+    },
+    {
+        "label": "Basic validation",
+        "path": "/basic-validation",
+        "content": build_basic_validation_content,
         "nav": False,
         "nav_class": "govuk-service-navigation",
         "show_phase": True,

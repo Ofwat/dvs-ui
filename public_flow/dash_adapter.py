@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from dash import Input, Output, State
-from flask import send_file
+from flask import abort, send_file
 from io import BytesIO
 
 from .application import DemoPublicFlow, DemoSubmissionRepository, DemoWorkbookValidator
 from .demo_template import build_demo_template
 from .state_machine import FlowContext, FlowState, TransitionEvent, transition
 from .views import PUBLIC_FLOW_PATH, PUBLIC_FLOW_START_PATH
+from services.identity.web import authenticated_action, current_principal
 
 
 _FLOW = DemoPublicFlow(DemoSubmissionRepository(), DemoWorkbookValidator())
@@ -18,6 +19,8 @@ _FLOW = DemoPublicFlow(DemoSubmissionRepository(), DemoWorkbookValidator())
 def register_public_flow_callbacks(app):
     @app.server.get("/demo-files/AFW_QD_demo.xlsx")
     def download_demo_template():
+        if current_principal() is None:
+            abort(401)
         return send_file(
             BytesIO(build_demo_template()),
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -33,6 +36,7 @@ def register_public_flow_callbacks(app):
         State("public-flow-context", "data"),
         prevent_initial_call=True,
     )
+    @authenticated_action
     def submit_public_submission_id(n_clicks, submission_id, raw_context):
         if not n_clicks:
             from dash.exceptions import PreventUpdate
@@ -57,6 +61,7 @@ def register_public_flow_callbacks(app):
         State("public-flow-context", "data"),
         prevent_initial_call=True,
     )
+    @authenticated_action
     def continue_public_upload(n_clicks, raw_context):
         if not n_clicks:
             from dash.exceptions import PreventUpdate
@@ -74,6 +79,7 @@ def register_public_flow_callbacks(app):
         State("public-flow-context", "data"),
         prevent_initial_call=True,
     )
+    @authenticated_action
     def check_public_workbook(n_clicks, contents, filename, raw_context):
         if not n_clicks:
             from dash.exceptions import PreventUpdate
@@ -94,6 +100,7 @@ def register_public_flow_callbacks(app):
         Input("reset-public-flow", "n_clicks", allow_optional=True),
         prevent_initial_call=True,
     )
+    @authenticated_action
     def reset_public_flow(n_clicks):
         if not n_clicks:
             from dash.exceptions import PreventUpdate
