@@ -35,7 +35,7 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         with self.assertRaises(BasicValidationInputError) as error:
             api.start("browser:alice", BasicValidationRequest(None, None, None, None, ()))
 
-        self.assertEqual(error.exception.field, "checks")
+        self.assertEqual(error.exception.field, "candidate_upload")
         self.assertFalse(jobs.submitted)
 
     def test_job_can_only_be_polled_by_its_owner(self):

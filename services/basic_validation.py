@@ -477,6 +477,8 @@ def _validate_basic_request_inputs(
         )
 
     if errors:
+        field_order = {"candidate_upload": 0, "template_upload": 1, "checks": 2}
+        errors.sort(key=lambda error: field_order.get(error.field, len(field_order)))
         raise BasicValidationInputError(errors=tuple(errors))
     assert candidate is not None and template is not None
     return selected, candidate, template

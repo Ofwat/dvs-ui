@@ -363,7 +363,7 @@ class ValidationServiceComponentTests(unittest.TestCase):
             "Radio component demonstration",
             "Option A",
             "Option B",
-            "Version: 1.0.0 (example)",
+            "Version: development",
             "Signed-in account row example",
             "Leonhard Euler from Anglian Water",
             "component-preview-logout-example",

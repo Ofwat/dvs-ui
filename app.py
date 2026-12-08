@@ -27,6 +27,7 @@ from components.phase import build_phase
 from pages import DEFAULT_PAGE, get_navigation_pages, get_page_by_path
 from pages.basic_validation import register_basic_validation_callbacks
 from application.basic_validation import BasicValidationApplication
+from application.version import get_application_version
 from services.local_basic_validation_jobs import LocalBasicValidationJobs
 from pages.mockup_flow_preview import (
     FLOW_PREVIEW_PATH,
@@ -61,6 +62,7 @@ from public_flow.views import PUBLIC_FLOW_PATH, build_public_flow_page
 
 
 load_env()
+APP_VERSION = get_application_version(Path(__file__).resolve().parent)
 DEFAULT_APP_ENV = "production" if os.getenv("WEBSITE_SITE_NAME") else "local"
 APP_ENV = os.getenv("APP_ENV", DEFAULT_APP_ENV).strip().casefold()
 identity_settings = IdentitySettings.from_environment()
@@ -141,7 +143,7 @@ app.layout = html.Div(
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
                 source_href="#source-code",
-                version=os.getenv("APP_VERSION", "1.0.0 (example)"),
+                version=APP_VERSION,
             ),
         ),
     ],
@@ -263,7 +265,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
                 source_href="#source-code",
-                version=os.getenv("APP_VERSION", "1.0.0 (example)"),
+                version=APP_VERSION,
             ),
             {},
         )
@@ -274,7 +276,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             build_service_navigation([], class_name="govuk-service-navigation"),
             build_phase(feedback_href="#component-preview-feedback", feedback_text="give your feedback"),
             [],
-            build_component_preview(),
+            build_component_preview(version=APP_VERSION),
             None,
             {"display": "none"},
         )
@@ -290,7 +292,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
                 source_href="#source-code",
-                version=os.getenv("APP_VERSION", "1.0.0 (example)"),
+                version=APP_VERSION,
             ),
             {},
         )
@@ -329,7 +331,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
                 source_href="#source-code",
-                version=os.getenv("APP_VERSION", "1.0.0 (example)"),
+                version=APP_VERSION,
             ),
             {},
         )
@@ -351,7 +353,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
                 source_href="#source-code",
-                version=os.getenv("APP_VERSION", "1.0.0 (example)"),
+                version=APP_VERSION,
             )
             if page["path"] in {"/", "/basic-validation"}
             else build_footer()

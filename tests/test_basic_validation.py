@@ -185,9 +185,9 @@ class BasicValidationTests(unittest.TestCase):
         self.assertEqual(
             [(item.field, item.message) for item in error.exception.errors],
             [
-                ("checks", "Select at least one validation check."),
                 ("candidate_upload", "The final Excel workbook must have a .xlsx extension."),
                 ("template_upload", "Choose the Excel template."),
+                ("checks", "Select at least one validation check."),
             ],
         )
 

@@ -52,7 +52,7 @@ def format_component_preview_state(
     )
 
 
-def build_component_preview():
+def build_component_preview(*, version: str = "development"):
     """Render the one-off component gallery; this is not a product journey page."""
     check_options = [
         {"label": "Formula errors", "value": "formula-errors"},
@@ -402,7 +402,7 @@ def build_component_preview():
                 help_href="#component-preview-help",
                 report_href="#component-preview-report",
                 source_href="#component-preview-source",
-                version="1.0.0 (example)",
+                version=version,
             ),
         ],
         id="component-preview-top",
