@@ -7,14 +7,16 @@ from dash import dcc, html
 from components.summary_list import build_summary_list
 from components.validation_service import (
     build_action_group,
+    build_back_link,
+    build_data_table,
     build_error_summary,
     build_file_upload,
     build_notification_banner,
     build_page_heading,
     build_primary_button,
     build_progress_region,
+    build_secondary_button,
     build_text_input,
-    build_validation_results,
 )
 
 from .state_machine import FlowContext, FlowState
@@ -43,68 +45,192 @@ def _result_page(context: FlowContext, validation_result: dict[str, Any] | None)
     result = validation_result or {}
     status = result.get("status")
     if status == "passed":
-        title = "Validation complete"
-        message = "All four validation checks passed."
+        page_title = "Validation complete"
+        banner_title = "Your workbook passed all validation checks"
+        banner_message = (
+            f"{context.workbook_filename} passed all four validation checks. No issues were found."
+            if not result.get("warning_count")
+            else f"{context.workbook_filename} passed all four validation checks. Review the warnings in the check status table."
+        )
+        banner_kind = "success"
     elif status == "failed":
-        title = "Your workbook needs changes"
-        message = f"{result.get('error_count', 0)} issues found. Review the results and upload a corrected workbook."
+        page_title = "Your workbook needs changes"
+        error_count = result.get("error_count", 0)
+        issue_text = "issue" if error_count == 1 else "issues"
+        banner_title = f"{error_count} {issue_text} found"
+        banner_message = (
+            f"{context.workbook_filename} needs changes. Select a linked check below to see what to fix "
+            "or why a check could not run, then upload a corrected workbook."
+        )
+        banner_kind = "failure"
     else:
-        title = "Some checks could not be run"
-        message = "Review the check statuses and reasons below before you rely on this result."
+        page_title = "Some checks could not be run"
+        banner_title = "Validation could not be completed"
+        banner_message = f"Some checks could not be completed for {context.workbook_filename}. Select a check below to see details."
+        banner_kind = "failure"
 
-    outcomes = [
-        [
-            item["label"],
-            {"passed": "Passed", "issues": "Issues found", "warning": "Passed with warnings", "not_run": "Not run"}[item["status"]],
+    events_by_rule: dict[str, list[dict[str, Any]]] = {}
+    for event in result.get("events", []):
+        events_by_rule.setdefault(event["rule_code"], []).append(event)
+
+    outcome_rows = []
+    for item in result.get("outcomes", []):
+        has_details = bool(events_by_rule.get(item["rule_code"]))
+        check_name = (
+            dcc.Link(
+                item["label"],
+                href=f"{PUBLIC_FLOW_PATH}/results/{item['rule_code']}",
+                className="govuk-link",
+            )
+            if has_details
+            else item["label"]
+        )
+        row = [
+            check_name,
+            {
+                "passed": "Passed",
+                "issues": "Issues found",
+                "warning": "Passed with warnings",
+                "not_run": "Not run",
+            }.get(item["status"], "Not run"),
             str(item["issue_count"]),
             str(item["processed_count"]),
         ]
-        for item in result.get("outcomes", [])
+        outcome_rows.append(row)
+
+    action_items = []
+    if status == "failed":
+        action_items.append(
+            build_primary_button(
+                "Upload a corrected workbook",
+                element_id="upload-corrected-public-workbook",
+            )
+        )
+        action_items.append(
+            build_secondary_button("Download results (CSV)", element_id="public-validation-download-button")
+        )
+    else:
+        action_items.append(
+            build_primary_button("Download results (CSV)", element_id="public-validation-download-button")
+        )
+    if status == "passed":
+        action_items.append(
+            dcc.Link("Start another submission", href=PUBLIC_FLOW_ENTRY_PATH, className="govuk-link")
+        )
+    elif status == "failed":
+        action_items.append(
+            dcc.Link("Start another submission", href=PUBLIC_FLOW_ENTRY_PATH, className="govuk-link")
+        )
+
+    children = [
+        build_page_heading(page_title),
+        build_notification_banner(banner_title, banner_message, kind=banner_kind),
+        html.H2("Check status", className="govuk-heading-m"),
+        build_data_table(
+            ["Check", "Status", "Issues", "Cells checked"],
+            outcome_rows,
+            caption="Validation check results",
+            first_column_is_row_header=True,
+        ),
     ]
-    findings = [
-        [event.get("rule_label", event["rule_code"]), event.get("sheet_name") or "", event.get("cell_reference") or "", event["description"]]
-        for event in result.get("events", [])
-        if event.get("type") in {"error", "warning"}
-    ]
-    not_run = [
-        f"{event.get('rule_label', event['rule_code'])}: {event['description']}"
-        for event in result.get("events", [])
-        if event.get("type") == "not_run"
-    ]
+
     return html.Div(
         [
-            build_page_heading("Validation results"),
-            build_validation_results(
-                title,
-                message,
-                context.workbook_filename,
-                outcomes,
-                findings,
-                not_run,
-                download_button_id="public-validation-download-button",
-                section_id="public-validation-results-section",
-                heading_id="public-validation-results-heading",
-            ),
+            *children,
             dcc.Download(id="public-validation-download"),
-            build_action_group(
-                (
-                    [
-                        build_primary_button(
-                            "Upload a corrected workbook",
-                            element_id="upload-corrected-public-workbook",
-                        ),
-                        dcc.Link(
-                            "Start another submission",
-                            href=PUBLIC_FLOW_ENTRY_PATH,
-                            className="govuk-link",
-                        ),
-                    ]
-                    if status == "failed"
-                    else [build_primary_button("Start another submission", element_id="reset-public-flow")]
-                )
-            ),
+            build_action_group(action_items),
         ]
     )
+
+
+def _result_detail_page(
+    rule_code: str,
+    context: FlowContext,
+    validation_result: dict[str, Any],
+):
+    outcome = next(
+        (item for item in validation_result.get("outcomes", []) if item["rule_code"] == rule_code),
+        None,
+    )
+    if outcome is None:
+        return html.Div(
+            [
+                build_page_heading("Check results not found"),
+                html.P("Return to the validation results and select a check.", className="govuk-body"),
+                build_back_link("Back to validation results", href=f"{PUBLIC_FLOW_PATH}/{context.state.value.replace('_', '-') }"),
+            ]
+        )
+
+    events = [
+        event for event in validation_result.get("events", []) if event.get("rule_code") == rule_code
+    ]
+    findings = [event for event in events if event.get("type") in {"error", "warning"}]
+    not_run = [event for event in events if event.get("type") == "not_run"]
+    if findings:
+        heading = outcome["label"]
+        finding_count = len(findings)
+        issue_text = "issue" if finding_count == 1 else "issues"
+        message = f"{context.workbook_filename} has {finding_count} {issue_text} for this check."
+    elif not_run:
+        heading = outcome["label"]
+        message = f"This check could not be run. {not_run[0]['description']}"
+    else:
+        heading = f"{outcome['label']} results"
+        message = f"No issues were found for {context.workbook_filename}."
+
+    result_path = (
+        f"{PUBLIC_FLOW_PATH}/needs-changes"
+        if context.state is FlowState.NEEDS_CHANGES
+        else f"{PUBLIC_FLOW_PATH}/success"
+    )
+    children = [
+        build_page_heading(heading),
+        html.P(message, className="govuk-body"),
+        html.H2("Check status", className="govuk-heading-m"),
+        build_data_table(
+            ["Status", "Issues", "Cells checked"],
+            [[
+                {
+                    "passed": "Passed",
+                    "issues": "Issues found",
+                    "warning": "Passed with warnings",
+                    "not_run": "Not run",
+                }.get(outcome["status"], "Not run"),
+                str(outcome["issue_count"]),
+                str(outcome["processed_count"]),
+            ]],
+            caption=f"{outcome['label']} check status",
+        ),
+    ]
+    if findings:
+        children.extend(
+            [
+                html.H2("Findings", className="govuk-heading-m"),
+                build_data_table(
+                    ["Sheet", "Cell", "Details", "Actual value", "Expected value"],
+                    [
+                        [
+                            event.get("sheet_name") or "",
+                            event.get("cell_reference") or "",
+                            event["description"],
+                            event.get("actual_value") or "",
+                            event.get("expected_value") or "",
+                        ]
+                        for event in findings
+                    ],
+                    caption=f"{outcome['label']} findings",
+                ),
+            ]
+        )
+    if not_run:
+        children.extend(
+            [
+                html.H2("Why this check was not run", className="govuk-heading-m"),
+                html.Ul([html.Li(event["description"]) for event in not_run], className="govuk-list"),
+            ]
+        )
+    children.append(build_back_link("Back to validation results", href=result_path))
+    return html.Div(children)
 
 
 def build_public_flow_page(
@@ -112,6 +238,14 @@ def build_public_flow_page(
     context: FlowContext,
     validation_result: dict[str, Any] | None = None,
 ):
+    if (
+        screen.startswith("results/")
+        and context.state in {FlowState.SUCCEEDED, FlowState.NEEDS_CHANGES}
+        and validation_result
+        and validation_result.get("status") != "service_error"
+    ):
+        return _result_detail_page(screen.removeprefix("results/"), context, validation_result)
+
     if screen == "submission-found" and context.state is FlowState.SUBMISSION_FOUND and context.submission:
         submission = context.submission
         return html.Div(
@@ -127,7 +261,7 @@ def build_public_flow_page(
                     ]
                 ),
                 html.P(
-                    dcc.Link(
+                    html.A(
                         f"Download {submission.template_filename}",
                         href=f"/submission-files/{submission.submission_id}/template",
                         className="govuk-link",
@@ -144,15 +278,13 @@ def build_public_flow_page(
         error = context.error or None
         parts = [
             build_page_heading("Upload your workbook", hint="Upload the completed Excel workbook for this submission."),
+            build_error_summary(
+                "There is a problem",
+                ([{"message": error, "field_id": "public-workbook-upload-label-input"}] if error else []),
+                element_id="public-workbook-error-summary",
+                hidden=not error,
+            ),
         ]
-        if error:
-            parts.append(
-                build_error_summary(
-                    "There is a problem",
-                    [{"message": error, "field_id": "public-workbook-upload-label-input"}],
-                    element_id="public-workbook-error-summary",
-                )
-            )
         parts.extend(
             [
                 build_file_upload(

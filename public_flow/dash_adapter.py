@@ -8,6 +8,7 @@ from flask import abort, send_file
 from io import BytesIO
 
 from application.basic_validation_reports import build_results_csv, build_results_filename
+from components.validation_service import build_error_summary
 from .application import ManagedPublicFlow
 from .state_machine import FlowContext, FlowState, TransitionEvent, transition
 from .views import PUBLIC_FLOW_ENTRY_PATH, PUBLIC_FLOW_PATH, PUBLIC_FLOW_START_PATH
@@ -103,13 +104,19 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         Input("check-public-workbook", "n_clicks", allow_optional=True),
         State("public-workbook-upload", "contents", allow_optional=True),
         State("public-workbook-upload", "filename", allow_optional=True),
+        State("public-workbook-upload-label-upload-error", "data", allow_optional=True),
         State("public-flow-context", "data"),
         prevent_initial_call=True,
     )
     @authenticated_action
-    def check_public_workbook(n_clicks, contents, filename, raw_context):
+    def check_public_workbook(n_clicks, contents, filename, upload_error, raw_context):
         if not n_clicks:
             raise PreventUpdate
+        if upload_error:
+            # The shared GOV.UK file-upload behaviour already shows this error and
+            # updates the summary. Keep the current upload mounted so that its
+            # file selection and client-managed field error remain intact.
+            return no_update, no_update, no_update, no_update
         context = flow.submit_workbook(
             FlowContext.from_dict(raw_context),
             owner_id_provider(),
@@ -123,6 +130,28 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
             None if clear_upload else no_update,
             None if clear_upload else no_update,
         )
+
+    @app.callback(
+        Output("public-workbook-error-summary", "children"),
+        Output("public-workbook-error-summary", "hidden"),
+        Input("public-workbook-upload-label-upload-error", "data", allow_optional=True),
+        prevent_initial_call=True,
+    )
+    @authenticated_action
+    def show_public_upload_error_summary(upload_error):
+        if not upload_error:
+            return [], True
+        summary = build_error_summary(
+            "There is a problem",
+            [
+                {
+                    "message": "The Excel workbook (.xlsx) must have a .xlsx extension.",
+                    "field_id": "public-workbook-upload-label-input",
+                }
+            ],
+            element_id="public-workbook-error-summary",
+        )
+        return summary.children, False
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),

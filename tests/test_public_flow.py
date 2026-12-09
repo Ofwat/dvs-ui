@@ -15,10 +15,12 @@ from public_flow import (
     ManagedPublicFlow,
     SampleSubmissionRepository,
     SampleTemplateRepository,
+    Submission,
     TransitionEvent,
     transition,
 )
 from public_flow.demo_template import build_demo_template
+from public_flow.views import build_public_flow_page
 from services.basic_validation import validate_basic_workbooks
 
 
@@ -152,7 +154,10 @@ class PublicFlowTests(unittest.TestCase):
             self._to_upload(), self.owner_id, "workbook.xlsm", "not an xlsx"
         )
         self.assertEqual(context.state, FlowState.UPLOAD_WORKBOOK)
-        self.assertIn(".xlsx", context.error)
+        self.assertEqual(
+            context.error,
+            "The Excel workbook (.xlsx) must have a .xlsx extension.",
+        )
 
     def test_corrupt_xlsx_is_rejected_and_can_be_reuploaded(self):
         context = self.flow.submit_workbook(
@@ -186,6 +191,147 @@ class PublicFlowTests(unittest.TestCase):
         context = self.flow.find_submission(self.context, self.owner_id, "aaaa-bbbb-cccc-1234")
         restored = FlowContext.from_dict(context.to_dict())
         self.assertEqual(restored, context)
+
+    def test_submission_found_template_download_uses_a_server_navigation_link(self):
+        context = FlowContext(
+            state=FlowState.SUBMISSION_FOUND,
+            submission=Submission(
+                submission_id="aaaa-bbbb-cccc-1234",
+                process_name="Quarterly Data",
+                period="2026 to 2027, Quarter 2",
+                company_name="Anglian Water",
+                template_filename="AFW_QD_template.xlsx",
+            ),
+        )
+
+        page = build_public_flow_page("submission-found", context)
+        template_link = page.children[2].children
+
+        self.assertEqual(template_link.to_plotly_json()["type"], "A")
+        self.assertEqual(
+            template_link.href,
+            "/submission-files/aaaa-bbbb-cccc-1234/template",
+        )
+
+    def test_upload_page_provides_an_updateable_error_summary_for_file_type_feedback(self):
+        page = build_public_flow_page(
+            "upload-workbook",
+            FlowContext(state=FlowState.UPLOAD_WORKBOOK),
+        )
+        error_summary = page.children[1]
+
+        self.assertEqual(error_summary.id, "public-workbook-error-summary")
+        self.assertTrue(error_summary.hidden)
+
+        error_page = build_public_flow_page(
+            "upload-workbook",
+            FlowContext(
+                state=FlowState.UPLOAD_WORKBOOK,
+                error="The Excel workbook (.xlsx) must have a .xlsx extension.",
+            ),
+        )
+
+        self.assertFalse(error_page.children[1].hidden)
+        self.assertIn(
+            "The Excel workbook (.xlsx) must have a .xlsx extension.",
+            str(error_page.children[1].children),
+        )
+
+    def test_success_results_follow_example_flow_with_check_status(self):
+        context = FlowContext(state=FlowState.SUCCEEDED, workbook_filename="final.xlsx")
+        result = {
+            "status": "passed",
+            "error_count": 0,
+            "warning_count": 0,
+            "outcomes": [
+                {
+                    "rule_code": "formula_difference",
+                    "label": "Formula difference",
+                    "status": "passed",
+                    "issue_count": 0,
+                    "processed_count": 12,
+                }
+            ],
+            "events": [],
+        }
+
+        page = build_public_flow_page("success", context, result)
+        markup = str(page)
+
+        self.assertIn("Validation complete", markup)
+        self.assertIn("govuk-notification-banner--success", markup)
+        self.assertIn("final.xlsx passed all four validation checks", markup)
+        self.assertIn("Check status", markup)
+        self.assertIn("Formula difference", markup)
+        self.assertNotIn("File checked", markup)
+        self.assertNotIn("Results for final.xlsx", markup)
+
+    def test_failure_results_follow_example_flow_with_issue_types_and_check_status(self):
+        context = FlowContext(state=FlowState.NEEDS_CHANGES, workbook_filename="final.xlsx")
+        result = {
+            "status": "failed",
+            "error_count": 1,
+            "warning_count": 0,
+            "outcomes": [
+                {
+                    "rule_code": "unexpected_formula",
+                    "label": "Unexpected formula",
+                    "status": "issues",
+                    "issue_count": 1,
+                    "processed_count": 12,
+                },
+                {
+                    "rule_code": "formula_error",
+                    "label": "Formula error",
+                    "status": "not_run",
+                    "issue_count": 0,
+                    "processed_count": 0,
+                },
+            ],
+            "events": [
+                {
+                    "type": "error",
+                    "rule_code": "unexpected_formula",
+                    "rule_label": "Unexpected formula",
+                    "sheet_name": "Data",
+                    "cell_reference": "A2",
+                    "description": "Formula found in configured input cell",
+                },
+                {
+                    "type": "not_run",
+                    "rule_code": "formula_error",
+                    "rule_label": "Formula error",
+                    "description": "No cached formula result is available.",
+                }
+            ],
+        }
+
+        page = build_public_flow_page("needs-changes", context, result)
+        markup = str(page)
+
+        self.assertIn("Your workbook needs changes", markup)
+        self.assertIn("Check status", markup)
+        self.assertIn("Unexpected formula", markup)
+        self.assertIn("/public-flow/results/unexpected_formula", markup)
+        self.assertIn("final.xlsx needs changes", markup)
+        self.assertIn("/public-flow/results/formula_error", markup)
+        self.assertNotIn("Issue types", markup)
+        self.assertNotIn("Formula found in configured input cell", markup)
+        self.assertNotIn("File checked", markup)
+        self.assertIn("Upload a corrected workbook", markup)
+        self.assertIn("govuk-button--secondary", markup)
+
+        detail_page = build_public_flow_page("results/unexpected_formula", context, result)
+
+        self.assertIn("Unexpected formula", str(detail_page))
+        self.assertIn("final.xlsx has 1 issue", str(detail_page))
+        self.assertIn("Formula found in configured input cell", str(detail_page))
+        self.assertNotIn("govuk-notification-banner", str(detail_page))
+        self.assertIn("Back to validation results", str(detail_page))
+
+        not_run_detail = build_public_flow_page("results/formula_error", context, result)
+        self.assertIn("This check could not be run", str(not_run_detail))
+        self.assertIn("No cached formula result is available.", str(not_run_detail))
 
     def test_transition_rejects_events_that_are_invalid_for_current_state(self):
         with self.assertRaises(InvalidTransition):

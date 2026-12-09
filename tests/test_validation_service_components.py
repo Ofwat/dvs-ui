@@ -21,6 +21,7 @@ from components.validation_service import (
     build_page_heading,
     build_page_section,
     build_primary_button,
+    build_secondary_button,
     build_data_table,
     build_progress_indicator,
     build_progress_region,
@@ -39,6 +40,19 @@ from components.component_preview import (
 
 
 class ValidationServiceComponentTests(unittest.TestCase):
+    def test_back_link_uses_dash_navigation_for_internal_pages(self):
+        back_link = build_back_link("Back to validation results", href="/public-flow/needs-changes")
+
+        self.assertEqual(back_link.to_plotly_json()["type"], "Link")
+        self.assertEqual(back_link.href, "/public-flow/needs-changes")
+        self.assertEqual(back_link.className, "govuk-back-link")
+
+    def test_secondary_button_uses_the_official_design_system_variant(self):
+        button = build_secondary_button("Download results", element_id="download-results")
+
+        self.assertEqual(button.className, "govuk-button govuk-button--secondary")
+        self.assertEqual(button.id, "download-results")
+
     def test_validation_results_own_shared_result_markup(self):
         component = build_validation_results(
             "Validation complete",
@@ -234,6 +248,12 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(component.to_plotly_json()["props"]["data-disable-auto-focus"], "true")
         self.assertEqual(component.children[0].role, "alert")
         self.assertIn("#submission-id", str(component.to_plotly_json()))
+
+    def test_error_summary_can_be_kept_hidden_until_client_validation_finds_an_error(self):
+        component = build_error_summary("There is a problem", [], hidden=True)
+
+        self.assertTrue(component.hidden)
+        self.assertEqual(component.className, "govuk-error-summary")
 
     def test_notification_banner_supports_success_and_failure_states(self):
         success = build_notification_banner("Validation complete", "All checks passed.", kind="success")

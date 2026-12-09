@@ -141,7 +141,10 @@ def transition(
         if not filename:
             return replace(context, error="Select an Excel workbook (.xlsx) file.")
         if not filename.lower().endswith(".xlsx"):
-            return replace(context, error="Select an Excel workbook (.xlsx) file.")
+            return replace(
+                context,
+                error="The Excel workbook (.xlsx) must have a .xlsx extension.",
+            )
         return replace(
             context,
             state=FlowState.VALIDATING,

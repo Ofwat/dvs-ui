@@ -315,7 +315,13 @@ def build_file_upload(
     return html.Div(children, className="govuk-form-group" + (" govuk-form-group--error" if error else ""))
 
 
-def build_error_summary(title: str, errors: Sequence[dict[str, str]], element_id: str = "error-summary"):
+def build_error_summary(
+    title: str,
+    errors: Sequence[dict[str, str]],
+    element_id: str = "error-summary",
+    *,
+    hidden: bool = False,
+):
     return html.Div(
         [
             html.Div(
@@ -339,6 +345,7 @@ def build_error_summary(title: str, errors: Sequence[dict[str, str]], element_id
         ],
         id=element_id,
         className="govuk-error-summary",
+        hidden=hidden,
         **{
             "data-module": "govuk-error-summary",
             "data-disable-auto-focus": "true",
@@ -409,6 +416,18 @@ def build_primary_button(label: str, *, element_id: str | None = None, type: str
     )
 
 
+def build_secondary_button(label: str, *, element_id: str | None = None, type: str = "button"):
+    """Render the GOV.UK Design System secondary button variant."""
+    props = {"id": element_id} if element_id else {}
+    return html.Button(
+        label,
+        type=type,
+        className="govuk-button govuk-button--secondary",
+        **{"data-module": "govuk-button"},
+        **props,
+    )
+
+
 def build_warning_button(label: str, *, element_id: str | None = None, type: str = "button"):
     """Render a red GOV.UK warning button for destructive actions."""
     props = {"id": element_id} if element_id else {}
@@ -422,7 +441,8 @@ def build_warning_button(label: str, *, element_id: str | None = None, type: str
 
 
 def build_back_link(label: str = "Back", href: str = "#"):
-    return html.A(label, href=href, className="govuk-back-link")
+    """Render an in-app back link without reloading session-scoped page state."""
+    return dcc.Link(label, href=href, className="govuk-back-link")
 
 
 def build_status_tag(label: str, *, status: str):
