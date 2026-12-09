@@ -322,7 +322,15 @@ def build_public_flow_page(
             [
                 build_page_heading("This submission is closed"),
                 html.P("Contact the person who asked you to submit this workbook if you think you should still be able to submit it.", className="govuk-body"),
-                dcc.Link("Enter another submission ID", href=PUBLIC_FLOW_ENTRY_PATH, className="govuk-link"),
+                build_action_group(
+                    [
+                        dcc.Link(
+                            "Enter another submission ID",
+                            href=PUBLIC_FLOW_ENTRY_PATH,
+                            className="govuk-link",
+                        )
+                    ]
+                ),
             ]
         )
 

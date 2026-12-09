@@ -57,7 +57,7 @@ get_validation_result(actor, job_id) -> ValidationResult
 
 `submit_workbook` checks access, enforces the 100 MB limit and one-active-validation-per-user rule, creates the job, stores the upload temporarily and queues validation. If it returns a service error, the upload is deleted and the user must upload again. The application layer coordinates those steps; the Dash callback does not.
 
-Admin operations use separate use cases and explicit admin authorization, for example:
+Admin operations use their own state machine and application API, separate from the public submission flow. The proposed state model, transition guards, API handovers and tests are defined in [admin-flow-state-machine.md](admin-flow-state-machine.md). Commands use explicit admin authorization, for example:
 
 ```text
 create_submission(actor, submission_config) -> SubmissionSummary

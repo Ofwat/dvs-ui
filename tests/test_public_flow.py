@@ -144,6 +144,17 @@ class PublicFlowTests(unittest.TestCase):
         self.assertEqual(context.state, FlowState.SUBMISSION_CLOSED)
         self.assertEqual(context.submission.status, "closed")
 
+    def test_closed_submission_return_link_uses_shared_action_spacing(self):
+        page = build_public_flow_page(
+            "closed",
+            FlowContext(state=FlowState.SUBMISSION_CLOSED),
+        )
+
+        action_group = page.children[2]
+        self.assertEqual(action_group.className, "app-action-group")
+        self.assertEqual(action_group.children[0].href, "/public-flow/start")
+        self.assertEqual(action_group.children[0].children, "Enter another submission ID")
+
     def test_blank_id_is_rejected_without_leaving_entry_state(self):
         context = self.flow.find_submission(self.context, self.owner_id, "   ")
         self.assertEqual(context.state, FlowState.ENTER_SUBMISSION_ID)

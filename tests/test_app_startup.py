@@ -72,6 +72,22 @@ class AppStartupTests(unittest.TestCase):
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)
 
+    def test_sign_in_uses_the_shared_service_footer(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            result = module.render_page("/auth", None, None)
+            footer = str(result[5])
+            self.assertIn("Help using this service", footer)
+            self.assertIn("Report a problem with this page", footer)
+            self.assertIn("Source code", footer)
+            self.assertIn(f"Version: {module.APP_VERSION}", footer)
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
     def test_service_pages_show_phase_banner(self):
         refactor_dir = Path(__file__).resolve().parents[1]
         sys.path.insert(0, str(refactor_dir))

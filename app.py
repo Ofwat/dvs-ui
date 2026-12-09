@@ -237,7 +237,12 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 principal=current_principal(),
                 error=error,
             ),
-            build_footer(),
+            build_service_footer(
+                help_href=f"{FLOW_PREVIEW_PATH}/help",
+                report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                source_href="#source-code",
+                version=APP_VERSION,
+            ),
             {},
         )
 
@@ -255,7 +260,12 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 build_phase(),
                 [],
                 build_sign_in_page(identity_service.sign_in_options(), next_path=requested_path),
-                build_footer(),
+                build_service_footer(
+                    help_href=f"{FLOW_PREVIEW_PATH}/help",
+                    report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                    source_href="#source-code",
+                    version=APP_VERSION,
+                ),
                 {},
             )
         path = pathname.rstrip("/")

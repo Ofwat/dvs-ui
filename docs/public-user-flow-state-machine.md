@@ -129,7 +129,7 @@ Keep temporary upload data and job state on the server or in an appropriate dura
 | `NeedsChanges` | `/flow-preview/validation-failure` |
 | `ViewIssueDetails` | `/flow-preview/results-*` |
 
-`LookingUpSubmission`, `SubmissionClosed` and `ValidationError` do not currently have dedicated preview screens. The administrator workflow is intentionally not mapped here and should have its own state-machine definition.
+`LookingUpSubmission`, `SubmissionClosed` and `ValidationError` do not currently have dedicated preview screens. The separate administrator workflow is defined in [admin-flow-state-machine.md](admin-flow-state-machine.md).
 
 ## First implementation slice
 

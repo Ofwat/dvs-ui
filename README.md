@@ -33,3 +33,7 @@ Install dependencies with `pip install -r requirements.txt`, then run `python ap
 The footer version is resolved from `git describe --tags --always`. When building an image without Git metadata, set `APP_VERSION` to the release's tag description so the deployed footer identifies the same source revision.
 
 For Azure Web Apps, set `APP_ENV=production`, `DASH_SECRET_KEY`, and the Entra settings as application configuration or Key Vault references. The app requires a shared signing key and Entra configuration outside local development. Do not deploy `.env` or the local authentication bypass setting.
+
+## Windows desktop package
+
+The Windows release package runs the dashboard on loopback and opens it in the default browser. See [docs/windows-desktop-release.md](docs/windows-desktop-release.md) for local builds and the tagged GitHub release workflow.

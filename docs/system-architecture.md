@@ -137,7 +137,7 @@ The browser may hold temporary form values needed for usability, but it must not
 
 ## Administrator flow
 
-Administration is a separate use case and state machine. It shares the domain models and repositories with the public flow, but has stricter role checks and an audit trail. Administrators can create and manage submissions, configure companies and email/domain rules, upload and replace templates and validation YAML, change submission status, and remove company configuration.
+Administration is a separate use case and state machine. It shares the domain models and repositories with the public flow, but has stricter role checks and an audit trail. Administrators can create and manage submissions, configure companies and email/domain rules, upload and replace templates and validation YAML, change submission status, and remove company configuration. The proposed admin states, transition guards, outcomes and API handovers are defined in [admin-flow-state-machine.md](admin-flow-state-machine.md).
 
 Each configuration change should create an immutable configuration version or audit event. Validation jobs should record the exact template and rules version used, so a later admin edit cannot silently change the meaning of a completed result. Only authorized administrators can download configuration artifacts or change them.
 
