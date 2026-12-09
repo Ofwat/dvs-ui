@@ -1,5 +1,27 @@
 function initialiseGovukFrontend() {
   document.body.classList.add("govuk-template__body", "js-enabled", "govuk-frontend-supported");
+  if (!document.documentElement.dataset.govukChoiceStateInitialised) {
+    document.documentElement.dataset.govukChoiceStateInitialised = "true";
+    document.addEventListener("change", (event) => {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement) || !input.matches(
+        ".govuk-checkboxes__input, .govuk-radios__input",
+      )) return;
+
+      const choices = input.closest("[data-govuk-choice-state-id][data-govuk-choice-type]");
+      const storeId = choices?.dataset.govukChoiceStateId;
+      if (!storeId || !window.dash_clientside?.set_props) return;
+
+      const choiceType = choices.dataset.govukChoiceType;
+      const checkedInputs = Array.from(choices.querySelectorAll(
+        ".govuk-checkboxes__input:checked, .govuk-radios__input:checked",
+      ));
+      const value = choiceType === "checkbox"
+        ? checkedInputs.map((checkedInput) => checkedInput.value)
+        : (checkedInputs[0]?.value ?? null);
+      window.dash_clientside.set_props(storeId, { data: value });
+    });
+  }
   import("/assets/javascripts/govuk-frontend-6.5.1.min.mjs")
     .then((frontend) => {
       const moduleConstructors = {
@@ -160,6 +182,14 @@ function initialiseGovukFrontend() {
         }
       }
 
+      function resetFileUpload(wrapper) {
+        if (!wrapper?.isConnected) return;
+        const fileInput = wrapper.querySelector('input[type="file"]');
+        if (!fileInput) return;
+        fileInput.value = "";
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+
       function prepareFileUploads(root) {
         const wrappers = [
           ...(root instanceof Element && root.matches(".govuk-file-upload-wrapper[data-file-input-id]") ? [root] : []),
@@ -240,6 +270,14 @@ function initialiseGovukFrontend() {
       const observer = new MutationObserver((records) => {
         const uploadsToReconcile = new Set();
         records.forEach((record) => {
+          if (
+            record.type === "attributes" &&
+            record.attributeName === "data-reset-count" &&
+            record.target instanceof Element
+          ) {
+            resetFileUpload(record.target);
+            return;
+          }
           if (record.target instanceof Element) focusErrorSummariesWithin(record.target);
           record.removedNodes.forEach((removedNode) => {
             if (!(removedNode instanceof Element)) return;
@@ -263,7 +301,12 @@ function initialiseGovukFrontend() {
           window.requestAnimationFrame(() => reconcileFileUpload(wrapper));
         });
       });
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-reset-count"],
+      });
     })
     .catch((error) => console.error("GOV.UK Frontend could not be initialised", error));
 }

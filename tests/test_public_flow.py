@@ -35,6 +35,7 @@ class InlineValidationJobs:
         self.result = None
         self.request = None
         self.fail_on_submit = False
+        self.cancelled_job_ids = []
 
     def submit(self, owner_id: str, request: BasicValidationRequest) -> str:
         if self.fail_on_submit:
@@ -48,6 +49,12 @@ class InlineValidationJobs:
         if owner_id != self.owner_id or job_id != "job-123":
             return True, {"status": "service_error", "message": "Validation not found."}
         return True, self.result
+
+    def cancel(self, owner_id: str, job_id: str):
+        if owner_id != self.owner_id or job_id != "job-123":
+            return False
+        self.cancelled_job_ids.append(job_id)
+        return True
 
 
 class PublicFlowTests(unittest.TestCase):
@@ -192,6 +199,18 @@ class PublicFlowTests(unittest.TestCase):
         self.assertEqual(context.state, FlowState.VALIDATING)
         self.assertEqual(context.workbook_filename, "retry.xlsx")
 
+    def test_cancel_validation_returns_to_upload_and_clears_job_and_filename(self):
+        context = self.flow.submit_workbook(
+            self._to_upload(), self.owner_id, "completed.xlsx", _upload(build_demo_template())
+        )
+
+        context = self.flow.cancel_validation(context, self.owner_id)
+
+        self.assertEqual(context.state, FlowState.UPLOAD_WORKBOOK)
+        self.assertEqual(context.validation_job_id, "")
+        self.assertEqual(context.workbook_filename, "")
+        self.assertEqual(self.jobs.cancelled_job_ids, ["job-123"])
+
     def test_uppercase_xlsx_extension_is_accepted(self):
         context = self.flow.submit_workbook(
             self._to_upload(), self.owner_id, "completed.XLSX", _upload(build_demo_template())
@@ -202,6 +221,15 @@ class PublicFlowTests(unittest.TestCase):
         context = self.flow.find_submission(self.context, self.owner_id, "aaaa-bbbb-cccc-1234")
         restored = FlowContext.from_dict(context.to_dict())
         self.assertEqual(restored, context)
+
+        validating = FlowContext(
+            state=FlowState.VALIDATING,
+            submission_id="aaaa-bbbb-cccc-1234",
+            workbook_filename="final.xlsx",
+            validation_job_id="opaque-job-id",
+        )
+        self.assertEqual(FlowContext.from_dict(validating.to_dict()), validating)
+        self.assertNotIn("contents", validating.to_dict())
 
     def test_submission_found_template_download_uses_a_server_navigation_link(self):
         context = FlowContext(
@@ -347,6 +375,19 @@ class PublicFlowTests(unittest.TestCase):
     def test_transition_rejects_events_that_are_invalid_for_current_state(self):
         with self.assertRaises(InvalidTransition):
             transition(FlowContext(), TransitionEvent.CONTINUE_TO_UPLOAD)
+
+    def test_cancel_transition_returns_to_upload_with_no_job_or_filename(self):
+        context = FlowContext(
+            state=FlowState.VALIDATING,
+            workbook_filename="final.xlsx",
+            validation_job_id="job-123",
+        )
+
+        cancelled = transition(context, TransitionEvent.CANCEL_VALIDATION)
+
+        self.assertEqual(cancelled.state, FlowState.UPLOAD_WORKBOOK)
+        self.assertEqual(cancelled.validation_job_id, "")
+        self.assertEqual(cancelled.workbook_filename, "")
 
 
 if __name__ == "__main__":

@@ -10,11 +10,13 @@ from services.basic_validation import validate_basic_request
 
 
 class BasicValidationJobs(Protocol):
-    """Job transport port; a local process pool or future queue can implement it."""
+    """Job transport port implemented by local workers or a future durable queue."""
 
     def submit(self, owner_id: str, request: BasicValidationRequest) -> str: ...
 
     def poll(self, owner_id: str, job_id: str) -> tuple[bool, dict[str, Any] | None]: ...
+
+    def cancel(self, owner_id: str, job_id: str) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -29,3 +31,12 @@ class BasicValidationApplication:
 
     def poll(self, owner_id: str, job_id: str) -> tuple[bool, dict[str, Any] | None]:
         return self.jobs.poll(owner_id, job_id)
+
+    def cancel(self, owner_id: str, job_id: str) -> bool:
+        return self.jobs.cancel(owner_id, job_id)
+
+    def shutdown(self) -> None:
+        """Close the backing adapter when the desktop application exits."""
+        shutdown = getattr(self.jobs, "shutdown", None)
+        if callable(shutdown):
+            shutdown()

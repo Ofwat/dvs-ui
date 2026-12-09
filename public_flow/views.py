@@ -310,6 +310,7 @@ def build_public_flow_page(
                     element_id="public-validation-progress",
                     interval_ms=1000,
                     interval_enabled=True,
+                    cancel_button_id="cancel-public-validation",
                 ),
             ]
         )

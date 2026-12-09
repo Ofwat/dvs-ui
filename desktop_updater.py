@@ -34,9 +34,9 @@ def install_update(parent_pid: int, downloaded: Path, target: Path, expected_sha
 
     if not downloaded.is_file() or _sha256(downloaded) != expected_sha256:
         return 3
-    if target.name.casefold() != "validationservice.exe" or downloaded.parent != target.parent:
+    if target.suffix.casefold() != ".exe" or downloaded.parent != target.parent:
         return 4
-    backup = target.with_name(".ValidationService.previous.exe")
+    backup = target.with_name(f".{target.stem}.previous{target.suffix}")
     try:
         if backup.exists():
             backup.unlink()

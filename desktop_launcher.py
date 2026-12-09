@@ -66,10 +66,9 @@ def _check_dashboard(url: str) -> None:
 
 def _shutdown_validation_executor(application_module) -> None:
     validation = getattr(application_module, "basic_validation_api", None)
-    jobs = getattr(validation, "jobs", None)
-    executor = getattr(jobs, "_executor", None)
-    if executor is not None:
-        executor.shutdown(wait=False, cancel_futures=True)
+    shutdown = getattr(validation, "shutdown", None)
+    if callable(shutdown):
+        shutdown()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -84,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     _configure_local_runtime()
 
     # Import after freeze_support and local environment setup. This is important
-    # for the Windows process pool used by workbook validation.
+    # for the Windows worker processes used by workbook validation.
     from waitress import create_server
 
     import app as application_module

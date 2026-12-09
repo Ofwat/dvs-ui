@@ -206,6 +206,7 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(upload_group.to_plotly_json()["props"]["data-module"], "govuk-file-upload")
         self.assertEqual(component.children[0].htmlFor, "template-upload-label-1-input")
         self.assertEqual(upload_group.to_plotly_json()["props"]["data-file-input-id"], "template-upload-label-1-input")
+        self.assertEqual(upload_group.to_plotly_json()["props"]["data-reset-count"], 0)
         self.assertEqual(component.children[-1].id, "template-upload-label-1-upload-error")
 
     def test_file_upload_can_show_an_existing_configured_filename(self):
@@ -288,6 +289,22 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(interval.id, "shared-progress-tick")
         self.assertEqual(interval.interval, 300)
         self.assertTrue(interval.disabled)
+
+    def test_progress_region_can_include_a_shared_cancel_action(self):
+        component = build_progress_region(
+            "Checking workbook",
+            value=None,
+            element_id="cancelable-progress",
+            interval_enabled=True,
+            cancel_button_id="cancel-workbook-check",
+        )
+
+        cancel_action = component.children[2]
+        cancel_button = cancel_action.children[0]
+        self.assertEqual(cancel_action.id, "cancelable-progress-cancel-action")
+        self.assertEqual(cancel_button.id, "cancel-workbook-check")
+        self.assertEqual(cancel_button.children, "Cancel validation")
+        self.assertIn("govuk-button--secondary", cancel_button.className)
 
     def test_progress_region_rejects_invalid_interval(self):
         with self.assertRaises(ValueError):

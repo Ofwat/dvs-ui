@@ -111,11 +111,12 @@ The basic-validation page sends the final workbook, template and selected check 
 ```text
 start(owner_id, BasicValidationRequest) -> job_id
 poll(owner_id, job_id) -> (complete, BasicValidationResult | None)
+cancel(owner_id, job_id) -> bool
 ```
 
 The Dash adapter gets `owner_id` from the identity/session API and makes application API calls for submit and poll. The application API validates request metadata before the adapter clears either upload control. Correctable errors use semantic field keys (`candidate_upload`, `template_upload`, `checks`); the page maps those keys to shared GOV.UK error components and visible control IDs. The local job adapter binds each opaque job ID to that owner, so another browser session cannot poll the job or read its result.
 
-The current `LocalBasicValidationJobs` adapter uses one process-pool worker, an in-memory registry, one active validation per owner and a maximum of two outstanding jobs across the local service. It is local/single-worker only; jobs are not shared across web workers or instances. The stable `BasicValidationJobs` API is the replacement point for a durable job repository and queue later. Do not add queue details to the Dash page or application use case. The worker runs selected DataPrepKit checks, writes uploads to a per-run temporary directory because DataPrepKit currently accepts paths, removes that directory on return and returns only filenames, check outcomes and findings. The basic-validation page offers four checks but starts with none selected; the managed public flow explicitly selects all four through `DEFAULT_BASIC_CHECKS`. Unexpected-formula uses solid fill colours from blank template cells to infer input cells; if none are found it reports the check as not run. Combined workbook size is limited to 100 MB.
+The `BasicValidationJobs` API scopes submit, poll and cancel to the owner supplied by the identity/session adapter. The current `LocalBasicValidationJobs` adapter keeps an in-memory registry, one active validation per owner and a maximum of two outstanding jobs across the local service. `submit` returns the job ID before the isolated worker process finishes starting, so the Dash adapter can display progress without waiting for Windows process startup. Each job has an isolated process so cancellation can stop only that job, including during startup; its private temporary directory is removed on completion, failure, cancellation and shutdown. Results are process-local and are not shared across web workers or instances. The stable `BasicValidationJobs` API is the replacement point for a durable job repository and queue later. Do not add queue details to the Dash page or application use case. Browser session storage retains only an opaque job ID and display-safe flow state so the user can resume polling after a route change or refresh in the same tab. Upload contents are cleared from the page when the job is accepted and upload controls are reset again at completion or cancellation. The shared progress component removes its cancel action when a job reaches a terminal state. The basic-validation page offers four checks but starts with none selected; the managed public flow explicitly selects all four through `DEFAULT_BASIC_CHECKS`. Unexpected-formula uses solid fill colours from blank template cells to infer input cells; if none are found it reports the check as not run. Combined workbook size is limited to 100 MB.
 
 ### Managed public flow (local prototype)
 
@@ -127,6 +128,7 @@ TemplateRepository.get(owner_id, template_filename) -> bytes
 ManagedPublicFlow.find_submission(context, owner_id, submission_id) -> FlowContext
 ManagedPublicFlow.submit_workbook(context, owner_id, filename, contents) -> FlowContext
 ManagedPublicFlow.poll_validation(context, owner_id) -> FlowContext
+ManagedPublicFlow.cancel_validation(context, owner_id) -> FlowContext
 ManagedPublicFlow.get_validation_result(owner_id, job_id) -> ValidationResult | None
 ```
 
@@ -134,7 +136,7 @@ The Dash adapter obtains `owner_id` from the trusted identity/session API and su
 
 The composition root currently injects `SampleSubmissionRepository` and `SampleTemplateRepository`. They expose only one clearly labelled local fixture and do not persist configured submissions; the sample repository does not implement real submitter authorization. Replace both with configured, owner-authorizing adapters before production. The user journey otherwise runs the same four checks through `BasicValidationApplication` and the same local validation job adapter as the basic-validation page.
 
-The local dashboard currently coordinates jobs through a process-local registry and one process-pool worker. This is enough to keep workbook work off the Dash request handler for local end-to-end runs. It is not the production job store or queue: production must replace it with the durable job repository and queue contracts described above so jobs remain available across web workers and app instances.
+The local dashboard currently coordinates jobs through a process-local registry and a bounded set of isolated worker processes. This keeps workbook work off the Dash request handler and lets cancellation stop one job without interrupting another. It is not the production job store or queue: production must replace it with the durable job repository and queue contracts described above so jobs remain available across web workers and app instances.
 
 ### 5. Repository, storage and validation ports
 

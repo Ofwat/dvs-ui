@@ -7,6 +7,21 @@ from pathlib import Path
 
 
 class AppStartupTests(unittest.TestCase):
+    def test_public_flow_context_survives_page_navigation_in_the_tab_session(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            context = next(
+                child for child in module.app.layout.children
+                if getattr(child, "id", None) == "public-flow-context"
+            )
+            self.assertEqual(context.storage_type, "session")
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
     def test_app_import_does_not_load_example_dqchecks(self):
         refactor_dir = Path(__file__).resolve().parents[1]
         sys.path.insert(0, str(refactor_dir))

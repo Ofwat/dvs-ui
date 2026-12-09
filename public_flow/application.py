@@ -184,6 +184,18 @@ class ManagedPublicFlow:
         event = TransitionEvent.VALIDATION_SUCCEEDED if status == "passed" else TransitionEvent.VALIDATION_HAS_ISSUES
         return transition(context, event)
 
+    def cancel_validation(self, context: FlowContext, owner_id: str) -> FlowContext:
+        """Cancel only this owner's active job, resolving completion races by polling."""
+        if context.state is not FlowState.VALIDATING or not context.validation_job_id:
+            return context
+        try:
+            cancelled = self.validation.cancel(owner_id, context.validation_job_id)
+        except Exception:
+            return self.poll_validation(context, owner_id)
+        if not cancelled:
+            return self.poll_validation(context, owner_id)
+        return transition(context, TransitionEvent.CANCEL_VALIDATION)
+
     def get_validation_result(self, owner_id: str, job_id: str) -> dict[str, Any] | None:
         """Read a completed, owner-scoped result through the validation API."""
         complete, result = self.validation.poll(owner_id, job_id)

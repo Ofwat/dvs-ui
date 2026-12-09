@@ -75,10 +75,14 @@ class BasicValidationTests(unittest.TestCase):
 
         content = build_basic_validation_content()
         region = find_by_id(content, "basic-validation-progress-region")
+        job = find_by_id(content, "basic-validation-job")
+        cancel_action = find_by_id(content, "basic-validation-progress-cancel-action")
 
         self.assertIsNotNone(region)
+        self.assertEqual(job.storage_type, "session")
         self.assertEqual(region.children[0].children[1].id, "basic-validation-progress-progress")
         self.assertEqual(region.children[1].id, "basic-validation-progress-tick")
+        self.assertEqual(cancel_action.children[0].id, "basic-validation-cancel")
 
     def test_results_csv_includes_checks_findings_and_safe_filename(self):
         result_csv = build_results_csv(

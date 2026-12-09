@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from io import BytesIO
 import posixpath
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile, ZipFile
@@ -402,7 +403,11 @@ def _serialise_result(
     )
 
 
-def validate_basic_workbooks(request: BasicValidationRequest) -> dict[str, Any]:
+def validate_basic_workbooks(
+    request: BasicValidationRequest,
+    *,
+    working_directory: str | Path | None = None,
+) -> dict[str, Any]:
     """Run selected DataPrepKit checks; upload bytes are deleted when this call returns."""
     selected, candidate_bytes, template_bytes = _validate_basic_request_inputs(request)
     input_colours = _template_input_colours(template_bytes) if "unexpected_formula" in selected else []
@@ -416,7 +421,14 @@ def validate_basic_workbooks(request: BasicValidationRequest) -> dict[str, Any]:
     except ImportError as exc:
         raise RuntimeError("The DataPrepKit validation package is not installed.") from exc
 
-    with tempfile.TemporaryDirectory(prefix="dvs-basic-validation-") as temporary_directory:
+    if working_directory is None:
+        temporary_context = tempfile.TemporaryDirectory(prefix="dvs-basic-validation-")
+    else:
+        temp_path = Path(working_directory)
+        temp_path.mkdir(parents=True, exist_ok=True)
+        temporary_context = nullcontext(temp_path)
+
+    with temporary_context as temporary_directory:
         temp_path = Path(temporary_directory)
         candidate_path = temp_path / "candidate.xlsx"
         template_path = temp_path / "template.xlsx"

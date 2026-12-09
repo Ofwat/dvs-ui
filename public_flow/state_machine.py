@@ -29,6 +29,7 @@ class TransitionEvent(str, Enum):
     CONTINUE_TO_UPLOAD = "continue_to_upload"
     SUBMIT_WORKBOOK = "submit_workbook"
     UPLOAD_REJECTED = "upload_rejected"
+    CANCEL_VALIDATION = "cancel_validation"
     VALIDATION_SUCCEEDED = "validation_succeeded"
     VALIDATION_HAS_ISSUES = "validation_has_issues"
     VALIDATION_FAILED = "validation_failed"
@@ -158,6 +159,15 @@ def transition(
             state=FlowState.UPLOAD_WORKBOOK,
             validation_job_id="",
             error=error or "The uploaded file could not be opened as an Excel workbook.",
+        )
+
+    if event is TransitionEvent.CANCEL_VALIDATION and context.state is FlowState.VALIDATING:
+        return replace(
+            context,
+            state=FlowState.UPLOAD_WORKBOOK,
+            workbook_filename="",
+            validation_job_id="",
+            error="",
         )
 
     if event is TransitionEvent.VALIDATION_SUCCEEDED and context.state is FlowState.VALIDATING:

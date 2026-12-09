@@ -309,6 +309,7 @@ def build_file_upload(
             "data-hint-id": hint_id,
             "data-error-id": error_id,
             "data-upload-error-store-id": upload_error_store_id,
+            "data-reset-count": 0,
         },
     )
     children.append(dcc.Store(id=upload_error_store_id, storage_type="memory"))
@@ -510,29 +511,45 @@ def build_progress_region(
     interval_ms: int = 300,
     interval_enabled: bool = False,
     hidden: bool = False,
+    cancel_button_id: str | None = None,
 ):
     """Build a shared progress region with its animation/polling interval."""
     if interval_ms < 1:
         raise ValueError("interval_ms must be a positive integer")
+    children = [
+        build_progress_indicator(
+            label,
+            value=value,
+            maximum=maximum,
+            element_id=element_id,
+        ),
+        dcc.Interval(
+            id=f"{element_id}-tick",
+            interval=interval_ms,
+            n_intervals=0,
+            disabled=not interval_enabled,
+        ),
+    ]
+    if cancel_button_id:
+        children.append(
+            build_action_group(
+                [build_progress_cancel_action(cancel_button_id)],
+                element_id=f"{element_id}-cancel-action",
+            )
+        )
     return html.Div(
-        [
-            build_progress_indicator(
-                label,
-                value=value,
-                maximum=maximum,
-                element_id=element_id,
-            ),
-            dcc.Interval(
-                id=f"{element_id}-tick",
-                interval=interval_ms,
-                n_intervals=0,
-                disabled=not interval_enabled,
-            ),
-        ],
+        children,
         id=f"{element_id}-region",
         hidden=hidden,
         **{"aria-live": "polite"},
     )
+
+
+def build_progress_cancel_action(
+    button_id: str,
+):
+    """Build the optional shared cancel button used while a job is running."""
+    return build_secondary_button("Cancel validation", element_id=button_id)
 
 
 def build_data_table(

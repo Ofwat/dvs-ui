@@ -171,6 +171,23 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         return _path_for_context(updated), updated.to_dict()
 
     @app.callback(
+        Output("url", "pathname", allow_duplicate=True),
+        Output("public-flow-context", "data", allow_duplicate=True),
+        Input("cancel-public-validation", "n_clicks", allow_optional=True),
+        State("public-flow-context", "data"),
+        prevent_initial_call=True,
+    )
+    @authenticated_action
+    def cancel_public_workbook(n_clicks, raw_context):
+        if not n_clicks:
+            raise PreventUpdate
+        context = FlowContext.from_dict(raw_context)
+        updated = flow.cancel_validation(context, owner_id_provider())
+        if updated == context:
+            raise PreventUpdate
+        return _path_for_context(updated), updated.to_dict()
+
+    @app.callback(
         Output("public-validation-download", "data"),
         Input("public-validation-download-button", "n_clicks", allow_optional=True),
         State("public-flow-context", "data"),

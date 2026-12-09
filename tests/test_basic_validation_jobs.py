@@ -1,4 +1,6 @@
-from concurrent.futures import Future
+from pathlib import Path
+from threading import Event
+from time import monotonic
 import unittest
 
 from application.basic_validation import BasicValidationApplication
@@ -10,15 +12,132 @@ from application.basic_validation_models import (
 from services.local_basic_validation_jobs import LocalBasicValidationJobs
 
 
-class FakeExecutor:
+class FakePipe:
     def __init__(self):
-        self.future = Future()
+        self.payload = None
+        self.closed = False
 
-    def submit(self, fn, request):
-        return self.future
+
+class FakeConnection:
+    def __init__(self, pipe: FakePipe, *, receiving: bool):
+        self.pipe = pipe
+        self.receiving = receiving
+
+    def send(self, payload):
+        self.pipe.payload = payload
+
+    def poll(self, timeout=0):
+        return self.pipe.payload is not None
+
+    def recv(self):
+        payload = self.pipe.payload
+        self.pipe.payload = None
+        return payload
+
+    def close(self):
+        if self.receiving:
+            self.pipe.closed = True
+
+
+class FakeProcess:
+    def __init__(self, *, target, args, daemon, start_gate=None, start_entered=None):
+        self.target = target
+        self.args = args
+        self.daemon = daemon
+        self.alive = False
+        self.terminated = False
+        self.closed = False
+        self.start_gate = start_gate
+        self.start_entered = start_entered
+
+    def start(self):
+        if self.start_entered is not None:
+            self.start_entered.set()
+        if self.start_gate is not None:
+            self.start_gate.wait(timeout=3)
+        self.alive = True
+
+    def is_alive(self):
+        return self.alive
+
+    def terminate(self):
+        self.terminated = True
+        self.alive = False
+
+    def kill(self):
+        self.terminate()
+
+    def join(self, timeout=None):
+        return None
+
+    def close(self):
+        self.closed = True
+
+
+class FakeProcessContext:
+    def __init__(self, *, start_gate=None):
+        self.processes = []
+        self.pipes = []
+        self.start_gate = start_gate
+        self.start_entered = Event() if start_gate is not None else None
+
+    def Pipe(self, duplex=False):
+        pipe = FakePipe()
+        self.pipes.append(pipe)
+        return (
+            FakeConnection(pipe, receiving=True),
+            FakeConnection(pipe, receiving=False),
+        )
+
+    def Process(self, *, target, args, daemon):
+        process = FakeProcess(
+            target=target,
+            args=args,
+            daemon=daemon,
+            start_gate=self.start_gate,
+            start_entered=self.start_entered,
+        )
+        self.processes.append(process)
+        return process
 
 
 class LocalBasicValidationJobTests(unittest.TestCase):
+    def setUp(self):
+        self.adapters = []
+
+    def tearDown(self):
+        for adapter in self.adapters:
+            adapter.shutdown()
+
+    def create_jobs(self, context):
+        adapter = LocalBasicValidationJobs(process_context=context)
+        self.adapters.append(adapter)
+        return adapter
+
+    def wait_for_start(self, adapter, job_id):
+        self.assertTrue(adapter._jobs[job_id]["start_event"].wait(timeout=2))
+
+    def test_application_cancel_delegates_to_job_api(self):
+        class JobsSpy:
+            submitted = False
+            cancelled = False
+
+            def submit(self, owner_id, request):
+                self.submitted = True
+                return "job-id"
+
+            def poll(self, owner_id, job_id):
+                return False, None
+
+            def cancel(self, owner_id, job_id):
+                self.cancelled = owner_id == "browser:alice" and job_id == "job-id"
+                return self.cancelled
+
+        jobs = JobsSpy()
+        api = BasicValidationApplication(jobs)
+        self.assertTrue(api.cancel("browser:alice", "job-id"))
+        self.assertTrue(jobs.cancelled)
+
     def test_application_rejects_invalid_input_before_job_handover(self):
         class JobsSpy:
             submitted = False
@@ -30,6 +149,9 @@ class LocalBasicValidationJobTests(unittest.TestCase):
             def poll(self, owner_id, job_id):
                 return False, None
 
+            def cancel(self, owner_id, job_id):
+                return False
+
         jobs = JobsSpy()
         api = BasicValidationApplication(jobs)
         with self.assertRaises(BasicValidationInputError) as error:
@@ -38,33 +160,84 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         self.assertEqual(error.exception.field, "candidate_upload")
         self.assertFalse(jobs.submitted)
 
-    def test_job_can_only_be_polled_by_its_owner(self):
-        executor = FakeExecutor()
-        jobs = LocalBasicValidationJobs(executor=executor)
+    def test_job_can_only_be_polled_and_cancelled_by_its_owner(self):
+        context = FakeProcessContext()
+        jobs = self.create_jobs(context)
         request = BasicValidationRequest(None, None, None, None, ())
 
         job_id = jobs.submit("browser:alice", request)
+        self.wait_for_start(jobs, job_id)
+        process = context.processes[0]
         complete, result = jobs.poll("browser:bob", job_id)
 
         self.assertTrue(complete)
         self.assertEqual(result["status"], "service_error")
-        self.assertIn("could not find", result["message"])
+        self.assertFalse(jobs.cancel("browser:bob", job_id))
+        self.assertFalse(process.terminated)
         self.assertFalse(jobs.poll("browser:alice", job_id)[0])
         with self.assertRaises(BasicValidationBusyError):
             jobs.submit("browser:alice", request)
         jobs.submit("browser:bob", request)
+        with self.assertRaises(BasicValidationBusyError):
+            jobs.submit("browser:carol", request)
 
-    def test_completed_job_releases_the_future_and_retains_only_result(self):
-        executor = FakeExecutor()
-        jobs = LocalBasicValidationJobs(executor=executor)
+    def test_cancel_terminates_only_that_job_and_removes_its_files(self):
+        context = FakeProcessContext()
+        jobs = self.create_jobs(context)
+        request = BasicValidationRequest(None, None, None, None, ())
+        job_id = jobs.submit("browser:alice", request)
+        self.wait_for_start(jobs, job_id)
+        working_directory = Path(jobs._jobs[job_id]["working_directory"])
+        (working_directory / "candidate.xlsx").write_bytes(b"temporary upload")
+
+        self.assertTrue(jobs.cancel("browser:alice", job_id))
+
+        self.assertTrue(context.processes[0].terminated)
+        self.assertFalse(working_directory.exists())
+        complete, result = jobs.poll("browser:alice", job_id)
+        self.assertTrue(complete)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertTrue(jobs.cancel("browser:alice", job_id))
+        jobs.submit("browser:bob", request)
+
+    def test_completed_job_releases_its_process_and_cannot_be_cancelled(self):
+        context = FakeProcessContext()
+        jobs = self.create_jobs(context)
         job_id = jobs.submit("browser:alice", BasicValidationRequest(None, None, None, None, ()))
+        self.wait_for_start(jobs, job_id)
+        process = context.processes[0]
+        working_directory = Path(jobs._jobs[job_id]["working_directory"])
+        (working_directory / "candidate.xlsx").write_bytes(b"temporary upload")
+        process.alive = False
+        context.pipes[0].payload = {"status": "passed"}
 
-        executor.future.set_result({"status": "passed"})
         complete, result = jobs.poll("browser:alice", job_id)
 
         self.assertTrue(complete)
         self.assertEqual(result, {"status": "passed"})
-        self.assertIsNone(jobs._jobs[job_id]["future"])
+        self.assertFalse(working_directory.exists())
+        self.assertTrue(process.closed)
+        self.assertFalse(jobs.cancel("browser:alice", job_id))
+        self.assertIsNone(jobs._jobs[job_id]["process"])
+
+    def test_submit_returns_while_worker_startup_is_still_pending(self):
+        gate = Event()
+        context = FakeProcessContext(start_gate=gate)
+        jobs = self.create_jobs(context)
+        started_at = monotonic()
+
+        job_id = jobs.submit("browser:alice", BasicValidationRequest(None, None, None, None, ()))
+
+        self.assertLess(monotonic() - started_at, 0.5)
+        self.assertTrue(context.start_entered.wait(timeout=2))
+        self.assertFalse(jobs._jobs[job_id]["start_event"].is_set())
+        self.assertEqual(jobs.poll("browser:alice", job_id), (False, None))
+        self.assertTrue(jobs.cancel("browser:alice", job_id))
+        gate.set()
+        jobs._jobs[job_id]["starter"].join(timeout=2)
+
+        self.assertTrue(context.processes[0].terminated)
+        self.assertIsNone(jobs._jobs[job_id]["working_directory"])
 
 
 if __name__ == "__main__":

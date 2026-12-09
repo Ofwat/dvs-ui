@@ -23,6 +23,13 @@ _MAX_UPDATER_SIZE = 50 * 1024 * 1024
 _CHUNK_SIZE = 1024 * 1024
 
 
+def _target_executable(path: str) -> Path:
+    target = Path(path).resolve()
+    if target.suffix.casefold() != ".exe" or not target.is_file():
+        raise ValueError("The current application must be an existing Windows executable.")
+    return target
+
+
 def _version_tuple(value: str) -> tuple[int, int, int] | None:
     match = _TAG_PATTERN.fullmatch(value.strip())
     if not match:
@@ -98,19 +105,17 @@ class GitHubDesktopUpdateService:
         target_executable: str,
         progress: Callable[[int, int], None],
     ) -> DownloadedUpdate:
-        target = Path(target_executable).resolve()
-        if target.name.casefold() != "validationservice.exe":
-            raise ValueError("The updater can only replace ValidationService.exe.")
+        target = _target_executable(target_executable)
         target_directory = target.parent
         if not target_directory.is_dir():
-            raise ValueError("The folder containing ValidationService.exe is unavailable.")
+            raise ValueError("The folder containing the application is unavailable.")
 
         local_app_data = Path(
             os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
         ).resolve()
         updater_directory = local_app_data / "Ofwat" / "ValidationService" / "updates" / update.version
         updater_directory.mkdir(parents=True, exist_ok=True)
-        application_path = target_directory / f".ValidationService-{update.version}-update.exe"
+        application_path = target_directory / f".{target.stem}-{update.version}-update.exe"
         updater_path = updater_directory / update.updater.name
         combined_size = update.application.size + update.updater.size
         downloaded_before = 0

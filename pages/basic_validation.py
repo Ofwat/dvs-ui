@@ -22,6 +22,7 @@ from components.validation_service import (
     build_page_grid,
     build_page_section,
     build_primary_button,
+    build_progress_cancel_action,
     build_progress_region,
     build_validation_results,
 )
@@ -119,9 +120,11 @@ def build_basic_validation_content():
                 "Preparing validation",
                 value=0,
                 element_id="basic-validation-progress",
+                interval_enabled=True,
                 hidden=True,
+                cancel_button_id="basic-validation-cancel",
             ),
-            dcc.Store(id="basic-validation-job", storage_type="memory"),
+            dcc.Store(id="basic-validation-job", storage_type="session"),
             dcc.Store(id="basic-validation-result-store", storage_type="memory"),
             dcc.Download(id="basic-validation-download"),
             html.Div(id="basic-validation-results"),
@@ -155,6 +158,13 @@ def _form_field_errors(errors, candidate_upload_error, template_upload_error):
     }
 
 
+def _next_reset_count(value: int | str | None) -> int:
+    try:
+        return int(value or 0) + 1
+    except (TypeError, ValueError):
+        return 1
+
+
 def register_basic_validation_callbacks(
     app,
     validation_api: BasicValidationApplication,
@@ -173,6 +183,7 @@ def register_basic_validation_callbacks(
         Output("basic-validation-progress-progress", "value"),
         Output("basic-validation-progress-label", "children"),
         Output("basic-validation-progress-tick", "disabled"),
+        Output("basic-validation-progress-cancel-action", "children"),
         Output("basic-validation-results", "children"),
         Output("basic-validation-start", "disabled"),
         Output("basic-validation-final", "contents"),
@@ -181,6 +192,9 @@ def register_basic_validation_callbacks(
         Output("basic-validation-template", "filename"),
         Output("basic-validation-error-summary", "children"),
         Output("basic-validation-form", "children"),
+        Output("basic-validation-final-label-control", "data-reset-count"),
+        Output("basic-validation-template-label-control", "data-reset-count"),
+        Output("basic-validation-result-store", "data"),
         Input("basic-validation-start", "n_clicks"),
         State("basic-validation-final", "contents"),
         State("basic-validation-final", "filename"),
@@ -189,6 +203,9 @@ def register_basic_validation_callbacks(
         State("basic-validation-check-selection", "data"),
         State("basic-validation-final-label-upload-error", "data"),
         State("basic-validation-template-label-upload-error", "data"),
+        State("basic-validation-job", "data"),
+        State("basic-validation-final-label-control", "data-reset-count"),
+        State("basic-validation-template-label-control", "data-reset-count"),
         prevent_initial_call=True,
     )
     def begin_validation(
@@ -200,6 +217,9 @@ def register_basic_validation_callbacks(
         selected_checks: list[str] | None,
         candidate_upload_error: dict | None,
         template_upload_error: dict | None,
+        active_job: dict | None,
+        final_reset_count: int | str | None,
+        template_reset_count: int | str | None,
     ):
         if not n_clicks:
             raise PreventUpdate
@@ -231,7 +251,7 @@ def register_basic_validation_callbacks(
                 element_id="basic-validation-error-summary-component",
             )
             return (
-                None, True, None, "", True, None, False,
+                None, True, None, "", True, None, None, False,
                 no_update, no_update, no_update, no_update,
                 summary,
                 _form_with_errors(
@@ -246,59 +266,151 @@ def register_basic_validation_callbacks(
                     template_filename=template_filename,
                     selected_checks=selected_checks,
                 ),
+                no_update, no_update, None,
             )
         except BasicValidationBusyError:
+            if active_job and active_job.get("job_id"):
+                return (
+                    active_job, False, None, "Checking your workbooks", False,
+                    build_progress_cancel_action("basic-validation-cancel"),
+                    None, True, None, None, None, None, None,
+                    no_update,
+                    _next_reset_count(final_reset_count),
+                    _next_reset_count(template_reset_count),
+                    None,
+                )
             return (
-                None, True, None, "", True,
+                None, True, None, "", True, None,
                 build_feedback_message(
                     "Validation already in progress",
                     "Wait until your current validation has finished before starting another one.",
                     inset=True,
                 ),
                 False, no_update, no_update, no_update, no_update, None, no_update,
+                no_update, no_update, None,
             )
         except Exception as exc:
             app.server.logger.warning(
                 "Basic workbook validation could not start (%s)", type(exc).__name__
             )
             return (
-                None, True, None, "", True,
+                None, True, None, "", True, None,
                 build_feedback_message(
                     "Validation could not be started",
                     "Try again. If the problem continues, report it using the link at the bottom of this page.",
                     inset=True,
                 ),
                 False, no_update, no_update, no_update, no_update, None, no_update,
+                no_update, no_update, None,
             )
         return (
-            {"job_id": job_id}, False, None, "Starting validation", False, None, True,
-            None, None, None, None, None, no_update,
+            {"job_id": job_id}, False, None, "Preparing validation", False,
+            build_progress_cancel_action("basic-validation-cancel"),
+            None, True, None, None, None, None, None,
+            no_update,
+            _next_reset_count(final_reset_count),
+            _next_reset_count(template_reset_count),
+            None,
         )
 
     @app.callback(
+        Output("basic-validation-job", "data", allow_duplicate=True),
+        Output("basic-validation-progress-region", "hidden", allow_duplicate=True),
         Output("basic-validation-progress-progress", "value", allow_duplicate=True),
         Output("basic-validation-progress-label", "children", allow_duplicate=True),
         Output("basic-validation-progress-tick", "disabled", allow_duplicate=True),
-        Output("basic-validation-result-store", "data"),
+        Output("basic-validation-progress-cancel-action", "children", allow_duplicate=True),
+        Output("basic-validation-result-store", "data", allow_duplicate=True),
         Output("basic-validation-start", "disabled", allow_duplicate=True),
+        Output("basic-validation-final", "contents", allow_duplicate=True),
+        Output("basic-validation-final", "filename", allow_duplicate=True),
+        Output("basic-validation-template", "contents", allow_duplicate=True),
+        Output("basic-validation-template", "filename", allow_duplicate=True),
+        Output("basic-validation-form", "children", allow_duplicate=True),
+        Output("basic-validation-final-label-control", "data-reset-count", allow_duplicate=True),
+        Output("basic-validation-template-label-control", "data-reset-count", allow_duplicate=True),
         Input("basic-validation-progress-tick", "n_intervals"),
         State("basic-validation-job", "data"),
+        State("basic-validation-check-selection", "data"),
+        State("basic-validation-final-label-control", "data-reset-count"),
+        State("basic-validation-template-label-control", "data-reset-count"),
         prevent_initial_call=True,
     )
-    def update_progress(tick: int | None, job: dict | None):
+    def update_progress(
+        tick: int | None,
+        job: dict | None,
+        selected_checks: list[str] | None,
+        final_reset_count: int | str | None,
+        template_reset_count: int | str | None,
+    ):
         if not job:
-            return no_update, no_update, True, no_update, False
+            return no_update, True, None, "", True, None, no_update, False, no_update, no_update, no_update, no_update, no_update, no_update, no_update
         if "job_id" not in job:
-            return "100", "Validation complete", True, job, False
+            return no_update, False, "100", "Validation complete", True, None, job, False, no_update, no_update, no_update, no_update, no_update, no_update, no_update
         complete, result = validation_api.poll(owner_scope(), job["job_id"])
         if complete:
-            return "100", "Validation complete", True, result, False
+            return (
+                None if result.get("status") == "service_error" else no_update,
+                False, "100", "Validation complete", True, None, result, False,
+                None, None, None, None,
+                no_update,
+                _next_reset_count(final_reset_count),
+                _next_reset_count(template_reset_count),
+            )
         label = (
             "Checking your workbooks"
             if (tick or 0) < 40
             else "This may take a few minutes for large workbooks. Keep this page open."
         )
-        return None, label, False, no_update, True
+        return no_update, False, None, label, False, build_progress_cancel_action("basic-validation-cancel"), no_update, True, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+
+    @app.callback(
+        Output("basic-validation-job", "data", allow_duplicate=True),
+        Output("basic-validation-progress-region", "hidden", allow_duplicate=True),
+        Output("basic-validation-progress-progress", "value", allow_duplicate=True),
+        Output("basic-validation-progress-label", "children", allow_duplicate=True),
+        Output("basic-validation-progress-tick", "disabled", allow_duplicate=True),
+        Output("basic-validation-progress-cancel-action", "children", allow_duplicate=True),
+        Output("basic-validation-result-store", "data", allow_duplicate=True),
+        Output("basic-validation-start", "disabled", allow_duplicate=True),
+        Output("basic-validation-final", "contents", allow_duplicate=True),
+        Output("basic-validation-final", "filename", allow_duplicate=True),
+        Output("basic-validation-template", "contents", allow_duplicate=True),
+        Output("basic-validation-template", "filename", allow_duplicate=True),
+        Output("basic-validation-form", "children", allow_duplicate=True),
+        Output("basic-validation-final-label-control", "data-reset-count", allow_duplicate=True),
+        Output("basic-validation-template-label-control", "data-reset-count", allow_duplicate=True),
+        Input("basic-validation-cancel", "n_clicks"),
+        State("basic-validation-job", "data"),
+        State("basic-validation-check-selection", "data"),
+        State("basic-validation-final-label-control", "data-reset-count"),
+        State("basic-validation-template-label-control", "data-reset-count"),
+        prevent_initial_call=True,
+    )
+    def cancel_validation(
+        n_clicks: int | None,
+        job: dict | None,
+        selected_checks: list[str] | None,
+        final_reset_count: int | str | None,
+        template_reset_count: int | str | None,
+    ):
+        if not n_clicks or not job or not job.get("job_id"):
+            raise PreventUpdate
+        try:
+            cancelled = validation_api.cancel(owner_scope(), job["job_id"])
+        except Exception as exc:
+            app.server.logger.warning("Basic workbook validation could not be cancelled (%s)", type(exc).__name__)
+            raise PreventUpdate from None
+        if not cancelled:
+            raise PreventUpdate
+        return (
+            None, True, None, "", True, None,
+            {"status": "cancelled", "message": "Validation was cancelled. Upload your workbook again to start a new validation."},
+            False, None, None, None, None,
+            no_update,
+            _next_reset_count(final_reset_count),
+            _next_reset_count(template_reset_count),
+        )
 
     @app.callback(
         Output("basic-validation-download", "data"),
@@ -322,6 +434,12 @@ def register_basic_validation_callbacks(
     def render_results(result: dict | None):
         if not result:
             return None
+        if result.get("status") == "cancelled":
+            return build_feedback_message(
+                "Validation cancelled",
+                result.get("message") or "Upload your workbook again to start a new validation.",
+                inset=True,
+            )
         if result["status"] == "service_error":
             return build_feedback_message(
                 "Validation could not be completed",
