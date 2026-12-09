@@ -10,7 +10,7 @@ import posixpath
 import tempfile
 from pathlib import Path
 from typing import Any
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree as ET
 
 from openpyxl.utils.cell import range_boundaries
@@ -104,6 +104,21 @@ def _decode_upload(
     if len(workbook_bytes) > MAX_WORKBOOK_BYTES:
         raise BasicValidationInputError("Each Excel workbook must be 100 MB or smaller.", field)
     return workbook_bytes
+
+
+def _validate_xlsx_container(workbook_bytes: bytes, label: str, field: str) -> None:
+    """Reject files with an .xlsx name that are not readable XLSX packages."""
+    try:
+        with ZipFile(BytesIO(workbook_bytes)) as package:
+            for required_part in ("[Content_Types].xml", "xl/workbook.xml", "xl/_rels/workbook.xml.rels"):
+                package.getinfo(required_part)
+            ET.fromstring(package.read("xl/workbook.xml"))
+            ET.fromstring(package.read("xl/_rels/workbook.xml.rels"))
+    except (BadZipFile, KeyError, ET.ParseError, OSError):
+        raise BasicValidationInputError(
+            f"The {label} is not a valid Excel workbook. Choose a valid .xlsx file.",
+            field,
+        ) from None
 
 
 def _template_input_colours(template_bytes: bytes) -> list[str]:
@@ -456,6 +471,11 @@ def _validate_basic_request_inputs(
         )
     except BasicValidationInputError as exc:
         errors.extend(exc.errors)
+    if candidate is not None:
+        try:
+            _validate_xlsx_container(candidate, "final Excel workbook", "candidate_upload")
+        except BasicValidationInputError as exc:
+            errors.extend(exc.errors)
 
     template = None
     try:
@@ -467,6 +487,11 @@ def _validate_basic_request_inputs(
         )
     except BasicValidationInputError as exc:
         errors.extend(exc.errors)
+    if template is not None:
+        try:
+            _validate_xlsx_container(template, "Excel template", "template_upload")
+        except BasicValidationInputError as exc:
+            errors.extend(exc.errors)
 
     if candidate is not None and template is not None and len(candidate) + len(template) > MAX_WORKBOOK_BYTES:
         errors.append(

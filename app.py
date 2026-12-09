@@ -327,7 +327,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
         nav_items = [
             {"label": "Manage submissions", "path": f"{FLOW_PREVIEW_PATH}/manage-submissions"},
             {"label": "Add submission", "path": f"{FLOW_PREVIEW_PATH}/add-submission"},
-            {"label": "Test submission", "path": f"{FLOW_PREVIEW_PATH}/find-submission-id"},
+            {"label": "Test submission", "path": "/public-flow/start"},
         ]
         active_path = get_admin_navigation_path(slug) if admin_navigation else ""
         nav_children = build_service_navigation(

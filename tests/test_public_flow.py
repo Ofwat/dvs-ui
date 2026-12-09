@@ -32,8 +32,11 @@ class InlineValidationJobs:
         self.owner_id = None
         self.result = None
         self.request = None
+        self.fail_on_submit = False
 
     def submit(self, owner_id: str, request: BasicValidationRequest) -> str:
+        if self.fail_on_submit:
+            raise RuntimeError("simulated validation service failure")
         self.owner_id = owner_id
         self.request = request
         self.result = validate_basic_workbooks(request).to_dict()
@@ -110,6 +113,12 @@ class PublicFlowTests(unittest.TestCase):
             any(event["rule_code"] == "unexpected_formula" for event in result["events"])
         )
 
+        context = transition(context, TransitionEvent.UPLOAD_CORRECTED_WORKBOOK)
+
+        self.assertEqual(context.state, FlowState.UPLOAD_WORKBOOK)
+        self.assertEqual(context.validation_job_id, "")
+        self.assertEqual(context.workbook_filename, "")
+
     def test_starting_again_resets_a_completed_flow(self):
         completed = self.flow.find_submission(self.context, self.owner_id, "aaaa-bbbb-cccc-1234")
         completed = self.flow.continue_to_upload(completed)
@@ -128,6 +137,11 @@ class PublicFlowTests(unittest.TestCase):
         self.assertEqual(context.state, FlowState.ENTER_SUBMISSION_ID)
         self.assertIn("not valid", context.error)
 
+    def test_closed_submission_stops_before_workbook_upload(self):
+        context = self.flow.find_submission(self.context, self.owner_id, "dddd-eeee-ffff-2343")
+        self.assertEqual(context.state, FlowState.SUBMISSION_CLOSED)
+        self.assertEqual(context.submission.status, "closed")
+
     def test_blank_id_is_rejected_without_leaving_entry_state(self):
         context = self.flow.find_submission(self.context, self.owner_id, "   ")
         self.assertEqual(context.state, FlowState.ENTER_SUBMISSION_ID)
@@ -139,6 +153,34 @@ class PublicFlowTests(unittest.TestCase):
         )
         self.assertEqual(context.state, FlowState.UPLOAD_WORKBOOK)
         self.assertIn(".xlsx", context.error)
+
+    def test_corrupt_xlsx_is_rejected_and_can_be_reuploaded(self):
+        context = self.flow.submit_workbook(
+            self._to_upload(), self.owner_id, "corrupt.xlsx", _upload(b"not an xlsx workbook")
+        )
+        self.assertEqual(context.state, FlowState.UPLOAD_WORKBOOK)
+        self.assertIn("not a valid Excel workbook", context.error)
+        self.assertEqual(context.validation_job_id, "")
+
+    def test_service_error_can_retry_with_a_fresh_upload(self):
+        self.jobs.fail_on_submit = True
+        context = self.flow.submit_workbook(
+            self._to_upload(), self.owner_id, "first.xlsx", _upload(build_demo_template())
+        )
+        self.assertEqual(context.state, FlowState.SERVICE_ERROR)
+
+        self.jobs.fail_on_submit = False
+        context = self.flow.submit_workbook(
+            context, self.owner_id, "retry.xlsx", _upload(build_demo_template())
+        )
+        self.assertEqual(context.state, FlowState.VALIDATING)
+        self.assertEqual(context.workbook_filename, "retry.xlsx")
+
+    def test_uppercase_xlsx_extension_is_accepted(self):
+        context = self.flow.submit_workbook(
+            self._to_upload(), self.owner_id, "completed.XLSX", _upload(build_demo_template())
+        )
+        self.assertEqual(context.state, FlowState.VALIDATING)
 
     def test_context_round_trips_through_session_safe_json_data(self):
         context = self.flow.find_submission(self.context, self.owner_id, "aaaa-bbbb-cccc-1234")

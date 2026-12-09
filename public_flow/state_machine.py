@@ -33,6 +33,7 @@ class TransitionEvent(str, Enum):
     VALIDATION_HAS_ISSUES = "validation_has_issues"
     VALIDATION_FAILED = "validation_failed"
     RETRY_UPLOAD = "retry_upload"
+    UPLOAD_CORRECTED_WORKBOOK = "upload_corrected_workbook"
     RESET = "reset"
 
 
@@ -171,6 +172,15 @@ def transition(
         )
 
     if event is TransitionEvent.RETRY_UPLOAD and context.state is FlowState.SERVICE_ERROR:
+        return replace(
+            context,
+            state=FlowState.UPLOAD_WORKBOOK,
+            workbook_filename="",
+            validation_job_id="",
+            error="",
+        )
+
+    if event is TransitionEvent.UPLOAD_CORRECTED_WORKBOOK and context.state is FlowState.NEEDS_CHANGES:
         return replace(
             context,
             state=FlowState.UPLOAD_WORKBOOK,

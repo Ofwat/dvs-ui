@@ -315,7 +315,7 @@ def build_manage_submissions_page():
             ),
             _actions(
                 build_primary_button("Add submission"),
-                dcc.Link("Test submission", href=f"{FLOW_PREVIEW_PATH}/find-submission-id", className="govuk-link"),
+                dcc.Link("Test submission", href="/public-flow/start", className="govuk-link"),
             ),
         ]
     )

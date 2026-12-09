@@ -163,6 +163,23 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
         Output("public-flow-context", "data", allow_duplicate=True),
+        Input("upload-corrected-public-workbook", "n_clicks", allow_optional=True),
+        State("public-flow-context", "data"),
+        prevent_initial_call=True,
+    )
+    @authenticated_action
+    def upload_corrected_public_workbook(n_clicks, raw_context):
+        if not n_clicks:
+            raise PreventUpdate
+        context = transition(
+            FlowContext.from_dict(raw_context),
+            TransitionEvent.UPLOAD_CORRECTED_WORKBOOK,
+        )
+        return _path_for_context(context), context.to_dict()
+
+    @app.callback(
+        Output("url", "pathname", allow_duplicate=True),
+        Output("public-flow-context", "data", allow_duplicate=True),
         Input("reset-public-flow", "n_clicks", allow_optional=True),
         prevent_initial_call=True,
     )

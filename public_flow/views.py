@@ -87,7 +87,21 @@ def _result_page(context: FlowContext, validation_result: dict[str, Any] | None)
             ),
             dcc.Download(id="public-validation-download"),
             build_action_group(
-                [build_primary_button("Start another submission", element_id="reset-public-flow")]
+                (
+                    [
+                        build_primary_button(
+                            "Upload a corrected workbook",
+                            element_id="upload-corrected-public-workbook",
+                        ),
+                        dcc.Link(
+                            "Start another submission",
+                            href=PUBLIC_FLOW_ENTRY_PATH,
+                            className="govuk-link",
+                        ),
+                    ]
+                    if status == "failed"
+                    else [build_primary_button("Start another submission", element_id="reset-public-flow")]
+                )
             ),
         ]
     )

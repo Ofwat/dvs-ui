@@ -39,9 +39,21 @@ class SampleSubmissionRepository:
         company_name="Anglian Water",
         template_filename="AFW_QD_template.xlsx",
     )
+    CLOSED_SAMPLE = Submission(
+        submission_id="dddd-eeee-ffff-2343",
+        process_name="Quarterly Data",
+        period="2025 to 2026 Q2",
+        company_name="Anglian Water",
+        template_filename="AFW_QD_template.xlsx",
+        status="closed",
+    )
 
     def find(self, owner_id: str, submission_id: str) -> Submission | None:
-        return self.SAMPLE if submission_id.strip().casefold() == self.SAMPLE.submission_id.casefold() else None
+        candidates = (self.SAMPLE, self.CLOSED_SAMPLE)
+        return next(
+            (item for item in candidates if submission_id.strip().casefold() == item.submission_id.casefold()),
+            None,
+        )
 
 
 class SampleTemplateRepository:
