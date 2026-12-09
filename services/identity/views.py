@@ -70,7 +70,11 @@ def build_sign_in_page(
                         "Continue as the local developer admin account. This account is separate from Microsoft Entra and is only available when running locally.",
                         className="govuk-body",
                     ),
-                    html.A("Continue with local account", href="/auth/local", className="govuk-button govuk-button--secondary"),
+                    html.A(
+                        "Continue with local account",
+                        href=f"/auth/local?next={quote(next_path, safe='')}",
+                        className="govuk-button govuk-button--secondary",
+                    ),
                 ]
             )
 

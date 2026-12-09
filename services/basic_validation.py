@@ -1,10 +1,9 @@
-"""Application API for running the basic DataPrepKit workbook checks."""
+"""DataPrepKit adapter for the basic workbook checks."""
 
 from __future__ import annotations
 
 import base64
 import binascii
-from dataclasses import asdict, dataclass
 from io import BytesIO
 import posixpath
 import tempfile
@@ -16,9 +15,12 @@ from xml.etree import ElementTree as ET
 
 from openpyxl.utils.cell import range_boundaries
 from application.basic_validation_models import (
+    BasicCheckOutcome,
     BasicValidationFieldError,
+    BasicValidationFinding,
     BasicValidationInputError,
     BasicValidationRequest,
+    BasicValidationResult,
 )
 
 
@@ -38,45 +40,6 @@ CHECK_LABELS = {
     "formula_error": "Formula error",
     "unexpected_formula": "Unexpected formula",
 }
-
-
-@dataclass(frozen=True)
-class BasicCheckOutcome:
-    rule_code: str
-    label: str
-    status: str
-    issue_count: int
-    processed_count: int
-
-
-@dataclass(frozen=True)
-class BasicValidationFinding:
-    type: str
-    rule_code: str
-    rule_label: str
-    sheet_name: str | None
-    cell_reference: str | None
-    description: str
-    actual_value: str | None
-    expected_value: str | None
-
-
-@dataclass(frozen=True)
-class BasicValidationResult:
-    status: str
-    candidate_filename: str
-    template_filename: str
-    selected_count: int
-    error_count: int
-    warning_count: int
-    complete: bool
-    outcomes: tuple[BasicCheckOutcome, ...]
-    events: tuple[BasicValidationFinding, ...]
-    fill_colour_count: int
-
-    def to_dict(self) -> dict[str, Any]:
-        """Return a JSON-safe representation for the browser session store."""
-        return asdict(self)
 
 
 def _decode_upload(
@@ -407,7 +370,7 @@ def validate_basic_workbooks(
     request: BasicValidationRequest,
     *,
     working_directory: str | Path | None = None,
-) -> dict[str, Any]:
+) -> BasicValidationResult:
     """Run selected DataPrepKit checks; upload bytes are deleted when this call returns."""
     selected, candidate_bytes, template_bytes = _validate_basic_request_inputs(request)
     input_colours = _template_input_colours(template_bytes) if "unexpected_formula" in selected else []

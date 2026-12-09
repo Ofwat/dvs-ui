@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass, replace
-from typing import Any, Protocol
+from typing import Protocol
 
 from application.basic_validation import BasicValidationApplication
 from application.basic_validation_models import (
     DEFAULT_BASIC_CHECKS,
     BasicValidationBusyError,
     BasicValidationInputError,
+    BasicValidationResult,
     BasicValidationRequest,
 )
 from .demo_template import build_demo_template
@@ -159,28 +160,29 @@ class ManagedPublicFlow:
         if context.state is not FlowState.VALIDATING or not context.validation_job_id:
             return context
         try:
-            complete, result = self.validation.poll(owner_id, context.validation_job_id)
+            poll = self.validation.poll(owner_id, context.validation_job_id)
         except Exception:
             return transition(context, TransitionEvent.VALIDATION_FAILED)
-        if not complete:
+        if not poll.complete:
             return context
-        if not result:
-            return transition(context, TransitionEvent.VALIDATION_FAILED)
-
-        status = result.get("status")
-        if status == "service_error":
+        if poll.error is not None:
+            if poll.error.code == "cancelled":
+                return transition(context, TransitionEvent.CANCEL_VALIDATION)
+            if poll.error.code == "input_error":
+                return transition(
+                    context,
+                    TransitionEvent.UPLOAD_REJECTED,
+                    error=poll.error.message,
+                )
             return transition(
                 context,
                 TransitionEvent.VALIDATION_FAILED,
-                error=result.get("message") or "We could not check this workbook. Upload it again and try again.",
+                error=poll.error.message
+                or "We could not check this workbook. Upload it again and try again.",
             )
-        if status == "input_error":
-            return transition(
-                context,
-                TransitionEvent.UPLOAD_REJECTED,
-                error=result.get("message") or "The uploaded workbook could not be checked.",
-            )
-
+        if poll.result is None:
+            return transition(context, TransitionEvent.VALIDATION_FAILED)
+        status = poll.result.status
         event = TransitionEvent.VALIDATION_SUCCEEDED if status == "passed" else TransitionEvent.VALIDATION_HAS_ISSUES
         return transition(context, event)
 
@@ -196,7 +198,7 @@ class ManagedPublicFlow:
             return self.poll_validation(context, owner_id)
         return transition(context, TransitionEvent.CANCEL_VALIDATION)
 
-    def get_validation_result(self, owner_id: str, job_id: str) -> dict[str, Any] | None:
+    def get_validation_result(self, owner_id: str, job_id: str) -> BasicValidationResult | None:
         """Read a completed, owner-scoped result through the validation API."""
-        complete, result = self.validation.poll(owner_id, job_id)
-        return result if complete else None
+        poll = self.validation.poll(owner_id, job_id)
+        return poll.result if poll.complete and poll.error is None else None

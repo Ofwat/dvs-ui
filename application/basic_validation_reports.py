@@ -7,8 +7,10 @@ from io import StringIO
 from pathlib import PurePosixPath, PureWindowsPath
 import re
 
+from application.basic_validation_models import BasicValidationResult
 
-def build_results_csv(result: dict) -> str:
+
+def build_results_csv(result: BasicValidationResult) -> str:
     """Create a CSV export of check outcomes and findings."""
     output = StringIO(newline="")
     writer = csv.writer(output)
@@ -36,34 +38,34 @@ def build_results_csv(result: dict) -> str:
         "warning": "Passed with warnings",
         "not_run": "Not run",
     }
-    for outcome in result["outcomes"]:
+    for outcome in result.outcomes:
         write_row(
             [
                 "Check",
-                outcome["label"],
-                status_labels[outcome["status"]],
-                outcome["issue_count"],
-                outcome["processed_count"],
+                outcome.label,
+                status_labels[outcome.status],
+                outcome.issue_count,
+                outcome.processed_count,
             ]
         )
-    for event in result["events"]:
+    for event in result.events:
         event_status = {
             "error": "Issue found",
             "warning": "Warning",
             "not_run": "Not run",
-        }[event["type"]]
+        }[event.type]
         write_row(
             [
                 "Finding",
-                event.get("rule_label", event["rule_code"]),
+                event.rule_label or event.rule_code,
                 event_status,
                 "",
                 "",
-                event["sheet_name"] or "",
-                event["cell_reference"] or "",
-                event["description"],
-                event["actual_value"] or "",
-                event["expected_value"] or "",
+                event.sheet_name or "",
+                event.cell_reference or "",
+                event.description,
+                event.actual_value or "",
+                event.expected_value or "",
             ]
         )
     return output.getvalue()

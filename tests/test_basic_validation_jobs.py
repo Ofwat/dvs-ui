@@ -7,7 +7,9 @@ from application.basic_validation import BasicValidationApplication
 from application.basic_validation_models import (
     BasicValidationBusyError,
     BasicValidationInputError,
+    BasicValidationPoll,
     BasicValidationRequest,
+    BasicValidationResult,
 )
 from services.local_basic_validation_jobs import LocalBasicValidationJobs
 
@@ -115,19 +117,22 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         return adapter
 
     def wait_for_start(self, adapter, job_id):
-        self.assertTrue(adapter._jobs[job_id]["start_event"].wait(timeout=2))
+        self.assertTrue(adapter._jobs[job_id].start_event.wait(timeout=2))
 
     def test_application_cancel_delegates_to_job_api(self):
         class JobsSpy:
             submitted = False
             cancelled = False
 
+            def validate_request(self, request):
+                return None
+
             def submit(self, owner_id, request):
                 self.submitted = True
                 return "job-id"
 
             def poll(self, owner_id, job_id):
-                return False, None
+                return BasicValidationPoll(complete=False)
 
             def cancel(self, owner_id, job_id):
                 self.cancelled = owner_id == "browser:alice" and job_id == "job-id"
@@ -142,12 +147,17 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         class JobsSpy:
             submitted = False
 
+            def validate_request(self, request):
+                from services.basic_validation import validate_basic_request
+
+                validate_basic_request(request)
+
             def submit(self, owner_id, request):
                 self.submitted = True
                 return "job-id"
 
             def poll(self, owner_id, job_id):
-                return False, None
+                return BasicValidationPoll(complete=False)
 
             def cancel(self, owner_id, job_id):
                 return False
@@ -168,13 +178,13 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         job_id = jobs.submit("browser:alice", request)
         self.wait_for_start(jobs, job_id)
         process = context.processes[0]
-        complete, result = jobs.poll("browser:bob", job_id)
+        poll = jobs.poll("browser:bob", job_id)
 
-        self.assertTrue(complete)
-        self.assertEqual(result["status"], "service_error")
+        self.assertTrue(poll.complete)
+        self.assertEqual(poll.error.code, "service_error")
         self.assertFalse(jobs.cancel("browser:bob", job_id))
         self.assertFalse(process.terminated)
-        self.assertFalse(jobs.poll("browser:alice", job_id)[0])
+        self.assertFalse(jobs.poll("browser:alice", job_id).complete)
         with self.assertRaises(BasicValidationBusyError):
             jobs.submit("browser:alice", request)
         jobs.submit("browser:bob", request)
@@ -187,16 +197,16 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         request = BasicValidationRequest(None, None, None, None, ())
         job_id = jobs.submit("browser:alice", request)
         self.wait_for_start(jobs, job_id)
-        working_directory = Path(jobs._jobs[job_id]["working_directory"])
+        working_directory = Path(jobs._jobs[job_id].working_directory)
         (working_directory / "candidate.xlsx").write_bytes(b"temporary upload")
 
         self.assertTrue(jobs.cancel("browser:alice", job_id))
 
         self.assertTrue(context.processes[0].terminated)
         self.assertFalse(working_directory.exists())
-        complete, result = jobs.poll("browser:alice", job_id)
-        self.assertTrue(complete)
-        self.assertEqual(result["status"], "cancelled")
+        poll = jobs.poll("browser:alice", job_id)
+        self.assertTrue(poll.complete)
+        self.assertEqual(poll.error.code, "cancelled")
         self.assertTrue(jobs.cancel("browser:alice", job_id))
         jobs.submit("browser:bob", request)
 
@@ -206,19 +216,31 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         job_id = jobs.submit("browser:alice", BasicValidationRequest(None, None, None, None, ()))
         self.wait_for_start(jobs, job_id)
         process = context.processes[0]
-        working_directory = Path(jobs._jobs[job_id]["working_directory"])
+        working_directory = Path(jobs._jobs[job_id].working_directory)
         (working_directory / "candidate.xlsx").write_bytes(b"temporary upload")
         process.alive = False
-        context.pipes[0].payload = {"status": "passed"}
+        result = BasicValidationResult(
+            status="passed",
+            candidate_filename="final.xlsx",
+            template_filename="template.xlsx",
+            selected_count=1,
+            error_count=0,
+            warning_count=0,
+            complete=True,
+            outcomes=(),
+            events=(),
+            fill_colour_count=0,
+        )
+        context.pipes[0].payload = result
 
-        complete, result = jobs.poll("browser:alice", job_id)
+        poll = jobs.poll("browser:alice", job_id)
 
-        self.assertTrue(complete)
-        self.assertEqual(result, {"status": "passed"})
+        self.assertTrue(poll.complete)
+        self.assertEqual(poll.result, result)
         self.assertFalse(working_directory.exists())
         self.assertTrue(process.closed)
         self.assertFalse(jobs.cancel("browser:alice", job_id))
-        self.assertIsNone(jobs._jobs[job_id]["process"])
+        self.assertIsNone(jobs._jobs[job_id].process)
 
     def test_submit_returns_while_worker_startup_is_still_pending(self):
         gate = Event()
@@ -230,14 +252,14 @@ class LocalBasicValidationJobTests(unittest.TestCase):
 
         self.assertLess(monotonic() - started_at, 0.5)
         self.assertTrue(context.start_entered.wait(timeout=2))
-        self.assertFalse(jobs._jobs[job_id]["start_event"].is_set())
-        self.assertEqual(jobs.poll("browser:alice", job_id), (False, None))
+        self.assertFalse(jobs._jobs[job_id].start_event.is_set())
+        self.assertEqual(jobs.poll("browser:alice", job_id), BasicValidationPoll(complete=False))
         self.assertTrue(jobs.cancel("browser:alice", job_id))
         gate.set()
-        jobs._jobs[job_id]["starter"].join(timeout=2)
+        jobs._jobs[job_id].starter.join(timeout=2)
 
         self.assertTrue(context.processes[0].terminated)
-        self.assertIsNone(jobs._jobs[job_id]["working_directory"])
+        self.assertIsNone(jobs._jobs[job_id].working_directory)
 
 
 if __name__ == "__main__":

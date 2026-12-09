@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
-from application.basic_validation_models import BasicValidationRequest
-from services.basic_validation import validate_basic_request
+from application.basic_validation_models import (
+    BasicValidationPoll,
+    BasicValidationRequest,
+)
 
 
 class BasicValidationJobs(Protocol):
     """Job transport port implemented by local workers or a future durable queue."""
 
+    def validate_request(self, request: BasicValidationRequest) -> None: ...
+
     def submit(self, owner_id: str, request: BasicValidationRequest) -> str: ...
 
-    def poll(self, owner_id: str, job_id: str) -> tuple[bool, dict[str, Any] | None]: ...
+    def poll(self, owner_id: str, job_id: str) -> BasicValidationPoll: ...
 
     def cancel(self, owner_id: str, job_id: str) -> bool: ...
 
@@ -26,10 +30,10 @@ class BasicValidationApplication:
     jobs: BasicValidationJobs
 
     def start(self, owner_id: str, request: BasicValidationRequest) -> str:
-        validate_basic_request(request)
+        self.jobs.validate_request(request)
         return self.jobs.submit(owner_id, request)
 
-    def poll(self, owner_id: str, job_id: str) -> tuple[bool, dict[str, Any] | None]:
+    def poll(self, owner_id: str, job_id: str) -> BasicValidationPoll:
         return self.jobs.poll(owner_id, job_id)
 
     def cancel(self, owner_id: str, job_id: str) -> bool:

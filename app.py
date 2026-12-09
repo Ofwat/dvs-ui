@@ -26,7 +26,7 @@ from components.component_preview import (
 from components.validation_service import build_service_footer
 from components.phase import build_phase
 from pages import DEFAULT_PAGE, get_navigation_pages, get_page_by_path
-from pages.basic_validation import register_basic_validation_callbacks
+from web.basic_validation import register_basic_validation_callbacks
 from application.basic_validation import BasicValidationApplication
 from application.version import get_application_version
 from services.local_basic_validation_jobs import LocalBasicValidationJobs
@@ -91,6 +91,7 @@ app = dash.Dash(__name__, suppress_callback_exceptions=True)
 app.title = "Validation Service – GOV.UK"
 app.server.secret_key = configured_secret or secrets.token_urlsafe(32)
 app.server.config.update(
+    APP_ENV=APP_ENV,
     PERMANENT_SESSION_LIFETIME=timedelta(hours=1),
     MAX_CONTENT_LENGTH=(100 * 1024 * 1024 * 4 // 3) + (1024 * 1024),
     SESSION_COOKIE_HTTPONLY=True,
@@ -390,28 +391,45 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             {},
         )
 
-    if pathname and (
-        pathname.rstrip("/") == PUBLIC_FLOW_PATH
-        or pathname.rstrip("/").startswith(f"{PUBLIC_FLOW_PATH}/")
-    ):
-        if not current_principal():
-            requested_path = safe_local_path(pathname.rstrip("/"), "/public-flow/start")
-            if search:
-                requested_path = f"{requested_path}{search if search.startswith('?') else f'?{search}'}"
-            return (
-                "govuk-service-navigation",
-                build_service_navigation([], class_name="govuk-service-navigation"),
-                build_phase(),
-                [],
-                build_sign_in_page(identity_service.sign_in_options(), next_path=requested_path),
-                build_service_footer(
-                    help_href=f"{FLOW_PREVIEW_PATH}/help",
-                    report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                    source_href="#source-code",
-                    version=APP_VERSION,
-                ),
-                {},
-            )
+    normalized_path = pathname.rstrip("/") if pathname else ""
+    is_public_flow_route = normalized_path == PUBLIC_FLOW_PATH or normalized_path.startswith(f"{PUBLIC_FLOW_PATH}/")
+    is_basic_validation_route = normalized_path == "/basic-validation"
+    if is_basic_validation_route and APP_ENV != "local":
+        return (
+            "govuk-service-navigation",
+            build_service_navigation([], class_name="govuk-service-navigation"),
+            build_phase(),
+            [],
+            html.Div(
+                [
+                    html.H1("Page not found", className="govuk-heading-xl"),
+                    html.P("This page is only available when running the service locally.", className="govuk-body"),
+                ]
+            ),
+            build_footer(),
+            {},
+        )
+    if (is_public_flow_route or is_basic_validation_route) and not current_principal():
+        requested_path = safe_local_path(pathname.rstrip("/"), "/public-flow/start")
+        if is_basic_validation_route:
+            requested_path = "/basic-validation"
+        if search:
+            requested_path = f"{requested_path}{search if search.startswith('?') else f'?{search}'}"
+        return (
+            "govuk-service-navigation",
+            build_service_navigation([], class_name="govuk-service-navigation"),
+            build_phase(),
+            [],
+            build_sign_in_page(identity_service.sign_in_options(), next_path=requested_path),
+            build_service_footer(
+                help_href=f"{FLOW_PREVIEW_PATH}/help",
+                report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                source_href="#source-code",
+                version=APP_VERSION,
+            ),
+            {},
+        )
+    if is_public_flow_route:
         path = pathname.rstrip("/")
         screen = path.removeprefix(PUBLIC_FLOW_PATH).strip("/") or "submission-id"
         context = FlowContext.from_dict(flow_context_data)
@@ -423,6 +441,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             validation_result = managed_public_flow.get_validation_result(
                 current_session_scope(), context.validation_job_id
             )
+            validation_result = validation_result.to_dict() if validation_result else None
         return (
             "govuk-service-navigation",
             build_service_navigation([], class_name="govuk-service-navigation"),

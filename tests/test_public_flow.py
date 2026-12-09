@@ -7,7 +7,12 @@ import unittest
 from openpyxl import load_workbook
 
 from application.basic_validation import BasicValidationApplication
-from application.basic_validation_models import DEFAULT_BASIC_CHECKS, BasicValidationRequest
+from application.basic_validation_models import (
+    DEFAULT_BASIC_CHECKS,
+    BasicValidationJobError,
+    BasicValidationPoll,
+    BasicValidationRequest,
+)
 from public_flow import (
     FlowContext,
     FlowState,
@@ -42,13 +47,19 @@ class InlineValidationJobs:
             raise RuntimeError("simulated validation service failure")
         self.owner_id = owner_id
         self.request = request
-        self.result = validate_basic_workbooks(request).to_dict()
+        self.result = validate_basic_workbooks(request)
         return "job-123"
+
+    def validate_request(self, request: BasicValidationRequest) -> None:
+        return None
 
     def poll(self, owner_id: str, job_id: str):
         if owner_id != self.owner_id or job_id != "job-123":
-            return True, {"status": "service_error", "message": "Validation not found."}
-        return True, self.result
+            return BasicValidationPoll(
+                complete=True,
+                error=BasicValidationJobError("service_error", "Validation not found."),
+            )
+        return BasicValidationPoll(complete=True, result=self.result)
 
     def cancel(self, owner_id: str, job_id: str):
         if owner_id != self.owner_id or job_id != "job-123":
@@ -95,14 +106,11 @@ class PublicFlowTests(unittest.TestCase):
         self.assertNotIn("validation_result", context.to_dict())
         result = self.flow.get_validation_result(self.owner_id, context.validation_job_id)
         self.assertEqual(
-            [item["rule_code"] for item in result["outcomes"]],
+            [item.rule_code for item in result.outcomes],
             list(DEFAULT_BASIC_CHECKS),
         )
-        self.assertTrue(all(item["status"] == "passed" for item in result["outcomes"]))
-        self.assertEqual(
-            self.flow.get_validation_result("browser:bob", context.validation_job_id)["status"],
-            "service_error",
-        )
+        self.assertTrue(all(item.status == "passed" for item in result.outcomes))
+        self.assertIsNone(self.flow.get_validation_result("browser:bob", context.validation_job_id))
 
     def test_workbook_with_an_unexpected_formula_shows_issues(self):
         candidate = load_workbook(BytesIO(build_demo_template()))
@@ -119,7 +127,7 @@ class PublicFlowTests(unittest.TestCase):
         self.assertEqual(context.state, FlowState.NEEDS_CHANGES)
         result = self.flow.get_validation_result(self.owner_id, context.validation_job_id)
         self.assertTrue(
-            any(event["rule_code"] == "unexpected_formula" for event in result["events"])
+            any(event.rule_code == "unexpected_formula" for event in result.events)
         )
 
         context = transition(context, TransitionEvent.UPLOAD_CORRECTED_WORKBOOK)

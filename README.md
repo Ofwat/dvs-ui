@@ -32,6 +32,8 @@ Install dependencies with `pip install -r requirements.txt`, then run `python ap
 
 The footer version is resolved from `git describe --tags --always`. When building an image without Git metadata, set `APP_VERSION` to the release's tag description so the deployed footer identifies the same source revision.
 
+The **Basic validation** route is a local developer utility. It is available only when `APP_ENV=local` and requires a signed-in local or Microsoft account. It is not exposed as a hosted product page; use the authenticated managed submission flow for hosted workbook validation.
+
 For Azure Web Apps, set `APP_ENV=production`, `DASH_SECRET_KEY`, and the Entra settings as application configuration or Key Vault references. The app requires a shared signing key and Entra configuration outside local development. Do not deploy `.env` or the local authentication bypass setting.
 
 ## Windows desktop package

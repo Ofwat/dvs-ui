@@ -12,10 +12,16 @@ from openpyxl.styles import PatternFill
 from pages.basic_validation import (
     CHECK_OPTIONS,
     build_basic_validation_content,
-    _form_field_errors,
 )
+from web.basic_validation import _form_field_errors, _input_error_field_id
 from application.basic_validation_reports import build_results_csv, build_results_filename
-from application.basic_validation_models import BasicValidationInputError, BasicValidationRequest
+from application.basic_validation_models import (
+    BasicCheckOutcome,
+    BasicValidationFinding,
+    BasicValidationInputError,
+    BasicValidationRequest,
+    BasicValidationResult,
+)
 from services.basic_validation import (
     _template_input_colours,
     MAX_IN_MEMORY_CELLS_PER_WORKBOOK,
@@ -86,38 +92,27 @@ class BasicValidationTests(unittest.TestCase):
 
     def test_results_csv_includes_checks_findings_and_safe_filename(self):
         result_csv = build_results_csv(
-            {
-                "outcomes": [
-                    {
-                        "label": "Formula difference",
-                        "status": "issues",
-                        "issue_count": 1,
-                        "processed_count": 1,
-                    }
-                ],
-                "events": [
-                    {
-                        "type": "error",
-                        "rule_code": "formula_difference",
-                        "rule_label": "Formula difference",
-                        "sheet_name": "Data",
-                        "cell_reference": "A1",
-                        "description": "Formula changed",
-                        "actual_value": "=SUM(1,2)",
-                        "expected_value": "=SUM(2,3)",
-                    },
-                    {
-                        "type": "not_run",
-                        "rule_code": "formula_error",
-                        "rule_label": "Formula error",
-                        "sheet_name": None,
-                        "cell_reference": None,
-                        "description": "Cached formula result unavailable",
-                        "actual_value": None,
-                        "expected_value": None,
-                    },
-                ],
-            }
+            BasicValidationResult(
+                status="failed",
+                candidate_filename="final.xlsx",
+                template_filename="template.xlsx",
+                selected_count=1,
+                error_count=1,
+                warning_count=0,
+                complete=True,
+                outcomes=(BasicCheckOutcome("formula_difference", "Formula difference", "issues", 1, 1),),
+                events=(
+                    BasicValidationFinding(
+                        "error", "formula_difference", "Formula difference", "Data", "A1",
+                        "Formula changed", "=SUM(1,2)", "=SUM(2,3)",
+                    ),
+                    BasicValidationFinding(
+                        "not_run", "formula_error", "Formula error", None, None,
+                        "Cached formula result unavailable", None, None,
+                    ),
+                ),
+                fill_colour_count=0,
+            )
         )
         rows = list(csv.reader(result_csv.splitlines()))
 
@@ -217,7 +212,7 @@ class BasicValidationTests(unittest.TestCase):
         self.assertIsNone(find_by_id(content, "basic-validation-template-status"))
 
     def test_error_summary_is_before_the_heading_and_targets_visible_input(self):
-        from pages.basic_validation import build_basic_validation_form, _input_error_field_id
+        from pages.basic_validation import build_basic_validation_form
         from components.validation_service import build_error_summary
 
         def find_by_id(node, element_id):

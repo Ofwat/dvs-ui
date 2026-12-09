@@ -126,12 +126,13 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
 
     @blueprint.get("/auth/local")
     def local_admin_login():
+        next_path = safe_local_path(request.args.get("next"), "/flow-preview/manage-submissions")
         try:
             principal = identity.create_local_account()
         except AuthenticationError:
             return "Not found", 404
         _store_principal(principal)
-        return redirect("/flow-preview/manage-submissions")
+        return redirect(next_path)
 
     @blueprint.get("/auth/logout")
     def logout():

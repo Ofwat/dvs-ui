@@ -5,6 +5,10 @@ import sys
 import unittest
 from pathlib import Path
 
+from flask import session
+
+from services.identity.models import Principal
+
 
 class AppStartupTests(unittest.TestCase):
     def test_public_flow_context_survives_page_navigation_in_the_tab_session(self):
@@ -79,10 +83,48 @@ class AppStartupTests(unittest.TestCase):
             sys.modules.pop("app", None)
             module = importlib.import_module("app")
             result = module.render_page("/basic-validation", None, None)
+            self.assertIn("Sign in", str(result[4]))
             self.assertIn("govuk-footer", str(result[5]))
             self.assertIn("Support links", str(result[5]))
             self.assertIn("Help using this service", str(result[5]))
             self.assertIn("Source code", str(result[5]))
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_basic_validation_page_is_hidden_outside_local_mode(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            original_environment = module.APP_ENV
+            module.APP_ENV = "production"
+            result = module.render_page("/basic-validation", None, None)
+            self.assertIn("Page not found", str(result[4]))
+            self.assertNotIn("Upload your workbooks", str(result[4]))
+            module.APP_ENV = original_environment
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_authenticated_local_user_can_open_basic_validation(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            with module.app.server.test_request_context("/basic-validation"):
+                session["identity_principal"] = Principal(
+                    tenant_id="tenant",
+                    object_id="user",
+                    email="user@example.com",
+                    display_name="Example User",
+                    company_name="Example Company",
+                    role="user",
+                ).to_session()
+                result = module.render_page("/basic-validation", None, None)
+            self.assertIn("Upload your workbooks", str(result[4]))
         finally:
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)

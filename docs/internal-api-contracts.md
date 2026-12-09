@@ -106,15 +106,23 @@ The Dash view receives only `SignInOptions`. The Flask adapter owns redirects an
 
 ### Basic validation check selection
 
-The basic-validation page sends the final workbook, template and selected check IDs to the basic-validation application API. It does not call the validator or job runner directly:
+The basic-validation route is a local-only, authenticated developer utility. The page sends the final workbook, template and selected check IDs to the basic-validation application API. It does not call the validator or job runner directly:
 
 ```text
 start(owner_id, BasicValidationRequest) -> job_id
-poll(owner_id, job_id) -> (complete, BasicValidationResult | None)
+poll(owner_id, job_id) -> BasicValidationPoll
 cancel(owner_id, job_id) -> bool
+
+BasicValidationPoll = {
+    complete: bool,
+    result: BasicValidationResult | None,
+    error: BasicValidationJobError | None,
+}
 ```
 
-The Dash adapter gets `owner_id` from the identity/session API and makes application API calls for submit and poll. The application API validates request metadata before the adapter clears either upload control. Correctable errors use semantic field keys (`candidate_upload`, `template_upload`, `checks`); the page maps those keys to shared GOV.UK error components and visible control IDs. The local job adapter binds each opaque job ID to that owner, so another browser session cannot poll the job or read its result.
+`BasicValidationJobError` has a stable `code` (`service_error`, `input_error` or `cancelled`), a safe user-facing `message`, and an optional semantic `field`. A completed poll contains exactly one typed validation result or typed job error; a pending poll contains neither. `BasicValidationResult`, check outcomes and findings are application models, not dictionaries owned by the validator adapter. Serialization to a dictionary happens only at the Dash/browser view boundary.
+
+The Dash adapter gets `owner_id` from the identity/session API and makes application API calls for submit and poll. The application API calls the job port's `validate_request` method before `submit`, so request validation is completed before the adapter clears either upload control without importing the validator service. Correctable errors use semantic field keys (`candidate_upload`, `template_upload`, `checks`); the web adapter maps those keys to shared GOV.UK error components and visible control IDs. The local job adapter binds each opaque job ID to that owner, so another browser session cannot poll the job or read its result. Both the page route and every callback require an authenticated local session; deployed environments return a not-found page and reject the callbacks.
 
 The `BasicValidationJobs` API scopes submit, poll and cancel to the owner supplied by the identity/session adapter. The current `LocalBasicValidationJobs` adapter keeps an in-memory registry, one active validation per owner and a maximum of two outstanding jobs across the local service. `submit` returns the job ID before the isolated worker process finishes starting, so the Dash adapter can display progress without waiting for Windows process startup. Each job has an isolated process so cancellation can stop only that job, including during startup; its private temporary directory is removed on completion, failure, cancellation and shutdown. Results are process-local and are not shared across web workers or instances. The stable `BasicValidationJobs` API is the replacement point for a durable job repository and queue later. Do not add queue details to the Dash page or application use case. Browser session storage retains only an opaque job ID and display-safe flow state so the user can resume polling after a route change or refresh in the same tab. Upload contents are cleared from the page when the job is accepted and upload controls are reset again at completion or cancellation. The shared progress component removes its cancel action when a job reaches a terminal state. The basic-validation page offers four checks but starts with none selected; the managed public flow explicitly selects all four through `DEFAULT_BASIC_CHECKS`. Unexpected-formula uses solid fill colours from blank template cells to infer input cells; if none are found it reports the check as not run. Combined workbook size is limited to 100 MB.
 
