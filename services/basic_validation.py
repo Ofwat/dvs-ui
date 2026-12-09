@@ -301,15 +301,20 @@ def _workbook_scan_profile(workbook_bytes: bytes) -> tuple[int, bool]:
         return largest_cell_count, has_inflated_sparse_range
 
 
-def _should_use_sparse_in_memory_mode(candidate_bytes: bytes, template_bytes: bytes) -> bool:
-    """Use openpyxl's sparse cell index for small workbooks with inflated dimensions."""
+def _should_use_in_memory_mode(candidate_bytes: bytes, template_bytes: bytes) -> bool:
+    """Choose DataPrepKit's in-memory workbook mode for manageable cell counts.
+
+    DataPrepKit's read-only formula comparison seeks cells by coordinate, which
+    repeatedly reparses worksheets. Keep moderate workbooks in memory and reserve
+    read-only mode for workbooks above the existing per-workbook cell limit.
+    """
     profiles = (
         _workbook_scan_profile(candidate_bytes),
         _workbook_scan_profile(template_bytes),
     )
-    return any(
-        is_sparse and cell_count <= MAX_IN_MEMORY_CELLS_PER_WORKBOOK
-        for cell_count, is_sparse in profiles
+    return all(
+        cell_count <= MAX_IN_MEMORY_CELLS_PER_WORKBOOK
+        for cell_count, _is_sparse in profiles
     )
 
 
@@ -401,7 +406,7 @@ def validate_basic_workbooks(request: BasicValidationRequest) -> dict[str, Any]:
     """Run selected DataPrepKit checks; upload bytes are deleted when this call returns."""
     selected, candidate_bytes, template_bytes = _validate_basic_request_inputs(request)
     input_colours = _template_input_colours(template_bytes) if "unexpected_formula" in selected else []
-    use_sparse_in_memory_mode = _should_use_sparse_in_memory_mode(
+    use_in_memory_mode = _should_use_in_memory_mode(
         candidate_bytes,
         template_bytes,
     )
@@ -422,7 +427,7 @@ def validate_basic_workbooks(request: BasicValidationRequest) -> dict[str, Any]:
             _validation_config(
                 selected,
                 input_colours,
-                read_only=not use_sparse_in_memory_mode,
+                read_only=not use_in_memory_mode,
             )
         )
         result = validate_excel(

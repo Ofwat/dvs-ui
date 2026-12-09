@@ -4,6 +4,7 @@ import base64
 import csv
 from io import BytesIO
 import unittest
+from unittest.mock import patch
 
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill
@@ -17,7 +18,8 @@ from application.basic_validation_reports import build_results_csv, build_result
 from application.basic_validation_models import BasicValidationInputError, BasicValidationRequest
 from services.basic_validation import (
     _template_input_colours,
-    _should_use_sparse_in_memory_mode,
+    MAX_IN_MEMORY_CELLS_PER_WORKBOOK,
+    _should_use_in_memory_mode,
     validate_basic_request,
     validate_basic_workbooks,
 )
@@ -337,7 +339,23 @@ class BasicValidationTests(unittest.TestCase):
         template_bytes = base64.b64decode(encoded)
 
         self.assertEqual(_template_input_colours(template_bytes), ["#FFFF00"])
-        self.assertTrue(_should_use_sparse_in_memory_mode(template_bytes, template_bytes))
+        self.assertTrue(_should_use_in_memory_mode(template_bytes, template_bytes))
+
+    def test_small_workbooks_use_dataprepkit_in_memory_mode(self):
+        workbook = Workbook()
+        contents = base64.b64decode(_upload(workbook).partition(",")[2])
+
+        self.assertTrue(_should_use_in_memory_mode(contents, contents))
+
+    def test_workbook_over_memory_cell_limit_uses_read_only_mode(self):
+        with patch(
+            "services.basic_validation._workbook_scan_profile",
+            side_effect=[
+                (MAX_IN_MEMORY_CELLS_PER_WORKBOOK + 1, False),
+                (1, False),
+            ],
+        ):
+            self.assertFalse(_should_use_in_memory_mode(b"candidate", b"template"))
 
 
 if __name__ == "__main__":
