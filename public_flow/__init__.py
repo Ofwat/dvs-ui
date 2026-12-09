@@ -1,6 +1,12 @@
 """Public workbook submission flow, kept independent of Dash presentation."""
 
-from .application import DemoPublicFlow, DemoSubmissionRepository, DemoWorkbookValidator
+from .application import (
+    ManagedPublicFlow,
+    SampleSubmissionRepository,
+    SampleTemplateRepository,
+    SubmissionRepository,
+    TemplateRepository,
+)
 from .state_machine import (
     FlowContext,
     FlowState,
@@ -11,9 +17,11 @@ from .state_machine import (
 )
 
 __all__ = [
-    "DemoPublicFlow",
-    "DemoSubmissionRepository",
-    "DemoWorkbookValidator",
+    "ManagedPublicFlow",
+    "SampleSubmissionRepository",
+    "SampleTemplateRepository",
+    "SubmissionRepository",
+    "TemplateRepository",
     "FlowContext",
     "FlowState",
     "InvalidTransition",

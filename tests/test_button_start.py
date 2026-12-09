@@ -30,6 +30,7 @@ class ButtonStartTests(unittest.TestCase):
         text = str(masthead)
         self.assertIn("govuk-button__start-icon", text)
         self.assertIn("Start now", text)
+        self.assertIn("/public-flow/start", text)
 
 
 if __name__ == "__main__":

@@ -1,97 +1,178 @@
-"""Application use cases and demo-only ports for the first public flow slice."""
+"""Managed public-flow use cases and local sample infrastructure adapters."""
 
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
-from io import BytesIO
-from typing import Protocol
-from zipfile import BadZipFile, ZipFile
+from dataclasses import dataclass, replace
+from typing import Any, Protocol
 
+from application.basic_validation import BasicValidationApplication
+from application.basic_validation_models import (
+    DEFAULT_BASIC_CHECKS,
+    BasicValidationBusyError,
+    BasicValidationInputError,
+    BasicValidationRequest,
+)
+from .demo_template import build_demo_template
 from .state_machine import FlowContext, FlowState, Submission, TransitionEvent, transition
 
 
 class SubmissionRepository(Protocol):
-    def find(self, submission_id: str) -> Submission | None: ...
+    """Lookup port implemented by the configured-submission adapter."""
+
+    def find(self, owner_id: str, submission_id: str) -> Submission | None: ...
 
 
-class WorkbookValidator(Protocol):
-    def validate(self, filename: str, contents: str) -> None: ...
+class TemplateRepository(Protocol):
+    """Read port for the template version assigned to a submission."""
+
+    def get(self, owner_id: str, template_filename: str) -> bytes: ...
 
 
-class DemoSubmissionRepository:
-    """A single sample submission; replace with a configured repository adapter."""
+class SampleSubmissionRepository:
+    """One local fixture until managed submission storage is connected."""
 
     SAMPLE = Submission(
         submission_id="aaaa-bbbb-cccc-1234",
         process_name="Quarterly Data",
         period="2026 to 2027, Quarter 2",
         company_name="Anglian Water",
-        template_filename="AFW_QD_demo.xlsx",
+        template_filename="AFW_QD_template.xlsx",
     )
 
-    def find(self, submission_id: str) -> Submission | None:
-        return self.SAMPLE if submission_id.casefold() == self.SAMPLE.submission_id.casefold() else None
+    def find(self, owner_id: str, submission_id: str) -> Submission | None:
+        return self.SAMPLE if submission_id.strip().casefold() == self.SAMPLE.submission_id.casefold() else None
 
 
-class DemoWorkbookValidator:
-    """Check that an XLSX package can be opened; this does not run DVS rules."""
+class SampleTemplateRepository:
+    """Generate the template fixture returned for the sample submission."""
 
-    REQUIRED_PARTS = {"[Content_Types].xml", "xl/workbook.xml"}
-
-    def validate(self, filename: str, contents: str) -> None:
-        if not filename.lower().endswith(".xlsx"):
-            raise ValueError("Select an Excel workbook (.xlsx) file.")
-        try:
-            encoded = contents.split(",", 1)[1] if "," in contents else contents
-            workbook_bytes = base64.b64decode(encoded, validate=True)
-            with ZipFile(BytesIO(workbook_bytes)) as workbook:
-                if not self.REQUIRED_PARTS.issubset(workbook.namelist()):
-                    raise ValueError
-                if workbook.testzip() is not None:
-                    raise ValueError
-        except (ValueError, BadZipFile, IndexError):
-            raise ValueError("The uploaded file could not be opened as an Excel workbook.") from None
+    def get(self, owner_id: str, template_filename: str) -> bytes:
+        if template_filename != SampleSubmissionRepository.SAMPLE.template_filename:
+            raise FileNotFoundError("The configured workbook template could not be found.")
+        return build_demo_template()
 
 
 @dataclass
-class DemoPublicFlow:
-    """Orchestrate flow actions through injectable repository and validator ports."""
+class ManagedPublicFlow:
+    """Coordinate the public flow through submission, template and validation APIs."""
 
     submissions: SubmissionRepository
-    validator: WorkbookValidator
+    templates: TemplateRepository
+    validation: BasicValidationApplication
 
     def start(self, context: FlowContext | None = None) -> FlowContext:
-        return transition(context or FlowContext(), TransitionEvent.START_NOW)
+        context = context or FlowContext()
+        if context.state is not FlowState.START:
+            context = FlowContext()
+        return transition(context, TransitionEvent.START_NOW)
 
-    def submit_submission_id(self, context: FlowContext, value: str | None) -> FlowContext:
-        context = transition(context, TransitionEvent.SUBMIT_SUBMISSION_ID, submission_id=value)
+    def find_submission(self, context: FlowContext, owner_id: str, submission_id: str | None) -> FlowContext:
+        context = transition(context, TransitionEvent.SUBMIT_SUBMISSION_ID, submission_id=submission_id)
         if context.state is not FlowState.LOOKING_UP_SUBMISSION:
             return context
         try:
-            submission = self.submissions.find(context.submission_id)
+            submission = self.submissions.find(owner_id, context.submission_id)
         except Exception:
             return transition(context, TransitionEvent.LOOKUP_FAILED)
         if submission is None:
             return transition(context, TransitionEvent.SUBMISSION_NOT_FOUND)
         return transition(context, TransitionEvent.SUBMISSION_RESOLVED, submission=submission)
 
+    def get_template(self, owner_id: str, submission_id: str) -> tuple[str, bytes]:
+        submission = self.submissions.find(owner_id, submission_id)
+        if submission is None:
+            raise LookupError("The submission could not be found.")
+        return submission.template_filename, self.templates.get(owner_id, submission.template_filename)
+
     def continue_to_upload(self, context: FlowContext) -> FlowContext:
         return transition(context, TransitionEvent.CONTINUE_TO_UPLOAD)
 
-    def submit_workbook(self, context: FlowContext, filename: str | None, contents: str | None) -> FlowContext:
+    def submit_workbook(
+        self,
+        context: FlowContext,
+        owner_id: str,
+        filename: str | None,
+        contents: str | None,
+    ) -> FlowContext:
         if context.state is FlowState.SERVICE_ERROR:
             context = transition(context, TransitionEvent.RETRY_UPLOAD)
-        if not contents:
-            return transition(context, TransitionEvent.SUBMIT_WORKBOOK, filename=None)
         context = transition(context, TransitionEvent.SUBMIT_WORKBOOK, filename=filename)
         if context.state is not FlowState.VALIDATING:
             return context
+        if not contents:
+            return transition(
+                context,
+                TransitionEvent.UPLOAD_REJECTED,
+                error="Choose the Excel workbook you want to check.",
+            )
+        if context.submission is None:
+            return transition(
+                context,
+                TransitionEvent.VALIDATION_FAILED,
+                error="We could not find this submission. Enter its ID again and try again.",
+            )
+
         try:
-            self.validator.validate(context.workbook_filename, contents)
-        except ValueError as exc:
+            template_filename = context.submission.template_filename
+            template_bytes = self.templates.get(owner_id, template_filename)
+            template_contents = (
+                "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,"
+                + base64.b64encode(template_bytes).decode("ascii")
+            )
+            job_id = self.validation.start(
+                owner_id,
+                BasicValidationRequest(
+                    candidate_contents=contents,
+                    candidate_filename=filename,
+                    template_contents=template_contents,
+                    template_filename=template_filename,
+                    selected_checks=DEFAULT_BASIC_CHECKS,
+                ),
+            )
+        except BasicValidationInputError as exc:
             return transition(context, TransitionEvent.UPLOAD_REJECTED, error=str(exc))
+        except BasicValidationBusyError:
+            return transition(
+                context,
+                TransitionEvent.VALIDATION_FAILED,
+                error="A validation is already in progress for your account. Wait for it to finish, then upload your workbook again.",
+            )
         except Exception:
             return transition(context, TransitionEvent.VALIDATION_FAILED)
-        return transition(context, TransitionEvent.VALIDATION_SUCCEEDED)
 
+        return replace(context, validation_job_id=job_id)
+
+    def poll_validation(self, context: FlowContext, owner_id: str) -> FlowContext:
+        if context.state is not FlowState.VALIDATING or not context.validation_job_id:
+            return context
+        try:
+            complete, result = self.validation.poll(owner_id, context.validation_job_id)
+        except Exception:
+            return transition(context, TransitionEvent.VALIDATION_FAILED)
+        if not complete:
+            return context
+        if not result:
+            return transition(context, TransitionEvent.VALIDATION_FAILED)
+
+        status = result.get("status")
+        if status == "service_error":
+            return transition(
+                context,
+                TransitionEvent.VALIDATION_FAILED,
+                error=result.get("message") or "We could not check this workbook. Upload it again and try again.",
+            )
+        if status == "input_error":
+            return transition(
+                context,
+                TransitionEvent.UPLOAD_REJECTED,
+                error=result.get("message") or "The uploaded workbook could not be checked.",
+            )
+
+        event = TransitionEvent.VALIDATION_SUCCEEDED if status == "passed" else TransitionEvent.VALIDATION_HAS_ISSUES
+        return transition(context, event)
+
+    def get_validation_result(self, owner_id: str, job_id: str) -> dict[str, Any] | None:
+        """Read a completed, owner-scoped result through the validation API."""
+        complete, result = self.validation.poll(owner_id, job_id)
+        return result if complete else None

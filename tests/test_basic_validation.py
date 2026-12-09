@@ -12,9 +12,8 @@ from pages.basic_validation import (
     CHECK_OPTIONS,
     build_basic_validation_content,
     _form_field_errors,
-    _results_csv,
-    _results_filename,
 )
+from application.basic_validation_reports import build_results_csv, build_results_filename
 from application.basic_validation_models import BasicValidationInputError, BasicValidationRequest
 from services.basic_validation import (
     _template_input_colours,
@@ -80,7 +79,7 @@ class BasicValidationTests(unittest.TestCase):
         self.assertEqual(region.children[1].id, "basic-validation-progress-tick")
 
     def test_results_csv_includes_checks_findings_and_safe_filename(self):
-        result_csv = _results_csv(
+        result_csv = build_results_csv(
             {
                 "outcomes": [
                     {
@@ -121,7 +120,7 @@ class BasicValidationTests(unittest.TestCase):
         self.assertEqual(rows[2][8], "'=SUM(1,2)")
         self.assertEqual(rows[3][1:3], ["Formula error", "Not run"])
         self.assertEqual(
-            _results_filename(r"C:\\uploads\\AFW_2025-26.xlsx"),
+            build_results_filename(r"C:\\uploads\\AFW_2025-26.xlsx"),
             "AFW_2025-26-validation-results.csv",
         )
 

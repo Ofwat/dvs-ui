@@ -53,6 +53,7 @@ class FlowContext:
     submission: Submission | None = None
     workbook_filename: str = ""
     error: str = ""
+    validation_job_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -61,6 +62,7 @@ class FlowContext:
             "submission": asdict(self.submission) if self.submission else None,
             "workbook_filename": self.workbook_filename,
             "error": self.error,
+            "validation_job_id": self.validation_job_id,
         }
 
     @classmethod
@@ -74,6 +76,7 @@ class FlowContext:
             submission=submission,
             workbook_filename=str(data.get("workbook_filename", "")),
             error=str(data.get("error", "")),
+            validation_job_id=str(data.get("validation_job_id", "")),
         )
 
 
@@ -108,6 +111,7 @@ def transition(
             submission=None,
             workbook_filename="",
             error="",
+            validation_job_id="",
         )
 
     if event is TransitionEvent.SUBMISSION_RESOLVED and context.state is FlowState.LOOKING_UP_SUBMISSION:
@@ -145,7 +149,12 @@ def transition(
         )
 
     if event is TransitionEvent.UPLOAD_REJECTED and context.state is FlowState.VALIDATING:
-        return replace(context, state=FlowState.UPLOAD_WORKBOOK, error=error or "The uploaded file could not be opened as an Excel workbook.")
+        return replace(
+            context,
+            state=FlowState.UPLOAD_WORKBOOK,
+            validation_job_id="",
+            error=error or "The uploaded file could not be opened as an Excel workbook.",
+        )
 
     if event is TransitionEvent.VALIDATION_SUCCEEDED and context.state is FlowState.VALIDATING:
         return replace(context, state=FlowState.SUCCEEDED, error="")
@@ -154,9 +163,20 @@ def transition(
         return replace(context, state=FlowState.NEEDS_CHANGES, error="")
 
     if event is TransitionEvent.VALIDATION_FAILED and context.state is FlowState.VALIDATING:
-        return replace(context, state=FlowState.SERVICE_ERROR, error=error or "We could not check this workbook. Try again.")
+        return replace(
+            context,
+            state=FlowState.SERVICE_ERROR,
+            validation_job_id="",
+            error=error or "We could not check this workbook. Try again.",
+        )
 
     if event is TransitionEvent.RETRY_UPLOAD and context.state is FlowState.SERVICE_ERROR:
-        return replace(context, state=FlowState.UPLOAD_WORKBOOK, error="")
+        return replace(
+            context,
+            state=FlowState.UPLOAD_WORKBOOK,
+            workbook_filename="",
+            validation_job_id="",
+            error="",
+        )
 
     raise InvalidTransition(f"Event {event.value!r} is not valid in state {context.state.value!r}.")

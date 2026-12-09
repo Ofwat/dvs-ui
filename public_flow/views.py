@@ -1,5 +1,7 @@
 """Dash presentation for the public flow; no lookup or validation rules live here."""
 
+from typing import Any
+
 from dash import dcc, html
 
 from components.summary_list import build_summary_list
@@ -10,39 +12,97 @@ from components.validation_service import (
     build_notification_banner,
     build_page_heading,
     build_primary_button,
+    build_progress_region,
     build_text_input,
-    build_warning_text,
+    build_validation_results,
 )
 
 from .state_machine import FlowContext, FlowState
 
 
-PUBLIC_FLOW_PATH = "/submit"
+PUBLIC_FLOW_PATH = "/public-flow"
+PUBLIC_FLOW_ENTRY_PATH = f"{PUBLIC_FLOW_PATH}/start"
 PUBLIC_FLOW_START_PATH = f"{PUBLIC_FLOW_PATH}/submission-id"
 
 
-def _demo_notice():
+def _result_page(context: FlowContext, validation_result: dict[str, Any] | None):
+    if not validation_result or validation_result.get("status") == "service_error":
+        return html.Div(
+            [
+                build_page_heading("Validation results"),
+                build_notification_banner(
+                    "Results are no longer available",
+                    "Upload your workbook again to run the validation checks.",
+                    kind="failure",
+                ),
+                build_action_group(
+                    [build_primary_button("Start another submission", element_id="reset-public-flow")]
+                ),
+            ]
+        )
+    result = validation_result or {}
+    status = result.get("status")
+    if status == "passed":
+        title = "Validation complete"
+        message = "All four validation checks passed."
+    elif status == "failed":
+        title = "Your workbook needs changes"
+        message = f"{result.get('error_count', 0)} issues found. Review the results and upload a corrected workbook."
+    else:
+        title = "Some checks could not be run"
+        message = "Review the check statuses and reasons below before you rely on this result."
+
+    outcomes = [
+        [
+            item["label"],
+            {"passed": "Passed", "issues": "Issues found", "warning": "Passed with warnings", "not_run": "Not run"}[item["status"]],
+            str(item["issue_count"]),
+            str(item["processed_count"]),
+        ]
+        for item in result.get("outcomes", [])
+    ]
+    findings = [
+        [event.get("rule_label", event["rule_code"]), event.get("sheet_name") or "", event.get("cell_reference") or "", event["description"]]
+        for event in result.get("events", [])
+        if event.get("type") in {"error", "warning"}
+    ]
+    not_run = [
+        f"{event.get('rule_label', event['rule_code'])}: {event['description']}"
+        for event in result.get("events", [])
+        if event.get("type") == "not_run"
+    ]
     return html.Div(
         [
-            html.H2("Demonstration only", className="govuk-heading-s"),
-            html.P(
-                "This flow uses a sample submission and checks that an XLSX file can be opened. It does not run configured validation rules.",
-                className="govuk-body",
+            build_page_heading("Validation results"),
+            build_validation_results(
+                title,
+                message,
+                context.workbook_filename,
+                outcomes,
+                findings,
+                not_run,
+                download_button_id="public-validation-download-button",
+                section_id="public-validation-results-section",
+                heading_id="public-validation-results-heading",
             ),
-        ],
-        className="govuk-inset-text",
+            dcc.Download(id="public-validation-download"),
+            build_action_group(
+                [build_primary_button("Start another submission", element_id="reset-public-flow")]
+            ),
+        ]
     )
 
 
-def build_public_flow_page(screen: str, context: FlowContext):
-    notice = _demo_notice()
-
+def build_public_flow_page(
+    screen: str,
+    context: FlowContext,
+    validation_result: dict[str, Any] | None = None,
+):
     if screen == "submission-found" and context.state is FlowState.SUBMISSION_FOUND and context.submission:
         submission = context.submission
         return html.Div(
             [
                 build_page_heading("Submission found", hint="Check these details before you upload your workbook."),
-                notice,
                 build_summary_list(
                     [
                         {"key": "Submission ID", "value": submission.submission_id},
@@ -55,7 +115,7 @@ def build_public_flow_page(screen: str, context: FlowContext):
                 html.P(
                     dcc.Link(
                         f"Download {submission.template_filename}",
-                        href="/demo-files/AFW_QD_demo.xlsx",
+                        href=f"/submission-files/{submission.submission_id}/template",
                         className="govuk-link",
                     ),
                     className="govuk-body",
@@ -70,7 +130,6 @@ def build_public_flow_page(screen: str, context: FlowContext):
         error = context.error or None
         parts = [
             build_page_heading("Upload your workbook", hint="Upload the completed Excel workbook for this submission."),
-            notice,
         ]
         if error:
             parts.append(
@@ -95,34 +154,29 @@ def build_public_flow_page(screen: str, context: FlowContext):
         )
         return html.Div(parts)
 
-    if screen == "success" and context.state is FlowState.SUCCEEDED:
+    if screen == "checking-workbook" and context.state is FlowState.VALIDATING:
         return html.Div(
             [
-                build_page_heading("Workbook check complete"),
-                notice,
-                build_notification_banner(
-                    "Demo flow complete",
-                    f"The demo opened {context.workbook_filename} successfully. No submission validation rules were run.",
-                    kind="success",
-                ),
-                build_action_group(
-                    [
-                        build_primary_button(
-                            "Start another submission",
-                            element_id="reset-public-flow",
-                        )
-                    ]
+                build_page_heading("Checking your workbook", hint="We are running the validation checks for this submission."),
+                build_progress_region(
+                    "Checking your workbook",
+                    value=None,
+                    element_id="public-validation-progress",
+                    interval_ms=1000,
+                    interval_enabled=True,
                 ),
             ]
         )
+
+    if screen in {"success", "needs-changes"} and context.state in {FlowState.SUCCEEDED, FlowState.NEEDS_CHANGES}:
+        return _result_page(context, validation_result)
 
     if screen == "closed" and context.state is FlowState.SUBMISSION_CLOSED:
         return html.Div(
             [
                 build_page_heading("This submission is closed"),
-                notice,
                 html.P("Contact the person who asked you to submit this workbook if you think you should still be able to submit it.", className="govuk-body"),
-                dcc.Link("Enter another submission ID", href=PUBLIC_FLOW_START_PATH, className="govuk-link"),
+                dcc.Link("Enter another submission ID", href=PUBLIC_FLOW_ENTRY_PATH, className="govuk-link"),
             ]
         )
 
@@ -130,9 +184,8 @@ def build_public_flow_page(screen: str, context: FlowContext):
     parts = [
         build_page_heading(
             "Enter your submission ID",
-            hint="Enter the ID from your submission invitation. For this demonstration, use aaaa-bbbb-cccc-1234.",
+            hint="Enter the ID from your submission invitation. For local testing, use aaaa-bbbb-cccc-1234.",
         ),
-        notice,
     ]
     if error:
         parts.append(

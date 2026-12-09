@@ -5,6 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+DEFAULT_BASIC_CHECKS = (
+    "formula_difference",
+    "sheet_structure",
+    "formula_error",
+    "unexpected_formula",
+)
+
+
 @dataclass(frozen=True)
 class BasicValidationFieldError:
     field: str

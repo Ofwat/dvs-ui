@@ -1,32 +1,67 @@
-"""Thin Dash adapter translating UI events to the testable application flow."""
+"""Dash adapter translating user events to managed public-flow use cases."""
 
 from __future__ import annotations
 
-from dash import Input, Output, State
+from dash import Input, Output, State, dcc, no_update
+from dash.exceptions import PreventUpdate
 from flask import abort, send_file
 from io import BytesIO
 
-from .application import DemoPublicFlow, DemoSubmissionRepository, DemoWorkbookValidator
-from .demo_template import build_demo_template
+from application.basic_validation_reports import build_results_csv, build_results_filename
+from .application import ManagedPublicFlow
 from .state_machine import FlowContext, FlowState, TransitionEvent, transition
-from .views import PUBLIC_FLOW_PATH, PUBLIC_FLOW_START_PATH
+from .views import PUBLIC_FLOW_ENTRY_PATH, PUBLIC_FLOW_PATH, PUBLIC_FLOW_START_PATH
 from services.identity.web import authenticated_action, current_principal
 
 
-_FLOW = DemoPublicFlow(DemoSubmissionRepository(), DemoWorkbookValidator())
+def _path_for_context(context: FlowContext) -> str:
+    if context.state is FlowState.SUBMISSION_FOUND:
+        return f"{PUBLIC_FLOW_PATH}/submission-found"
+    if context.state is FlowState.SUBMISSION_CLOSED:
+        return f"{PUBLIC_FLOW_PATH}/closed"
+    if context.state is FlowState.VALIDATING:
+        return f"{PUBLIC_FLOW_PATH}/checking-workbook"
+    if context.state is FlowState.SUCCEEDED:
+        return f"{PUBLIC_FLOW_PATH}/success"
+    if context.state is FlowState.NEEDS_CHANGES:
+        return f"{PUBLIC_FLOW_PATH}/needs-changes"
+    if context.state is FlowState.SERVICE_ERROR:
+        return f"{PUBLIC_FLOW_PATH}/upload-workbook"
+    if context.state is FlowState.UPLOAD_WORKBOOK:
+        return f"{PUBLIC_FLOW_PATH}/upload-workbook"
+    return PUBLIC_FLOW_START_PATH
 
 
-def register_public_flow_callbacks(app):
-    @app.server.get("/demo-files/AFW_QD_demo.xlsx")
-    def download_demo_template():
+def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provider):
+    @app.server.get("/submission-files/<submission_id>/template")
+    def download_submission_template(submission_id: str):
         if current_principal() is None:
             abort(401)
+        owner_id = owner_id_provider()
+        try:
+            filename, contents = flow.get_template(owner_id, submission_id)
+        except LookupError:
+            abort(404)
+        except Exception:
+            abort(503)
         return send_file(
-            BytesIO(build_demo_template()),
+            BytesIO(contents),
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             as_attachment=True,
-            download_name="AFW_QD_demo.xlsx",
+            download_name=filename,
         )
+
+    @app.callback(
+        Output("public-flow-context", "data", allow_duplicate=True),
+        Input("url", "pathname"),
+        State("public-flow-context", "data"),
+        prevent_initial_call=True,
+    )
+    @authenticated_action
+    def enter_public_flow(pathname, raw_context):
+        if pathname != PUBLIC_FLOW_ENTRY_PATH:
+            raise PreventUpdate
+        return flow.start(FlowContext.from_dict(raw_context)).to_dict()
 
     @app.callback(
         Output("url", "pathname"),
@@ -39,20 +74,12 @@ def register_public_flow_callbacks(app):
     @authenticated_action
     def submit_public_submission_id(n_clicks, submission_id, raw_context):
         if not n_clicks:
-            from dash.exceptions import PreventUpdate
-
             raise PreventUpdate
         context = FlowContext.from_dict(raw_context)
-        if context.state is not FlowState.ENTER_SUBMISSION_ID:
-            context = transition(context, TransitionEvent.RESET)
-        context = _FLOW.submit_submission_id(context, submission_id)
-        if context.state is FlowState.SUBMISSION_FOUND:
-            path = f"{PUBLIC_FLOW_PATH}/submission-found"
-        elif context.state is FlowState.SUBMISSION_CLOSED:
-            path = f"{PUBLIC_FLOW_PATH}/closed"
-        else:
-            path = PUBLIC_FLOW_START_PATH
-        return path, context.to_dict()
+        if context.state is FlowState.START:
+            context = flow.start(context)
+        context = flow.find_submission(context, owner_id_provider(), submission_id)
+        return _path_for_context(context), context.to_dict()
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
@@ -64,15 +91,15 @@ def register_public_flow_callbacks(app):
     @authenticated_action
     def continue_public_upload(n_clicks, raw_context):
         if not n_clicks:
-            from dash.exceptions import PreventUpdate
-
             raise PreventUpdate
-        context = _FLOW.continue_to_upload(FlowContext.from_dict(raw_context))
-        return f"{PUBLIC_FLOW_PATH}/upload-workbook", context.to_dict()
+        context = flow.continue_to_upload(FlowContext.from_dict(raw_context))
+        return _path_for_context(context), context.to_dict()
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
         Output("public-flow-context", "data", allow_duplicate=True),
+        Output("public-workbook-upload", "contents"),
+        Output("public-workbook-upload", "filename"),
         Input("check-public-workbook", "n_clicks", allow_optional=True),
         State("public-workbook-upload", "contents", allow_optional=True),
         State("public-workbook-upload", "filename", allow_optional=True),
@@ -82,17 +109,56 @@ def register_public_flow_callbacks(app):
     @authenticated_action
     def check_public_workbook(n_clicks, contents, filename, raw_context):
         if not n_clicks:
-            from dash.exceptions import PreventUpdate
-
             raise PreventUpdate
-        context = _FLOW.submit_workbook(FlowContext.from_dict(raw_context), filename, contents)
-        if context.state is FlowState.SUCCEEDED:
-            path = f"{PUBLIC_FLOW_PATH}/success"
-        elif context.state is FlowState.SERVICE_ERROR:
-            path = f"{PUBLIC_FLOW_PATH}/upload-workbook"
-        else:
-            path = f"{PUBLIC_FLOW_PATH}/upload-workbook"
-        return path, context.to_dict()
+        context = flow.submit_workbook(
+            FlowContext.from_dict(raw_context),
+            owner_id_provider(),
+            filename,
+            contents,
+        )
+        clear_upload = context.state is FlowState.VALIDATING or context.state is FlowState.SERVICE_ERROR
+        return (
+            _path_for_context(context),
+            context.to_dict(),
+            None if clear_upload else no_update,
+            None if clear_upload else no_update,
+        )
+
+    @app.callback(
+        Output("url", "pathname", allow_duplicate=True),
+        Output("public-flow-context", "data", allow_duplicate=True),
+        Input("public-validation-progress-tick", "n_intervals", allow_optional=True),
+        State("public-flow-context", "data"),
+        prevent_initial_call=True,
+    )
+    @authenticated_action
+    def poll_public_workbook(n_intervals, raw_context):
+        if not n_intervals:
+            raise PreventUpdate
+        context = FlowContext.from_dict(raw_context)
+        updated = flow.poll_validation(context, owner_id_provider())
+        if updated == context:
+            raise PreventUpdate
+        return _path_for_context(updated), updated.to_dict()
+
+    @app.callback(
+        Output("public-validation-download", "data"),
+        Input("public-validation-download-button", "n_clicks", allow_optional=True),
+        State("public-flow-context", "data"),
+        prevent_initial_call=True,
+    )
+    @authenticated_action
+    def download_public_results(n_clicks, raw_context):
+        context = FlowContext.from_dict(raw_context)
+        if not n_clicks or not context.validation_job_id:
+            raise PreventUpdate
+        result = flow.get_validation_result(owner_id_provider(), context.validation_job_id)
+        if not result or result.get("status") == "service_error":
+            raise PreventUpdate
+        return dcc.send_string(
+            build_results_csv(result),
+            filename=build_results_filename(context.workbook_filename),
+        )
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
@@ -103,7 +169,6 @@ def register_public_flow_callbacks(app):
     @authenticated_action
     def reset_public_flow(n_clicks):
         if not n_clicks:
-            from dash.exceptions import PreventUpdate
-
             raise PreventUpdate
-        return PUBLIC_FLOW_START_PATH, transition(FlowContext(), TransitionEvent.RESET).to_dict()
+        context = transition(FlowContext(), TransitionEvent.RESET)
+        return PUBLIC_FLOW_START_PATH, context.to_dict()

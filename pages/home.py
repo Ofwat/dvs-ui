@@ -23,7 +23,7 @@ def build_home_masthead():
                         ),
                         build_start_button(
                             "Start now",
-                            address="/auth?next=%2Fpublic-flow%2Fstart",
+                            address="/public-flow/start",
                             inverse=True,
                         ),
                     ],
@@ -44,7 +44,7 @@ def build_home_content():
                 "Basic validation",
                 [
                     html.P(
-                        "Upload a final Excel workbook, its template, and a YAML rules file, then choose the checks to run.",
+                        "Upload a final Excel workbook and its template, then choose the checks to run.",
                         className="govuk-body",
                     ),
                     dcc.Link(

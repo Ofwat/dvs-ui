@@ -56,8 +56,9 @@ from services.identity import (
 )
 from services.identity.views import build_sign_in_page
 from services.identity.web import safe_local_path
+from public_flow.application import ManagedPublicFlow, SampleSubmissionRepository, SampleTemplateRepository
 from public_flow.dash_adapter import register_public_flow_callbacks
-from public_flow.state_machine import FlowContext
+from public_flow.state_machine import FlowContext, FlowState
 from public_flow.views import PUBLIC_FLOW_PATH, build_public_flow_page
 
 
@@ -102,7 +103,7 @@ app.layout = html.Div(
     className="refactor-app",
     children=[
         dcc.Location(id="url", refresh=False),
-        dcc.Store(id="public-flow-context", data=FlowContext().to_dict(), storage_type="session"),
+        dcc.Store(id="public-flow-context", data=FlowContext().to_dict(), storage_type="memory"),
         html.A(
             "Skip to main content",
             href="#main-content",
@@ -152,10 +153,15 @@ app.layout = html.Div(
 register_online_mode_callbacks(app)
 basic_validation_api = BasicValidationApplication(LocalBasicValidationJobs())
 register_basic_validation_callbacks(app, basic_validation_api, current_session_scope)
+managed_public_flow = ManagedPublicFlow(
+    SampleSubmissionRepository(),
+    SampleTemplateRepository(),
+    basic_validation_api,
+)
+register_public_flow_callbacks(app, managed_public_flow, current_session_scope)
 register_dimension_loader_callbacks(app)
 register_interim_solution_callbacks(app)
 register_component_preview_callbacks(app)
-register_public_flow_callbacks(app)
 
 
 @app.callback(
@@ -255,12 +261,20 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
         path = pathname.rstrip("/")
         screen = path.removeprefix(PUBLIC_FLOW_PATH).strip("/") or "submission-id"
         context = FlowContext.from_dict(flow_context_data)
+        validation_result = None
+        if context.validation_job_id and context.state in {
+            FlowState.SUCCEEDED,
+            FlowState.NEEDS_CHANGES,
+        }:
+            validation_result = managed_public_flow.get_validation_result(
+                current_session_scope(), context.validation_job_id
+            )
         return (
             "govuk-service-navigation",
             build_service_navigation([], class_name="govuk-service-navigation"),
             build_phase(feedback_href=f"{FLOW_PREVIEW_PATH}/help", feedback_text="get help with the service"),
             [],
-            build_public_flow_page(screen, context),
+            build_public_flow_page(screen, context, validation_result),
             build_service_footer(
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",

@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import csv
-from io import StringIO
-from pathlib import PurePosixPath, PureWindowsPath
-import re
-
 from dash import Input, Output, State, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from application.basic_validation import BasicValidationApplication
+from application.basic_validation_reports import build_results_csv, build_results_filename
 from application.basic_validation_models import (
     BasicValidationBusyError,
     BasicValidationInputError,
@@ -29,88 +25,19 @@ from components.validation_service import (
     build_progress_region,
     build_validation_results,
 )
+from application.basic_validation_models import DEFAULT_BASIC_CHECKS
 
 
+CHECK_LABELS = (
+    "Formula difference",
+    "Structure difference",
+    "Formula error",
+    "Unexpected formula",
+)
 CHECK_OPTIONS = [
-    {"label": "Formula difference", "value": "formula_difference"},
-    {"label": "Structure difference", "value": "sheet_structure"},
-    {"label": "Formula error", "value": "formula_error"},
-    {"label": "Unexpected formula", "value": "unexpected_formula"},
+    {"label": label, "value": check_id}
+    for check_id, label in zip(DEFAULT_BASIC_CHECKS, CHECK_LABELS, strict=True)
 ]
-
-
-def _results_csv(result: dict) -> str:
-    """Create a complete CSV export of check outcomes and validation findings."""
-    output = StringIO(newline="")
-    writer = csv.writer(output)
-    def write_row(values: list[object]) -> None:
-        writer.writerow([_safe_csv_value(value) for value in values])
-
-    write_row(
-        [
-            "Record type",
-            "Check",
-            "Status",
-            "Issues",
-            "Cells checked",
-            "Sheet",
-            "Cell",
-            "Details",
-            "Actual value",
-            "Expected value",
-        ]
-    )
-    status_labels = {
-        "passed": "Passed",
-        "issues": "Issues found",
-        "warning": "Passed with warnings",
-        "not_run": "Not run",
-    }
-    for outcome in result["outcomes"]:
-        write_row(
-            [
-                "Check",
-                outcome["label"],
-                status_labels[outcome["status"]],
-                outcome["issue_count"],
-                outcome["processed_count"],
-            ]
-        )
-    for event in result["events"]:
-        event_status = {
-            "error": "Issue found",
-            "warning": "Warning",
-            "not_run": "Not run",
-        }[event["type"]]
-        write_row(
-            [
-                "Finding",
-                event.get("rule_label", event["rule_code"]),
-                event_status,
-                "",
-                "",
-                event["sheet_name"] or "",
-                event["cell_reference"] or "",
-                event["description"],
-                event["actual_value"] or "",
-                event["expected_value"] or "",
-            ]
-        )
-    return output.getvalue()
-
-
-def _safe_csv_value(value: object) -> object:
-    """Prevent workbook-provided text from being interpreted as a spreadsheet formula."""
-    if isinstance(value, str) and value.lstrip(" \t\r\n")[:1] in {"=", "+", "-", "@"}:
-        return f"'{value}"
-    return value
-
-
-def _results_filename(candidate_filename: str) -> str:
-    basename = PureWindowsPath(candidate_filename).name
-    basename = PurePosixPath(basename).name
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", PureWindowsPath(basename).stem).strip(".-")
-    return f"{stem or 'workbook'}-validation-results.csv"
 
 
 def build_basic_validation_form(
@@ -383,8 +310,8 @@ def register_basic_validation_callbacks(
         if not n_clicks or not result or result.get("status") not in {"passed", "failed", "incomplete"}:
             raise PreventUpdate
         return dcc.send_string(
-            _results_csv(result),
-            filename=_results_filename(result["candidate_filename"]),
+            build_results_csv(result),
+            filename=build_results_filename(result["candidate_filename"]),
         )
 
     @app.callback(
