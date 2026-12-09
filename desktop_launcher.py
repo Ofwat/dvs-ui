@@ -109,8 +109,8 @@ def main(argv: list[str] | None = None) -> int:
         print("Close this window or press Ctrl+C to stop the service.")
         if not webbrowser.open_new_tab(url):
             print("The browser did not open automatically. Copy the address above into your browser.")
-        while server_thread.is_alive():
-            server_thread.join(timeout=1)
+        while server_thread.is_alive() and not application_module._desktop_updates.should_shutdown():
+            server_thread.join(timeout=0.25)
     except KeyboardInterrupt:
         print("Stopping Validation Service.")
     finally:

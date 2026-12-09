@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import unittest
+
+from application.desktop_updates import (
+    DesktopUpdate,
+    DesktopUpdateApplication,
+    DownloadedUpdate,
+    ReleaseAsset,
+)
+from components.validation_service import build_action_group, build_primary_button, build_update_banner
+from services.github_desktop_updates import _asset, _version_tuple
+
+
+class FakeGateway:
+    def __init__(self):
+        asset = ReleaseAsset("ValidationService.exe", "https://github.com/Ofwat/dvs-ui/releases/download/v2.0.0/ValidationService.exe", 5, "a" * 64)
+        helper = ReleaseAsset("ValidationServiceUpdater.exe", "https://github.com/Ofwat/dvs-ui/releases/download/v2.0.0/ValidationServiceUpdater.exe", 4, "b" * 64)
+        self.update = DesktopUpdate("v2.0.0", asset, helper)
+        self.download_calls = []
+
+    def latest_update(self, current_version):
+        return self.update if current_version == "v1.0.0" else None
+
+    def download(self, update, target_executable, progress):
+        self.download_calls.append((update, target_executable))
+        progress(9, 9)
+        return DownloadedUpdate("C:/app/.update.exe", "a" * 64, "C:/updates/helper.exe")
+
+
+class FakeJobs:
+    def __init__(self):
+        self.started = None
+        self.downloaded = None
+
+    def start(self, update, target_executable, download):
+        self.started = (update, target_executable, download)
+        return "opaque-job-id"
+
+    def poll(self, job_id):
+        return {"status": "ready"}
+
+    def result(self, job_id):
+        return self.downloaded
+
+
+class FakeRestart:
+    def __init__(self):
+        self.request = None
+        self.shutdown = False
+
+    def request_restart(self, update, target_executable):
+        self.request = (update, target_executable)
+
+    def is_shutdown_requested(self):
+        return self.shutdown
+
+
+class DesktopUpdateApplicationTests(unittest.TestCase):
+    def setUp(self):
+        self.gateway = FakeGateway()
+        self.jobs = FakeJobs()
+        self.restart = FakeRestart()
+        self.application = DesktopUpdateApplication(
+            self.gateway, self.jobs, self.restart, "v1.0.0", "C:/app/ValidationService.exe", True
+        )
+
+    def test_download_requires_a_successful_update_check(self):
+        with self.assertRaises(RuntimeError):
+            self.application.start_download()
+
+    def test_check_download_and_install_cross_through_ports(self):
+        checked = self.application.check_for_update()
+        self.assertEqual(checked["version"], "v2.0.0")
+        job_id = self.application.start_download()
+        self.assertEqual(job_id, "opaque-job-id")
+        self.assertEqual(self.jobs.started[0], self.gateway.update)
+        self.assertEqual(self.jobs.started[1], "C:/app/ValidationService.exe")
+
+        downloaded = DownloadedUpdate("C:/app/.update.exe", "a" * 64, "C:/updates/helper.exe")
+        self.jobs.downloaded = downloaded
+        self.application.install(job_id)
+        self.assertEqual(self.restart.request, (downloaded, "C:/app/ValidationService.exe"))
+        self.assertFalse(self.application.should_shutdown())
+        self.restart.shutdown = True
+        self.assertTrue(self.application.should_shutdown())
+
+    def test_disabled_update_check_does_not_call_gateway(self):
+        self.application.enabled = False
+        self.assertIsNone(self.application.check_for_update())
+
+
+class GitHubReleaseMetadataTests(unittest.TestCase):
+    def test_semver_tags_are_compared_as_integer_parts(self):
+        self.assertEqual(_version_tuple("v1.12.3"), (1, 12, 3))
+        self.assertIsNone(_version_tuple("build-abcdef"))
+
+    def test_release_asset_requires_expected_https_repository_url_and_digest(self):
+        asset = _asset(
+            {
+                "tag_name": "v1.2.3",
+                "assets": [{
+                    "name": "ValidationService.exe",
+                    "digest": "sha256:" + "a" * 64,
+                    "size": 100,
+                    "browser_download_url": "https://github.com/Ofwat/dvs-ui/releases/download/v1.2.3/ValidationService.exe",
+                }]
+            },
+            "ValidationService.exe",
+            1000,
+        )
+        self.assertEqual(asset.sha256, "a" * 64)
+        with self.assertRaises(ValueError):
+            _asset(
+                {"tag_name": "v1.2.3", "assets": [{
+                    "name": "ValidationService.exe",
+                    "digest": "sha256:" + "a" * 64,
+                    "size": 100,
+                    "browser_download_url": "https://example.com/ValidationService.exe",
+                }]},
+                "ValidationService.exe",
+                1000,
+            )
+
+
+class DesktopUpdateComponentTests(unittest.TestCase):
+    def test_update_notice_uses_shared_govuk_notification_region(self):
+        banner = build_update_banner(
+            "Update available",
+            "Version 2.0.0 is available.",
+            build_action_group([build_primary_button("Download update", element_id="update-download")]),
+        )
+        self.assertEqual(banner.className, "govuk-notification-banner")
+        self.assertEqual(banner.role, "region")
+        self.assertEqual(banner.children[0].className, "govuk-notification-banner__title")
+        self.assertEqual(banner.children[1].children[1].className, "app-action-group")
+        self.assertEqual(banner.children[1].children[1].children[0].id, "update-download")
+
+
+if __name__ == "__main__":
+    unittest.main()

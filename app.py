@@ -2,6 +2,7 @@ import base64
 from pathlib import Path
 import secrets
 import sys
+import threading
 from datetime import timedelta
 from urllib.parse import parse_qs
 
@@ -12,7 +13,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 import dash
-from dash import Input, Output, State, MATCH, dcc, dash_table, html
+from dash import Input, Output, State, MATCH, ctx, dcc, dash_table, html, no_update
 from dash.exceptions import PreventUpdate
 
 from components.service_navigation import build_service_navigation
@@ -29,6 +30,17 @@ from pages.basic_validation import register_basic_validation_callbacks
 from application.basic_validation import BasicValidationApplication
 from application.version import get_application_version
 from services.local_basic_validation_jobs import LocalBasicValidationJobs
+from services.github_desktop_updates import GitHubDesktopUpdateService
+from services.local_desktop_update_jobs import LocalDesktopUpdateJobs
+from services.windows_desktop_restart import WindowsDesktopRestart
+from application.desktop_updates import DesktopUpdateApplication
+from components.validation_service import (
+    build_action_group,
+    build_primary_button,
+    build_progress_region,
+    build_secondary_button,
+    build_update_banner,
+)
 from pages.mockup_flow_preview import (
     FLOW_PREVIEW_PATH,
     build_admin_context,
@@ -103,6 +115,8 @@ app.layout = html.Div(
     className="refactor-app",
     children=[
         dcc.Location(id="url", refresh=False),
+        dcc.Store(id="desktop-update-state", data={"status": "idle"}, storage_type="memory"),
+        dcc.Interval(id="desktop-update-tick", interval=2000, n_intervals=0),
         dcc.Store(id="public-flow-context", data=FlowContext().to_dict(), storage_type="memory"),
         html.A(
             "Skip to main content",
@@ -132,6 +146,7 @@ app.layout = html.Div(
                 html.Div(id="phase-banner-slot", children=build_phase()),
             ],
         ),
+        html.Div(id="desktop-update-slot", className="govuk-width-container"),
         html.Div(id="masthead-slot", children=initial_page["masthead"]),
         html.Main(
             id="main-content",
@@ -162,6 +177,114 @@ register_public_flow_callbacks(app, managed_public_flow, current_session_scope)
 register_dimension_loader_callbacks(app)
 register_interim_solution_callbacks(app)
 register_component_preview_callbacks(app)
+
+_desktop_restart = WindowsDesktopRestart()
+_desktop_updates = DesktopUpdateApplication(
+    gateway=GitHubDesktopUpdateService(),
+    jobs=LocalDesktopUpdateJobs(),
+    restart=_desktop_restart,
+    current_version=APP_VERSION,
+    target_executable=sys.executable,
+    enabled=bool(getattr(sys, "frozen", False) and os.name == "nt"),
+)
+_desktop_check_lock = threading.Lock()
+_desktop_check = {"started": False, "finished": False, "version": None}
+
+
+def _check_desktop_update_in_background() -> None:
+    try:
+        update = _desktop_updates.check_for_update()
+        version = update.get("version") if update else None
+    except Exception:
+        version = None
+    with _desktop_check_lock:
+        _desktop_check.update(finished=True, version=version)
+
+
+@app.callback(
+    Output("desktop-update-slot", "children"),
+    Output("desktop-update-state", "data"),
+    Input("desktop-update-tick", "n_intervals"),
+    Input("desktop-update-download", "n_clicks"),
+    Input("desktop-update-later", "n_clicks"),
+    Input("desktop-update-restart", "n_clicks"),
+    Input("desktop-update-install-later", "n_clicks"),
+    State("desktop-update-state", "data"),
+    prevent_initial_call=False,
+)
+def render_desktop_update(_ticks, _download_clicks, _later_clicks, _restart_clicks, _install_later_clicks, state):
+    if not _desktop_updates.enabled:
+        return [], {"status": "idle"}
+    state = state or {"status": "idle"}
+    triggered = ctx.triggered_id
+    if triggered == "desktop-update-tick" and _ticks:
+        with _desktop_check_lock:
+            if not _desktop_check["started"]:
+                _desktop_check["started"] = True
+                threading.Thread(target=_check_desktop_update_in_background, daemon=True).start()
+            check_finished = _desktop_check["finished"]
+            update_version = _desktop_check["version"]
+        if state["status"] == "idle" and check_finished and update_version:
+            state = {"status": "available", "version": update_version}
+        elif state["status"] == "downloading":
+            progress = _desktop_updates.poll_download(state["job_id"])
+            if progress.get("status") == "ready":
+                state = {"status": "ready", "job_id": state["job_id"]}
+            elif progress.get("status") == "failed":
+                state = {"status": "failed", "message": progress.get("message")}
+            else:
+                state = {"status": "downloading", "job_id": state["job_id"],
+                         "downloaded": progress.get("downloaded", 0), "total": progress.get("total", 0)}
+    elif triggered == "desktop-update-download":
+        if state.get("status") not in {"available", "failed"}:
+            return no_update, no_update
+        try:
+            state = {"status": "downloading", "job_id": _desktop_updates.start_download(),
+                     "version": state.get("version")}
+        except Exception:
+            state = {"status": "failed", "message": "We could not start the update download. Try again later."}
+    elif triggered == "desktop-update-later" or triggered == "desktop-update-install-later":
+        state = {"status": "dismissed"}
+    elif triggered == "desktop-update-restart":
+        try:
+            _desktop_updates.install(state["job_id"])
+            return build_update_banner(
+                "Installing update", "The dashboard is closing now. The updated version will open when installation is complete.", []
+            ), {"status": "restarting"}
+        except Exception:
+            state = {"status": "failed", "message": "We could not install the update. Your current version is still available."}
+
+    status = state.get("status")
+    if status == "available":
+        banner = build_update_banner(
+            "Update available", f"Version {state.get('version', '')} of Validation Service is available. Download it now, or choose Remind me later.",
+            build_action_group([build_primary_button("Download update", element_id="desktop-update-download"),
+                                build_secondary_button("Remind me later", element_id="desktop-update-later")]),
+        )
+    elif status == "downloading":
+        banner = build_update_banner(
+            "Downloading update", "Keep this dashboard open while the update downloads and is checked.",
+            [build_progress_region(
+                "Downloading update",
+                value=round(100 * state.get("downloaded", 0) / state.get("total", 1)),
+                element_id="desktop-update-progress",
+            )],
+        )
+    elif status == "ready":
+        banner = build_update_banner(
+            "Update ready to install", "Installing will close this dashboard. If a validation is in progress, wait until it finishes before restarting. Choose when you are ready to restart.",
+            build_action_group([build_primary_button("Restart and install", element_id="desktop-update-restart"),
+                                build_secondary_button("Install later", element_id="desktop-update-install-later")]),
+        )
+    elif status == "failed":
+        banner = build_update_banner(
+            "Update not downloaded", state.get("message", "We could not download the update. Your current version is still available."),
+            build_action_group([build_primary_button("Try again", element_id="desktop-update-download"),
+                                build_secondary_button("Remind me later", element_id="desktop-update-later")]),
+        )
+    else:
+        banner = []
+    return banner, state
 
 
 @app.callback(

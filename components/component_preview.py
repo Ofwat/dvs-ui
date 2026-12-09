@@ -25,6 +25,7 @@ from components.validation_service import (
     build_template_download_link,
     build_text_input,
     build_textarea,
+    build_update_banner,
     build_warning_button,
     build_warning_text,
 )
@@ -354,6 +355,12 @@ def build_component_preview(*, version: str = "development"):
                         "Your workbook needs changes",
                         "123 issues found. Download the issue report, fix the workbook and upload it again.",
                         kind="failure",
+                    ),
+                    build_update_banner(
+                        "Update available",
+                        "A new version is ready to download. Your current version will keep working if you choose not to update now.",
+                        [build_primary_button("Download update", element_id="component-preview-update")],
+                        element_id="component-preview-update-banner",
                     ),
                     html.H3("Shared progress component", className="govuk-heading-m"),
                     html.P(

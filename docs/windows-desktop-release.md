@@ -1,8 +1,10 @@
 # Windows desktop package
 
-The Windows release is one self-contained `ValidationService.exe`; there is no installer or accompanying package folder. The user runs the executable; the launcher starts a Waitress server on loopback, waits for the dashboard to answer, and opens the default browser. The console window remains open while the service runs. Closing it or pressing Ctrl+C stops the server.
+The Windows release contains `ValidationService.exe` and a small `ValidationServiceUpdater.exe` helper; there is no installer. Users download and run the dashboard executable once. On startup it checks the latest stable GitHub release in the background. If a newer release is available, a GOV.UK notification banner offers an optional download. The app and helper are downloaded only after acceptance and checked against the SHA-256 digests published in the release metadata. The user chooses when to restart and install. The helper waits for the dashboard to close, checks the dashboard digest again, replaces the executable and starts the updated version. The banner warns that an update restart stops any validation in progress. Network or update errors do not block the current version.
 
 The launcher forces local mode, creates a process-local session secret, binds only to `127.0.0.1` on an available port, and uses a port-specific cookie name so separate local instances do not overwrite each other's cookies. No `.env` file or credentials are bundled. Local Microsoft sign-in can be enabled through the user's environment configuration; the local developer account remains available in local mode.
+
+The updater downloads only from the Ofwat GitHub Releases endpoint over HTTPS, limits asset sizes, and checks each download against GitHub's published SHA-256 digest before making it available to install. The helper checks the application digest again, runs the updated executable's dashboard smoke check, and restores the previous executable if that check fails. This verifies transport integrity against GitHub release metadata; it is not a substitute for publisher identity. Before production distribution, sign both executables with Ofwat's Authenticode certificate and verify the signatures in the updater.
 
 ## Build locally
 
@@ -13,7 +15,13 @@ python -m pip install -r requirements.txt -r requirements-desktop.txt
 .\scripts\build_windows_desktop.ps1 -Version "local"
 ```
 
-The script builds the single-file PyInstaller executable, starts it in smoke-test mode, and checks the home page and Dash layout. The resulting `dist/ValidationService.exe` contains the runtime version metadata.
+The script builds the single-file PyInstaller dashboard executable, starts it in smoke-test mode, and checks the home page and Dash layout. Build the standard-library updater helper with:
+
+```powershell
+python -m PyInstaller --noconfirm --clean --onefile --console --name ValidationServiceUpdater --distpath dist --workpath build/updater desktop_updater.py
+```
+
+The resulting `dist` directory contains both release files. A release must publish both assets for the in-app update check to offer it.
 
 ## Release through GitHub Actions
 
