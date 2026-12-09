@@ -10,6 +10,7 @@ from application.desktop_updates import (
 )
 from components.validation_service import build_action_group, build_primary_button, build_update_banner
 from services.github_desktop_updates import _asset, _version_tuple
+import app as dashboard_app
 
 
 class FakeGateway:
@@ -135,6 +136,17 @@ class DesktopUpdateComponentTests(unittest.TestCase):
         self.assertEqual(banner.children[0].className, "govuk-notification-banner__title")
         self.assertEqual(banner.children[1].children[1].className, "app-action-group")
         self.assertEqual(banner.children[1].children[1].children[0].id, "update-download")
+
+    def test_update_check_callback_has_only_always_present_inputs(self):
+        callback = dashboard_app.app.callback_map[
+            "..desktop-update-slot.children...desktop-update-state.data.."
+        ]
+        callback_inputs = {dependency["id"] for dependency in callback["inputs"]}
+        self.assertEqual(callback_inputs, {"desktop-update-tick", "desktop-update-action"})
+
+    def test_dynamic_update_action_inputs_are_optional(self):
+        callback = dashboard_app.app.callback_map["desktop-update-action.data"]
+        self.assertTrue(all(item.get("allow_optional") for item in callback["inputs"]))
 
 
 if __name__ == "__main__":

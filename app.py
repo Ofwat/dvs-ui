@@ -116,6 +116,7 @@ app.layout = html.Div(
     children=[
         dcc.Location(id="url", refresh=False),
         dcc.Store(id="desktop-update-state", data={"status": "idle"}, storage_type="memory"),
+        dcc.Store(id="desktop-update-action", data={"action": "", "sequence": 0}, storage_type="memory"),
         dcc.Interval(id="desktop-update-tick", interval=2000, n_intervals=0),
         dcc.Store(id="public-flow-context", data=FlowContext().to_dict(), storage_type="memory"),
         html.A(
@@ -202,17 +203,37 @@ def _check_desktop_update_in_background() -> None:
 
 
 @app.callback(
+    Output("desktop-update-action", "data"),
+    Input("desktop-update-download", "n_clicks", allow_optional=True),
+    Input("desktop-update-later", "n_clicks", allow_optional=True),
+    Input("desktop-update-restart", "n_clicks", allow_optional=True),
+    Input("desktop-update-install-later", "n_clicks", allow_optional=True),
+    State("desktop-update-action", "data"),
+    prevent_initial_call=True,
+)
+def capture_desktop_update_action(_download_clicks, _later_clicks, _restart_clicks, _install_later_clicks, action_state):
+    action_by_component = {
+        "desktop-update-download": "download",
+        "desktop-update-later": "later",
+        "desktop-update-restart": "restart",
+        "desktop-update-install-later": "install-later",
+    }
+    action = action_by_component.get(ctx.triggered_id)
+    if action is None:
+        return no_update
+    previous_sequence = (action_state or {}).get("sequence", 0)
+    return {"action": action, "sequence": previous_sequence + 1}
+
+
+@app.callback(
     Output("desktop-update-slot", "children"),
     Output("desktop-update-state", "data"),
     Input("desktop-update-tick", "n_intervals"),
-    Input("desktop-update-download", "n_clicks"),
-    Input("desktop-update-later", "n_clicks"),
-    Input("desktop-update-restart", "n_clicks"),
-    Input("desktop-update-install-later", "n_clicks"),
+    Input("desktop-update-action", "data"),
     State("desktop-update-state", "data"),
     prevent_initial_call=False,
 )
-def render_desktop_update(_ticks, _download_clicks, _later_clicks, _restart_clicks, _install_later_clicks, state):
+def render_desktop_update(_ticks, action_state, state):
     if not _desktop_updates.enabled:
         return [], {"status": "idle"}
     state = state or {"status": "idle"}
@@ -235,7 +256,7 @@ def render_desktop_update(_ticks, _download_clicks, _later_clicks, _restart_clic
             else:
                 state = {"status": "downloading", "job_id": state["job_id"],
                          "downloaded": progress.get("downloaded", 0), "total": progress.get("total", 0)}
-    elif triggered == "desktop-update-download":
+    elif triggered == "desktop-update-action" and (action_state or {}).get("action") == "download":
         if state.get("status") not in {"available", "failed"}:
             return no_update, no_update
         try:
@@ -243,9 +264,9 @@ def render_desktop_update(_ticks, _download_clicks, _later_clicks, _restart_clic
                      "version": state.get("version")}
         except Exception:
             state = {"status": "failed", "message": "We could not start the update download. Try again later."}
-    elif triggered == "desktop-update-later" or triggered == "desktop-update-install-later":
+    elif triggered == "desktop-update-action" and (action_state or {}).get("action") in {"later", "install-later"}:
         state = {"status": "dismissed"}
-    elif triggered == "desktop-update-restart":
+    elif triggered == "desktop-update-action" and (action_state or {}).get("action") == "restart":
         try:
             _desktop_updates.install(state["job_id"])
             return build_update_banner(
