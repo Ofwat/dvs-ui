@@ -59,7 +59,7 @@ from services.identity import (
     IdentityService,
     IdentitySettings,
     LocalAccountProvider,
-    LocalInteractiveIdentityProvider,
+    LocalBrowserIdentityProvider,
     MicrosoftGraphProfileClient,
     current_principal,
     current_session_scope,
@@ -70,6 +70,7 @@ from services.identity.views import build_sign_in_page
 from services.identity.web import safe_local_path
 from public_flow.application import ManagedPublicFlow, SampleSubmissionRepository, SampleTemplateRepository
 from public_flow.dash_adapter import register_public_flow_callbacks
+from public_flow.navigation import screen_for_context
 from public_flow.state_machine import FlowContext, FlowState
 from public_flow.views import PUBLIC_FLOW_PATH, build_public_flow_page
 
@@ -92,6 +93,7 @@ app.title = "Validation Service – GOV.UK"
 app.server.secret_key = configured_secret or secrets.token_urlsafe(32)
 app.server.config.update(
     APP_ENV=APP_ENV,
+    LOCAL_AUTH_REDIRECT_URI=identity_settings.redirect_uri if APP_ENV == "local" else "",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=1),
     MAX_CONTENT_LENGTH=(100 * 1024 * 1024 * 4 // 3) + (1024 * 1024),
     SESSION_COOKIE_HTTPONLY=True,
@@ -103,7 +105,7 @@ graph_profile_client = MicrosoftGraphProfileClient()
 identity_service = IdentityService(
     identity_settings,
     web_sign_in=EntraWebIdentityProvider(identity_settings, graph_profile_client),
-    interactive_sign_in=LocalInteractiveIdentityProvider(identity_settings, graph_profile_client),
+    local_browser_sign_in=LocalBrowserIdentityProvider(identity_settings),
     local_account=LocalAccountProvider(),
 )
 register_identity_routes(app.server, identity_service)
@@ -430,9 +432,8 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             {},
         )
     if is_public_flow_route:
-        path = pathname.rstrip("/")
-        screen = path.removeprefix(PUBLIC_FLOW_PATH).strip("/") or "submission-id"
         context = FlowContext.from_dict(flow_context_data)
+        screen = screen_for_context(context, pathname)
         validation_result = None
         if context.validation_job_id and context.state in {
             FlowState.SUCCEEDED,

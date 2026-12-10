@@ -26,6 +26,7 @@ from public_flow import (
 )
 from public_flow.demo_template import build_demo_template
 from public_flow.views import build_public_flow_page
+from public_flow.navigation import path_for_context, screen_for_context
 from services.basic_validation import validate_basic_workbooks
 
 
@@ -159,7 +160,7 @@ class PublicFlowTests(unittest.TestCase):
         self.assertEqual(context.state, FlowState.SUBMISSION_CLOSED)
         self.assertEqual(context.submission.status, "closed")
 
-    def test_closed_submission_return_link_uses_shared_action_spacing(self):
+    def test_closed_submission_reset_action_uses_shared_action_spacing(self):
         page = build_public_flow_page(
             "closed",
             FlowContext(state=FlowState.SUBMISSION_CLOSED),
@@ -167,7 +168,8 @@ class PublicFlowTests(unittest.TestCase):
 
         action_group = page.children[2]
         self.assertEqual(action_group.className, "app-action-group")
-        self.assertEqual(action_group.children[0].href, "/public-flow/start")
+        self.assertEqual(action_group.children[0].id, "reset-public-flow")
+        self.assertEqual(action_group.children[0].children, "Enter another submission ID")
         self.assertEqual(action_group.children[0].children, "Enter another submission ID")
 
     def test_blank_id_is_rejected_without_leaving_entry_state(self):
@@ -238,6 +240,26 @@ class PublicFlowTests(unittest.TestCase):
         )
         self.assertEqual(FlowContext.from_dict(validating.to_dict()), validating)
         self.assertNotIn("contents", validating.to_dict())
+
+    def test_browser_history_resolves_managed_screen_from_session_state(self):
+        validating = FlowContext(
+            state=FlowState.VALIDATING,
+            validation_job_id="opaque-job-id",
+        )
+        completed = FlowContext(
+            state=FlowState.SUCCEEDED,
+            validation_job_id="opaque-job-id",
+        )
+
+        self.assertEqual(path_for_context(validating), "/public-flow/checking-workbook")
+        self.assertEqual(screen_for_context(validating), "checking-workbook")
+        self.assertEqual(path_for_context(completed), "/public-flow/success")
+        self.assertEqual(screen_for_context(completed), "success")
+        self.assertEqual(screen_for_context(completed, "/public-flow/start"), "success")
+        self.assertEqual(
+            screen_for_context(completed, "/public-flow/results/formula_difference"),
+            "results/formula_difference",
+        )
 
     def test_submission_found_template_download_uses_a_server_navigation_link(self):
         context = FlowContext(

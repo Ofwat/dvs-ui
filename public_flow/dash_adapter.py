@@ -10,27 +10,10 @@ from io import BytesIO
 from application.basic_validation_reports import build_results_csv, build_results_filename
 from components.validation_service import build_error_summary
 from .application import ManagedPublicFlow
+from .navigation import path_for_context
 from .state_machine import FlowContext, FlowState, TransitionEvent, transition
 from .views import PUBLIC_FLOW_ENTRY_PATH, PUBLIC_FLOW_PATH, PUBLIC_FLOW_START_PATH
 from services.identity.web import authenticated_action, current_principal
-
-
-def _path_for_context(context: FlowContext) -> str:
-    if context.state is FlowState.SUBMISSION_FOUND:
-        return f"{PUBLIC_FLOW_PATH}/submission-found"
-    if context.state is FlowState.SUBMISSION_CLOSED:
-        return f"{PUBLIC_FLOW_PATH}/closed"
-    if context.state is FlowState.VALIDATING:
-        return f"{PUBLIC_FLOW_PATH}/checking-workbook"
-    if context.state is FlowState.SUCCEEDED:
-        return f"{PUBLIC_FLOW_PATH}/success"
-    if context.state is FlowState.NEEDS_CHANGES:
-        return f"{PUBLIC_FLOW_PATH}/needs-changes"
-    if context.state is FlowState.SERVICE_ERROR:
-        return f"{PUBLIC_FLOW_PATH}/upload-workbook"
-    if context.state is FlowState.UPLOAD_WORKBOOK:
-        return f"{PUBLIC_FLOW_PATH}/upload-workbook"
-    return PUBLIC_FLOW_START_PATH
 
 
 def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provider):
@@ -62,7 +45,10 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
     def enter_public_flow(pathname, raw_context):
         if pathname != PUBLIC_FLOW_ENTRY_PATH:
             raise PreventUpdate
-        return flow.start(FlowContext.from_dict(raw_context)).to_dict()
+        context = FlowContext.from_dict(raw_context)
+        if context.state is not FlowState.START:
+            raise PreventUpdate
+        return flow.start(context).to_dict()
 
     @app.callback(
         Output("url", "pathname"),
@@ -80,7 +66,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if context.state is FlowState.START:
             context = flow.start(context)
         context = flow.find_submission(context, owner_id_provider(), submission_id)
-        return _path_for_context(context), context.to_dict()
+        return path_for_context(context), context.to_dict()
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
@@ -94,7 +80,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if not n_clicks:
             raise PreventUpdate
         context = flow.continue_to_upload(FlowContext.from_dict(raw_context))
-        return _path_for_context(context), context.to_dict()
+        return path_for_context(context), context.to_dict()
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
@@ -125,7 +111,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         )
         clear_upload = context.state is FlowState.VALIDATING or context.state is FlowState.SERVICE_ERROR
         return (
-            _path_for_context(context),
+            path_for_context(context),
             context.to_dict(),
             None if clear_upload else no_update,
             None if clear_upload else no_update,
@@ -168,7 +154,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         updated = flow.poll_validation(context, owner_id_provider())
         if updated == context:
             raise PreventUpdate
-        return _path_for_context(updated), updated.to_dict()
+        return path_for_context(updated), updated.to_dict()
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
@@ -185,7 +171,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         updated = flow.cancel_validation(context, owner_id_provider())
         if updated == context:
             raise PreventUpdate
-        return _path_for_context(updated), updated.to_dict()
+        return path_for_context(updated), updated.to_dict()
 
     @app.callback(
         Output("public-validation-download", "data"),
@@ -221,7 +207,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
             FlowContext.from_dict(raw_context),
             TransitionEvent.UPLOAD_CORRECTED_WORKBOOK,
         )
-        return _path_for_context(context), context.to_dict()
+        return path_for_context(context), context.to_dict()
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),

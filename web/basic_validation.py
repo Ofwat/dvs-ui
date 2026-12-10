@@ -70,6 +70,34 @@ def _next_reset_count(value: int | str | None) -> int:
         return 1
 
 
+def _restore_validation_display(validation_api, owner_id, job):
+    """Rebuild the page view from an owner-scoped job after page re-entry."""
+    if not isinstance(job, dict) or not job.get("job_id"):
+        return None
+    try:
+        poll_result = validation_api.poll(owner_id, job["job_id"])
+    except Exception:
+        return (
+            False, "100", "Validation complete", True, None,
+            {
+                "status": "service_error",
+                "message": "We could not restore this validation. Upload your workbooks again and try again.",
+            },
+            False,
+        )
+    if not poll_result.complete:
+        return (
+            False, None, "Checking your workbooks", False,
+            build_progress_cancel_action("basic-validation-cancel"), None, True,
+        )
+    result = (
+        poll_result.result.to_dict()
+        if poll_result.result is not None
+        else poll_result.error.to_dict()
+    )
+    return False, "100", "Validation complete", True, None, result, False
+
+
 def register_basic_validation_callbacks(
     app,
     validation_api: BasicValidationApplication,
@@ -276,6 +304,28 @@ def register_basic_validation_callbacks(
             else "This may take a few minutes for large workbooks. Keep this page open."
         )
         return no_update, False, None, label, False, build_progress_cancel_action("basic-validation-cancel"), no_update, True, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+
+    @app.callback(
+        Output("basic-validation-progress-region", "hidden", allow_duplicate=True),
+        Output("basic-validation-progress-progress", "value", allow_duplicate=True),
+        Output("basic-validation-progress-label", "children", allow_duplicate=True),
+        Output("basic-validation-progress-tick", "disabled", allow_duplicate=True),
+        Output("basic-validation-progress-cancel-action", "children", allow_duplicate=True),
+        Output("basic-validation-result-store", "data", allow_duplicate=True),
+        Output("basic-validation-start", "disabled", allow_duplicate=True),
+        Input("url", "pathname"),
+        Input("basic-validation-job", "data", allow_optional=True),
+        State("basic-validation-job", "data", allow_optional=True),
+        prevent_initial_call=True,
+    )
+    @require_local_authenticated_user
+    def restore_validation_after_navigation(pathname, _job_change, job):
+        if pathname != "/basic-validation":
+            raise PreventUpdate
+        restored = _restore_validation_display(validation_api, owner_scope(), job)
+        if restored is None:
+            raise PreventUpdate
+        return restored
 
     @app.callback(
         Output("basic-validation-job", "data", allow_duplicate=True),

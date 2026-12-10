@@ -29,11 +29,32 @@ class _Identity:
             auth_method="local",
         )
 
+    def begin_sign_in(self):
+        from services.identity.application import RedirectSignIn
+
+        return RedirectSignIn(
+            "https://login.microsoftonline.com/authorize",
+            {"state": "test-state"},
+        )
+
+    def complete_sign_in(self, flow, response):
+        if flow != {"state": "test-state"} or response.get("state") != "test-state":
+            raise AssertionError("Unexpected sign-in state.")
+        return Principal(
+            tenant_id="tenant",
+            object_id="user",
+            email="person@example.com",
+            display_name="Example User",
+            company_name="",
+            role="user",
+        )
+
 
 class IdentityWebTests(unittest.TestCase):
     def setUp(self):
         self.server = Flask(__name__)
         self.server.secret_key = "test-only-session-secret"
+        self.server.config.update(APP_ENV="local", LOCAL_AUTH_REDIRECT_URI="http://localhost:8050")
         register_identity_routes(self.server, _Identity())
         self.client = self.server.test_client()
 
@@ -55,6 +76,32 @@ class IdentityWebTests(unittest.TestCase):
         response = self.client.get("/auth/local?next=https%3A%2F%2Fevil.example")
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers["Location"], "/flow-preview/manage-submissions")
+
+    def test_local_sign_in_canonicalizes_to_registered_loopback_host(self):
+        response = self.client.get(
+            "/auth/login?next=%2Fbasic-validation",
+            base_url="http://127.0.0.1:8050",
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.headers["Location"],
+            "http://localhost:8050/auth/login?next=%2Fbasic-validation",
+        )
+
+    def test_loopback_root_callback_completes_sign_in_in_same_browser_session(self):
+        start = self.client.get(
+            "/auth/login?next=%2Fbasic-validation",
+            base_url="http://localhost:8050",
+        )
+        self.assertEqual(start.status_code, 302)
+        self.assertEqual(start.headers["Location"], "https://login.microsoftonline.com/authorize")
+
+        callback = self.client.get(
+            "/?code=authorization-code&state=test-state",
+            base_url="http://localhost:8050",
+        )
+        self.assertEqual(callback.status_code, 302)
+        self.assertEqual(callback.headers["Location"], "/basic-validation")
 
 
 if __name__ == "__main__":

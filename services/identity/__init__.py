@@ -6,7 +6,7 @@ from .models import Principal
 from .provider import (
     EntraWebIdentityProvider,
     LocalAccountProvider,
-    LocalInteractiveIdentityProvider,
+    LocalBrowserIdentityProvider,
     MicrosoftGraphProfileClient,
 )
 from .settings import IdentitySettings
@@ -19,7 +19,7 @@ __all__ = [
     "IdentityService",
     "IdentitySettings",
     "LocalAccountProvider",
-    "LocalInteractiveIdentityProvider",
+    "LocalBrowserIdentityProvider",
     "MicrosoftGraphProfileClient",
     "Principal",
     "SignInOptions",

@@ -47,7 +47,7 @@ def build_sign_in_page(
             if options.local_development:
                 children.append(
                     html.P(
-                        "Microsoft sign-in is available for local testing, but is not recommended for routine development. It opens Microsoft sign-in and retrieves your profile from Microsoft Graph. Use the local account for routine development.",
+                        "Microsoft sign-in is available for local testing, but is not recommended for routine development. It uses your name and email from your Microsoft sign-in. Use the local account for routine development.",
                         className="govuk-body",
                     )
                 )
@@ -59,7 +59,11 @@ def build_sign_in_page(
                 )
             )
         else:
-            message = "Microsoft sign-in is not configured for this environment."
+            message = (
+                "Microsoft sign-in is not configured for local use. Use a local account or configure the service's Entra client."
+                if options.local_development
+                else "Microsoft sign-in is not configured for this environment."
+            )
             children.append(html.P(message, className="govuk-body"))
 
         if options.local_account_enabled:

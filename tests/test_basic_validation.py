@@ -13,12 +13,17 @@ from pages.basic_validation import (
     CHECK_OPTIONS,
     build_basic_validation_content,
 )
-from web.basic_validation import _form_field_errors, _input_error_field_id
+from web.basic_validation import (
+    _form_field_errors,
+    _input_error_field_id,
+    _restore_validation_display,
+)
 from application.basic_validation_reports import build_results_csv, build_results_filename
 from application.basic_validation_models import (
     BasicCheckOutcome,
     BasicValidationFinding,
     BasicValidationInputError,
+    BasicValidationPoll,
     BasicValidationRequest,
     BasicValidationResult,
 )
@@ -39,6 +44,39 @@ def _upload(workbook: Workbook) -> str:
 
 
 class BasicValidationTests(unittest.TestCase):
+    def test_reentering_page_restores_running_validation_from_job_api(self):
+        class PendingApi:
+            def poll(self, owner_id, job_id):
+                self.request = (owner_id, job_id)
+                return BasicValidationPoll(complete=False)
+
+        api = PendingApi()
+        restored = _restore_validation_display(api, "browser:alice", {"job_id": "job-1"})
+
+        self.assertEqual(api.request, ("browser:alice", "job-1"))
+        self.assertEqual(restored[:4], (False, None, "Checking your workbooks", False))
+        self.assertIsNotNone(restored[4])
+        self.assertIsNone(restored[5])
+        self.assertTrue(restored[6])
+
+    def test_reentering_page_restores_completed_result_from_job_api(self):
+        result = BasicValidationResult(
+            status="passed", candidate_filename="final.xlsx", template_filename="template.xlsx",
+            selected_count=1, error_count=0, warning_count=0, complete=True,
+            outcomes=(), events=(), fill_colour_count=0,
+        )
+
+        class CompleteApi:
+            def poll(self, owner_id, job_id):
+                return BasicValidationPoll(complete=True, result=result)
+
+        restored = _restore_validation_display(CompleteApi(), "browser:alice", {"job_id": "job-1"})
+
+        self.assertEqual(restored[:4], (False, "100", "Validation complete", True))
+        self.assertIsNone(restored[4])
+        self.assertEqual(restored[5], result.to_dict())
+        self.assertFalse(restored[6])
+
     def test_client_reported_upload_type_error_is_not_rendered_twice(self):
         errors = (
             BasicValidationInputError(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import wraps
 from typing import Any, Callable, TypeVar
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 from flask import Blueprint, current_app, redirect, request, session
@@ -79,11 +79,54 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
 
     blueprint = Blueprint("identity", __name__)
 
+    def complete_callback():
+        flow = session.pop("entra_auth_flow", None)
+        next_path = safe_local_path(session.pop("auth_next_path", None), "/")
+        if not isinstance(flow, dict):
+            session.clear()
+            return redirect("/auth?error=expired")
+        try:
+            principal = identity.complete_sign_in(flow, request.args.to_dict(flat=True))
+        except AuthenticationError:
+            session.clear()
+            current_app.logger.info("Microsoft sign-in did not complete successfully")
+            return redirect("/auth?error=signin")
+        except Exception as exc:
+            session.clear()
+            current_app.logger.warning("Microsoft sign-in callback failed (%s)", type(exc).__name__)
+            return redirect("/auth?error=signin")
+
+        _store_principal(principal)
+        return redirect(next_path)
+
+    @blueprint.before_app_request
+    def local_root_callback():
+        callback_uri = urlsplit(current_app.config.get("LOCAL_AUTH_REDIRECT_URI", ""))
+        is_local_root_callback = (
+            current_app.config.get("APP_ENV") == "local"
+            and callback_uri.hostname == "localhost"
+            and callback_uri.path in {"", "/"}
+            and request.path == "/"
+            and ("code" in request.args or "error" in request.args)
+        )
+        if is_local_root_callback:
+            return complete_callback()
+        return None
+
     @blueprint.get("/auth/login")
     def login():
         next_path = safe_local_path(request.args.get("next"), "/")
         if current_principal():
             return redirect(next_path)
+        callback_uri = urlsplit(current_app.config.get("LOCAL_AUTH_REDIRECT_URI", ""))
+        if (
+            current_app.config.get("APP_ENV") == "local"
+            and callback_uri.hostname == "localhost"
+            and request.host.casefold() != callback_uri.netloc.casefold()
+        ):
+            return redirect(
+                f"{callback_uri.scheme}://{callback_uri.netloc}/auth/login?next={quote(next_path, safe='')}"
+            )
         try:
             result = identity.begin_sign_in()
         except AuthenticationError:
@@ -104,25 +147,7 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
 
     @blueprint.get("/auth/callback")
     def callback():
-        flow = session.pop("entra_auth_flow", None)
-        next_path = safe_local_path(session.pop("auth_next_path", None), "/")
-        if not isinstance(flow, dict):
-            session.clear()
-            return redirect("/auth?error=expired")
-        try:
-            principal = identity.complete_sign_in(flow, request.args.to_dict(flat=True))
-        except AuthenticationError:
-            session.clear()
-            current_app.logger.info("Microsoft sign-in did not complete successfully")
-            return redirect("/auth?error=signin")
-        except Exception as exc:
-            session.clear()
-            current_app.logger.warning("Microsoft sign-in callback failed (%s)", type(exc).__name__)
-            return redirect("/auth?error=signin")
-
-        # Replace pre-authentication data with the verified principal.
-        _store_principal(principal)
-        return redirect(next_path)
+        return complete_callback()
 
     @blueprint.get("/auth/local")
     def local_admin_login():

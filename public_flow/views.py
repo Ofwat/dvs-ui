@@ -115,11 +115,11 @@ def _result_page(context: FlowContext, validation_result: dict[str, Any] | None)
         )
     if status == "passed":
         action_items.append(
-            dcc.Link("Start another submission", href=PUBLIC_FLOW_ENTRY_PATH, className="govuk-link")
+            build_secondary_button("Start another submission", element_id="reset-public-flow")
         )
     elif status == "failed":
         action_items.append(
-            dcc.Link("Start another submission", href=PUBLIC_FLOW_ENTRY_PATH, className="govuk-link")
+            build_secondary_button("Start another submission", element_id="reset-public-flow")
         )
 
     children = [
@@ -325,10 +325,9 @@ def build_public_flow_page(
                 html.P("Contact the person who asked you to submit this workbook if you think you should still be able to submit it.", className="govuk-body"),
                 build_action_group(
                     [
-                        dcc.Link(
+                        build_secondary_button(
                             "Enter another submission ID",
-                            href=PUBLIC_FLOW_ENTRY_PATH,
-                            className="govuk-link",
+                            element_id="reset-public-flow",
                         )
                     ]
                 ),
