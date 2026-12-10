@@ -351,9 +351,11 @@ def build_public_flow_page(
                             "Download template",
                             f"/submission-files/{submission.submission_id}/template",
                             filename=submission.template_filename,
+                            secondary=True,
                         ),
                         build_primary_button("Continue to upload", element_id="continue-public-upload"),
-                    ]
+                    ],
+                    stacked=True,
                 ),
             ]
         )

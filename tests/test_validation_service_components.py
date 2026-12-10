@@ -65,6 +65,19 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(button.download, "template.xlsx")
         self.assertEqual(button.role, "button")
 
+    def test_secondary_download_button_uses_the_official_secondary_treatment(self):
+        button = build_download_button(
+            "Download template", "/template.xlsx", filename="template.xlsx", secondary=True
+        )
+
+        self.assertEqual(button.className, "govuk-button govuk-button--secondary")
+
+    def test_stacked_action_group_uses_the_official_button_group(self):
+        group = build_action_group([build_secondary_button("Download template"), build_primary_button("Continue")], stacked=True)
+
+        self.assertEqual(group.className, "govuk-button-group")
+        self.assertEqual([item.children for item in group.children], ["Download template", "Continue"])
+
     def test_validation_results_own_shared_result_markup(self):
         component = build_validation_results(
             "Validation complete",

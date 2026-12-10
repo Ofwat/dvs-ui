@@ -401,7 +401,7 @@ class PublicFlowTests(unittest.TestCase):
         template_link = action_group.children[0]
 
         self.assertEqual(template_link.to_plotly_json()["type"], "A")
-        self.assertEqual(template_link.className, "govuk-button")
+        self.assertEqual(template_link.className, "govuk-button govuk-button--secondary")
         self.assertEqual(template_link.role, "button")
         self.assertEqual(template_link.download, "AFW_QD_template.xlsx")
         self.assertEqual(
@@ -409,6 +409,7 @@ class PublicFlowTests(unittest.TestCase):
             "/submission-files/aaaa-bbbb-cccc-1234/template",
         )
         self.assertEqual(action_group.children[1].children, "Continue to upload")
+        self.assertEqual(action_group.className, "govuk-button-group")
 
     def test_checking_workbook_has_back_link_to_upload(self):
         context = FlowContext(

@@ -63,10 +63,11 @@ def build_page_grid(children):
     )
 
 
-def build_action_group(children, *, element_id: str | None = None):
+def build_action_group(children, *, element_id: str | None = None, stacked: bool = False):
     """Lay out page actions consistently, wrapping them on narrow screens."""
     props = {"id": element_id} if element_id else {}
-    return html.Div(children, className="app-action-group", **props)
+    class_name = "govuk-button-group" if stacked else "app-action-group"
+    return html.Div(children, className=class_name, **props)
 
 
 def build_text_input(
@@ -424,13 +425,13 @@ def build_template_download_link(filename: str, href: str):
     )
 
 
-def build_download_button(label: str, href: str, *, filename: str):
+def build_download_button(label: str, href: str, *, filename: str, secondary: bool = False):
     """Render a GOV.UK button-style link for an immediate file download."""
     return html.A(
         label,
         href=href,
         download=filename,
-        className="govuk-button",
+        className="govuk-button govuk-button--secondary" if secondary else "govuk-button",
         role="button",
         **{"data-module": "govuk-button"},
     )

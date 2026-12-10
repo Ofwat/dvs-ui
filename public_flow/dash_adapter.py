@@ -8,12 +8,22 @@ from flask import abort, send_file
 from io import BytesIO
 
 from application.basic_validation_reports import build_results_csv, build_results_filename
+from application.basic_validation_models import BasicValidationResult
 from components.validation_service import build_error_summary
 from .application import ManagedPublicFlow
 from .navigation import is_back_navigation, path_for_context
 from .state_machine import FlowContext, FlowState, TransitionEvent, transition
 from .views import PUBLIC_FLOW_ENTRY_PATH, PUBLIC_FLOW_PATH, PUBLIC_FLOW_START_PATH
 from services.identity.web import authenticated_action, current_principal
+
+
+def build_public_results_download(result: BasicValidationResult):
+    """Build a Dash download payload from the typed validation result."""
+    return dcc.send_string(
+        build_results_csv(result),
+        filename=build_results_filename(result.candidate_filename),
+        type="text/csv",
+    )
 
 
 def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provider):
@@ -186,12 +196,9 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if not n_clicks or not context.validation_job_id:
             raise PreventUpdate
         result = flow.get_validation_result(owner_id_provider(), context.validation_job_id)
-        if not result or result.get("status") == "service_error":
+        if result is None:
             raise PreventUpdate
-        return dcc.send_string(
-            build_results_csv(result),
-            filename=build_results_filename(context.workbook_filename),
-        )
+        return build_public_results_download(result)
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
