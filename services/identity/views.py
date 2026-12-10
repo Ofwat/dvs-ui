@@ -4,6 +4,8 @@ from urllib.parse import quote
 
 from dash import dcc, html
 
+from components.validation_service import build_page_grid
+
 from .application import SignInOptions
 from .models import Principal
 
@@ -82,4 +84,4 @@ def build_sign_in_page(
                 ]
             )
 
-    return html.Div(children, className="govuk-grid-row")
+    return build_page_grid(children)

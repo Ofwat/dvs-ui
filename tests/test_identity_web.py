@@ -59,12 +59,14 @@ class IdentityWebTests(unittest.TestCase):
         self.client = self.server.test_client()
 
     def test_local_sign_in_link_preserves_basic_validation_next_path(self):
-        page = str(
-            build_sign_in_page(
-                _Identity().sign_in_options(),
-                next_path="/basic-validation",
-            )
+        component = build_sign_in_page(
+            _Identity().sign_in_options(),
+            next_path="/basic-validation",
         )
+        page = str(component)
+
+        self.assertEqual(component.className, "govuk-grid-row")
+        self.assertEqual(component.children.className, "govuk-grid-column-full")
         self.assertIn("/auth/local?next=%2Fbasic-validation", page)
 
     def test_local_account_redirects_to_requested_safe_path(self):
