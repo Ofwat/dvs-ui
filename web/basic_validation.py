@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from functools import wraps
+from urllib.parse import unquote
 
-from dash import Input, Output, State, dcc, no_update
+from dash import Input, Output, State, ctx, dcc, no_update
 from dash.exceptions import PreventUpdate
 from flask import current_app
 
@@ -20,9 +21,13 @@ from components.validation_service import (
     build_error_summary,
     build_feedback_message,
     build_progress_cancel_action,
-    build_validation_results,
 )
-from pages.basic_validation import CHECK_OPTIONS, build_basic_validation_form
+from pages.basic_validation import (
+    CHECK_OPTIONS,
+    build_basic_validation_detail,
+    build_basic_validation_form,
+    build_basic_validation_summary,
+)
 from services.identity.web import current_principal
 
 
@@ -78,7 +83,7 @@ def _restore_validation_display(validation_api, owner_id, job):
         poll_result = validation_api.poll(owner_id, job["job_id"])
     except Exception:
         return (
-            False, "100", "Validation complete", True, None,
+            True, None, "", True, None,
             {
                 "status": "service_error",
                 "message": "We could not restore this validation. Upload your workbooks again and try again.",
@@ -95,7 +100,41 @@ def _restore_validation_display(validation_api, owner_id, job):
         if poll_result.result is not None
         else poll_result.error.to_dict()
     )
-    return False, "100", "Validation complete", True, None, result, False
+    return True, None, "", True, None, result, False
+
+
+def _result_view_for_fragment(result: dict | None, fragment: str | None):
+    """Choose the summary by default and a check detail only for its explicit fragment."""
+    if not result:
+        return None
+    if result.get("status") == "cancelled":
+        return build_feedback_message(
+            "Validation cancelled",
+            result.get("message") or "Validation was cancelled. Upload your workbook again to start a new validation.",
+            inset=True,
+        )
+    if result["status"] == "service_error":
+        return build_feedback_message(
+            "Validation could not be completed",
+            result["message"],
+            inset=True,
+        )
+
+    detail_prefix = "#basic-validation-detail-"
+    if fragment and fragment.startswith(detail_prefix):
+        rule_code = unquote(fragment.removeprefix(detail_prefix))
+        has_event = any(event.get("rule_code") == rule_code for event in result.get("events", []))
+        if has_event:
+            return build_basic_validation_detail(rule_code, result)
+    return build_basic_validation_summary(result)
+
+
+def _should_preserve_result_view(triggered_properties, fragment: str | None) -> bool:
+    """Keep a detail view mounted when only an in-page anchor such as pagination changes."""
+    is_hash_only_navigation = set(triggered_properties) == {"url.hash"}
+    is_results_navigation = fragment == "#basic-validation-results"
+    is_detail_navigation = bool(fragment and fragment.startswith("#basic-validation-detail-"))
+    return is_hash_only_navigation and not is_results_navigation and not is_detail_navigation
 
 
 def register_basic_validation_callbacks(
@@ -282,7 +321,7 @@ def register_basic_validation_callbacks(
         if not job:
             return no_update, True, None, "", True, None, no_update, False, no_update, no_update, no_update, no_update, no_update, no_update, no_update
         if "job_id" not in job:
-            return no_update, False, "100", "Validation complete", True, None, job, False, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+            return no_update, True, None, "", True, None, job, False, no_update, no_update, no_update, no_update, no_update, no_update, no_update
         poll_result = validation_api.poll(owner_scope(), job["job_id"])
         if poll_result.complete:
             result = (
@@ -292,7 +331,7 @@ def register_basic_validation_callbacks(
             )
             return (
                 None if result.get("status") == "service_error" else no_update,
-                False, "100", "Validation complete", True, None, result, False,
+                True, None, "", True, None, result, False,
                 None, None, None, None,
                 no_update,
                 _next_reset_count(final_reset_count),
@@ -395,74 +434,22 @@ def register_basic_validation_callbacks(
     @app.callback(
         Output("basic-validation-results", "children", allow_duplicate=True),
         Input("basic-validation-result-store", "data"),
+        Input("url", "hash"),
         prevent_initial_call=True,
     )
     @require_local_authenticated_user
-    def render_results(result: dict | None):
-        if not result:
-            return None
-        if result.get("status") == "cancelled":
-            return build_feedback_message(
-                "Validation cancelled",
-                result.get("message") or "Upload your workbook again to start a new validation.",
-                inset=True,
-            )
-        if result["status"] == "service_error":
-            return build_feedback_message(
-                "Validation could not be completed",
-                result["message"],
-                inset=True,
-            )
+    def render_results(result: dict | None, fragment: str | None):
+        if _should_preserve_result_view(ctx.triggered_prop_ids, fragment):
+            raise PreventUpdate
+        return _result_view_for_fragment(result, fragment)
 
-        status = result["status"]
-        if status == "passed":
-            title = "Validation complete"
-            message = "No issues were found in the selected checks."
-        elif status == "failed":
-            title = "Your workbook needs changes"
-            message = (
-                f"{result['error_count']} issues found. Review the results, "
-                "correct the workbook and upload it again."
-            )
-        else:
-            title = "Validation finished with checks not run"
-            message = "Review the check statuses and reasons below before you rely on this result."
-
-        outcome_rows = []
-        for outcome in result["outcomes"]:
-            status_text = {
-                "passed": "Passed",
-                "issues": "Issues found",
-                "warning": "Passed with warnings",
-                "not_run": "Not run",
-            }[outcome["status"]]
-            outcome_rows.append(
-                [outcome["label"], status_text, str(outcome["issue_count"]), str(outcome["processed_count"])]
-            )
-
-        finding_rows = [
-            [
-                event.get("rule_label", event["rule_code"]),
-                event["sheet_name"] or "",
-                event["cell_reference"] or "",
-                event["description"],
-            ]
-            for event in result["events"]
-            if event["type"] in {"error", "warning"}
-        ]
-        not_run_events = [event for event in result["events"] if event["type"] == "not_run"]
-        not_run_items = [
-            f"{event.get('rule_label', event['rule_code'])}: {event['description']}"
-            for event in not_run_events
-        ]
-        return build_validation_results(
-            title,
-            message,
-            result["candidate_filename"],
-            outcome_rows,
-            finding_rows,
-            not_run_items,
-            download_button_id="basic-validation-download-button",
-            section_id="basic-validation-results-section",
-            heading_id="basic-validation-results-heading",
-        )
+    @app.callback(
+        Output("url", "hash", allow_duplicate=True),
+        Input("basic-validation-start", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    @require_local_authenticated_user
+    def reset_result_detail_on_new_validation(n_clicks: int | None):
+        if not n_clicks:
+            raise PreventUpdate
+        return "#basic-validation-results"

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from collections.abc import Sequence
-from dash import dcc, html
+from math import ceil
+
+from dash import ALL, MATCH, Input, Output, State, ctx, dcc, html
+from dash.exceptions import PreventUpdate
 import dash_svg as svg
 
 from .choices import build_govuk_choice_markup
@@ -12,6 +16,14 @@ from .footer import build_footer
 def _described_by(*ids: str | None) -> str | None:
     value = " ".join(item for item in ids if item)
     return value or None
+
+
+def has_positive_click_count(click_counts: Sequence[object] | None) -> bool:
+    """Return whether a Dash click-count input contains a positive count."""
+    return any(
+        isinstance(count, (int, float)) and count > 0
+        for count in (click_counts or ())
+    )
 
 
 def _accepted_extension_hint(accept: str, hint: str | None) -> str | None:
@@ -64,7 +76,15 @@ def build_page_grid(children):
     )
 
 
-def _build_pagination_direction(label: str, href: str, direction: str, label_text: str | None = None):
+def _build_pagination_direction(
+    label: str,
+    href: str,
+    direction: str,
+    label_text: str | None = None,
+    *,
+    component_id: str | None = None,
+    target_page: int | None = None,
+):
     is_previous = direction == "prev"
     title = html.Span(
         [label, html.Span(" page", className="govuk-visually-hidden")],
@@ -95,12 +115,24 @@ def _build_pagination_direction(label: str, href: str, direction: str, label_tex
                 html.Span(label_text, className="govuk-pagination__link-label"),
             ]
         )
+    anchor_props = {"href": href}
+    if component_id and target_page is not None:
+        anchor_props.update(
+            {
+                "id": {
+                    "type": "shared-pagination-link",
+                    "index": component_id,
+                    "page": target_page,
+                },
+                "n_clicks": 0,
+            }
+        )
     return html.Div(
         html.A(
             link_children,
-            href=href,
+            **anchor_props,
             rel=direction,
-            className="govuk-link govuk-pagination__link",
+            className="govuk-link govuk-pagination__link app-preserve-scroll-link",
         ),
         className=f"govuk-pagination__{direction}",
     )
@@ -112,6 +144,7 @@ def build_pagination(
     previous: dict | None = None,
     next: dict | None = None,
     aria_label: str = "Pagination",
+    component_id: str | None = None,
 ):
     """Build the GOV.UK numbered pagination component for lists of similar items."""
     numbered_items = [item for item in items if not item.get("ellipsis")]
@@ -128,6 +161,8 @@ def build_pagination(
                 previous["href"],
                 "prev",
                 previous.get("label_text"),
+                component_id=component_id,
+                target_page=previous.get("page"),
             )
         )
 
@@ -143,6 +178,17 @@ def build_pagination(
         is_current = bool(item.get("current"))
         item_class = "govuk-pagination__item"
         link_props = {"href": item["href"]}
+        if component_id and not is_current:
+            link_props.update(
+                {
+                    "id": {
+                        "type": "shared-pagination-link",
+                        "index": component_id,
+                        "page": number,
+                    },
+                    "n_clicks": 0,
+                }
+            )
         if is_current:
             item_class += " govuk-pagination__item--current"
             link_props["aria-current"] = "page"
@@ -150,7 +196,7 @@ def build_pagination(
             html.Li(
                 html.A(
                     str(number),
-                    className="govuk-link govuk-pagination__link",
+                    className="govuk-link govuk-pagination__link app-preserve-scroll-link",
                     **{"aria-label": f"Page {number}", **link_props},
                 ),
                 className=item_class,
@@ -166,9 +212,127 @@ def build_pagination(
                 next["href"],
                 "next",
                 next.get("label_text"),
+                component_id=component_id,
+                target_page=next.get("page"),
             )
         )
     return html.Nav(children, className="govuk-pagination", **{"aria-label": aria_label})
+
+
+def build_paginated_data_table(
+    headers: list[str],
+    rows: list[list[str]],
+    *,
+    caption: str,
+    component_id: str,
+    page_size: int = 20,
+    first_column_is_row_header: bool = False,
+):
+    """Build a shared data table that adds GOV.UK pagination above its row limit."""
+    if page_size < 1:
+        raise ValueError("page_size must be a positive integer")
+    if len(rows) <= page_size:
+        return build_data_table(
+            headers,
+            rows,
+            caption=caption,
+            first_column_is_row_header=first_column_is_row_header,
+        )
+
+    state = {
+        "headers": headers,
+        "rows": rows,
+        "caption": caption,
+        "page_size": page_size,
+        "page": 1,
+        "first_column_is_row_header": first_column_is_row_header,
+    }
+    state_id = {"type": "shared-paginated-table-state", "index": component_id}
+    table_id = {"type": "shared-paginated-table-content", "index": component_id}
+    pagination_id = {"type": "shared-paginated-table-navigation", "index": component_id}
+    _, table, pagination = render_paginated_table_page(state, 1, component_id)
+    return html.Div(
+        [
+            dcc.Store(id=state_id, data=state, storage_type="memory"),
+            html.Div(table, id=table_id),
+            html.Div(pagination, id=pagination_id),
+        ],
+        id=component_id,
+    )
+
+
+def render_paginated_table_page(state: dict, requested_page: int, component_id: str):
+    """Return a bounded table page and its GOV.UK navigation from serializable state."""
+    rows = state["rows"]
+    page_size = state["page_size"]
+    page_count = max(1, ceil(len(rows) / page_size))
+    page = max(1, min(int(requested_page), page_count))
+    start = (page - 1) * page_size
+    table = build_data_table(
+        state["headers"],
+        rows[start : start + page_size],
+        caption=state["caption"],
+        first_column_is_row_header=state["first_column_is_row_header"],
+    )
+    pagination = build_pagination(
+        _pagination_items(page, page_count, href=f"#{component_id}"),
+        previous={"href": f"#{component_id}", "page": page - 1} if page > 1 else None,
+        next={"href": f"#{component_id}", "page": page + 1} if page < page_count else None,
+        component_id=component_id,
+    )
+    return {**state, "page": page}, table, pagination
+
+
+def _pagination_items(current_page: int, page_count: int, *, href: str = "#"):
+    if page_count <= 7:
+        numbers = list(range(1, page_count + 1))
+    elif current_page <= 4:
+        numbers = [1, 2, 3, 4, 5, None, page_count]
+    elif current_page >= page_count - 3:
+        numbers = [1, None, *range(page_count - 4, page_count + 1)]
+    else:
+        numbers = [1, None, current_page - 1, current_page, current_page + 1, None, page_count]
+    return [
+        {"ellipsis": True}
+        if number is None
+        else {
+            "number": number,
+            "href": href,
+            "current": number == current_page,
+        }
+        for number in numbers
+    ]
+
+
+def register_pagination_callbacks(app) -> None:
+    """Register shared page navigation for every paginated table in the app."""
+
+    @app.callback(
+        Output({"type": "shared-paginated-table-content", "index": MATCH}, "children"),
+        Output({"type": "shared-paginated-table-navigation", "index": MATCH}, "children"),
+        Output({"type": "shared-paginated-table-state", "index": MATCH}, "data"),
+        Input({"type": "shared-pagination-link", "index": MATCH, "page": ALL}, "n_clicks"),
+        State({"type": "shared-paginated-table-state", "index": MATCH}, "data"),
+        prevent_initial_call=True,
+    )
+    def change_paginated_table_page(_clicks, state):
+        triggered_id = ctx.triggered_id
+        if (
+            not isinstance(triggered_id, dict)
+            or not state
+            or not has_positive_click_count(_clicks)
+        ):
+            raise PreventUpdate
+        try:
+            requested_page = int(triggered_id["page"])
+        except (KeyError, TypeError, ValueError):
+            raise PreventUpdate from None
+        updated_state, table, pagination = render_paginated_table_page(
+            state,
+            requested_page,
+            triggered_id["index"],
+        )
+        return table, pagination, updated_state
 
 
 def build_action_group(children, *, element_id: str | None = None, stacked: bool = False):
@@ -580,10 +744,17 @@ def build_warning_button(label: str, *, element_id: str | None = None, type: str
     )
 
 
-def build_back_link(label: str = "Back", href: str = "#", *, element_id: str | None = None):
+def build_back_link(
+    label: str = "Back",
+    href: str = "#",
+    *,
+    element_id: str | None = None,
+    preserve_scroll: bool = False,
+):
     """Render an in-app back link without reloading session-scoped page state."""
     props = {"id": element_id} if element_id else {}
-    return dcc.Link(label, href=href, className="govuk-back-link", **props)
+    class_name = "govuk-back-link app-preserve-scroll-link" if preserve_scroll else "govuk-back-link"
+    return dcc.Link(label, href=href, className=class_name, **props)
 
 
 def build_status_tag(label: str, *, status: str):
@@ -728,59 +899,81 @@ def build_validation_results(
     message: str,
     workbook_filename: str,
     outcome_rows: list[list[object]],
-    finding_rows: list[list[object]],
-    not_run_items: list[str],
     *,
     download_button_id: str,
     section_id: str,
     heading_id: str,
+    status_table=None,
 ):
     """Render workbook validation outcomes with shared GOV.UK presentation."""
     children = [
-        build_feedback_message(title, message),
+        build_notification_banner(
+            title,
+            message,
+            kind="success" if title == "Validation complete" else "failure",
+        ),
         html.H2(
             f"Results for {workbook_filename}",
             id=heading_id,
             className="govuk-heading-l",
         ),
-        build_action_group(
-            [build_primary_button("Download results (CSV)", element_id=download_button_id)]
-        ),
-        build_data_table(
-            ["Check", "Status", "Issues", "Cells checked"],
+        html.H2("Check status", className="govuk-heading-m"),
+        status_table
+        if status_table is not None
+        else build_data_table(
+            ["Check", "Status", "Issues", "Items checked"],
             outcome_rows,
             caption="Validation check results",
             first_column_is_row_header=True,
         ),
+        build_action_group(
+            [build_primary_button("Download results (CSV)", element_id=download_button_id)]
+        ),
     ]
-    if finding_rows:
-        children.extend(
-            [
-                html.H3("Issues found", className="govuk-heading-m"),
-                build_data_table(
-                    ["Check", "Sheet", "Cell", "Details"],
-                    finding_rows,
-                    caption="Validation issues",
-                    first_column_is_row_header=True,
-                ),
-            ]
-        )
-    else:
-        children.append(html.P("No validation issues were reported.", className="govuk-body"))
-    if not_run_items:
-        children.extend(
-            [
-                html.H3("Checks not run", className="govuk-heading-m"),
-                html.Ul(
-                    [html.Li(item) for item in not_run_items],
-                    className="govuk-list",
-                ),
-            ]
-        )
     return html.Section(
         children,
         id=section_id,
         **{"aria-labelledby": heading_id},
+    )
+
+
+def build_validation_check_status_table(
+    outcomes: Sequence[Mapping],
+    events: Sequence[Mapping],
+    *,
+    link_for_rule: Callable[[str, str], object] | None = None,
+    caption: str = "Validation check results",
+):
+    """Render one shared status row per check, linking checks that have details."""
+    rules_with_details = {event.get("rule_code") for event in events}
+    status_labels = {
+        "passed": "Passed",
+        "issues": "Issues found",
+        "warning": "Passed with warnings",
+        "not_run": "Not run",
+    }
+    rows = []
+    for outcome in outcomes:
+        rule_code = outcome["rule_code"]
+        label = outcome["label"]
+        check = (
+            link_for_rule(rule_code, label)
+            if link_for_rule is not None and rule_code in rules_with_details
+            else label
+        )
+        rows.append(
+            [
+                check,
+                status_labels.get(outcome.get("status"), "Not run"),
+                str(outcome.get("issue_count", 0)),
+                str(outcome.get("processed_count", 0)),
+            ]
+        )
+    return build_data_table(
+        ["Check", "Status", "Issues", "Items checked"],
+        rows,
+        caption=caption,
+        first_column_is_row_header=True,
     )
 
 

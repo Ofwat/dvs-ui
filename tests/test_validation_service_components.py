@@ -4,7 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from dash import dcc
+from dash import dcc, html
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
@@ -19,6 +19,7 @@ from components.validation_service import (
     build_destructive_link,
     build_notification_banner,
     build_pagination,
+    build_paginated_data_table,
     build_page_heading,
     build_page_section,
     build_primary_button,
@@ -27,11 +28,14 @@ from components.validation_service import (
     build_download_button,
     build_progress_indicator,
     build_progress_region,
+    render_paginated_table_page,
     build_select,
     build_service_footer,
     build_text_input,
     build_textarea,
     build_validation_results,
+    build_validation_check_status_table,
+    has_positive_click_count,
     build_warning_button,
     build_warning_text,
 )
@@ -42,6 +46,12 @@ from components.component_preview import (
 
 
 class ValidationServiceComponentTests(unittest.TestCase):
+    def test_dynamic_pattern_callbacks_ignore_inserted_zero_click_values(self):
+        self.assertFalse(has_positive_click_count([0, 0, 0]))
+        self.assertFalse(has_positive_click_count([None, 0]))
+        self.assertTrue(has_positive_click_count([0, 1, 0]))
+        self.assertTrue(has_positive_click_count([1]))
+
     def test_pagination_uses_govuk_semantics_and_marks_current_page(self):
         pagination = build_pagination(
             [
@@ -69,6 +79,7 @@ class ValidationServiceComponentTests(unittest.TestCase):
             page_list.children[1].className,
             "govuk-pagination__item govuk-pagination__item--ellipsis",
         )
+        self.assertIn("app-preserve-scroll-link", str(pagination))
 
     def test_pagination_hides_previous_and_next_when_not_provided(self):
         pagination = build_pagination(
@@ -94,6 +105,15 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(back_link.to_plotly_json()["type"], "Link")
         self.assertEqual(back_link.href, "/public-flow/needs-changes")
         self.assertEqual(back_link.className, "govuk-back-link")
+
+    def test_result_back_link_can_preserve_scroll_through_shared_behavior(self):
+        back_link = build_back_link(
+            "Back to validation results",
+            href="/public-flow/success",
+            preserve_scroll=True,
+        )
+
+        self.assertEqual(back_link.className, "govuk-back-link app-preserve-scroll-link")
 
     def test_secondary_button_uses_the_official_design_system_variant(self):
         button = build_secondary_button("Download results", element_id="download-results")
@@ -131,8 +151,6 @@ class ValidationServiceComponentTests(unittest.TestCase):
             "No issues were found in the selected checks.",
             "final.xlsx",
             [["Formula difference", "Passed", "0", "12"]],
-            [["Formula error", "Data", "A1", "Invalid formula"]],
-            ["Unexpected formula: No input cells were found."],
             download_button_id="download-results",
             section_id="validation-results",
             heading_id="validation-results-heading",
@@ -155,8 +173,74 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(getattr(component, "aria-labelledby"), "validation-results-heading")
         self.assertIsNotNone(find_by_id(component, "validation-results-heading"))
         self.assertIsNotNone(find_by_id(component, "download-results"))
-        self.assertIn("Validation issues", str(component.children))
-        self.assertIn("Checks not run", str(component.children))
+        self.assertIn("Check status", str(component.children))
+        self.assertIn("Items checked", str(component.children))
+        self.assertNotIn("Invalid formula", str(component.children))
+
+    def test_check_status_table_has_one_row_per_check_and_links_only_checks_with_details(self):
+        outcomes = [
+            {"rule_code": "formula_difference", "label": "Formula difference", "status": "issues", "issue_count": 2, "processed_count": 10},
+            {"rule_code": "sheet_structure", "label": "Structure difference", "status": "passed", "issue_count": 0, "processed_count": 4},
+            {"rule_code": "formula_error", "label": "Formula error", "status": "passed", "issue_count": 0, "processed_count": 8},
+            {"rule_code": "unexpected_formula", "label": "Unexpected formula", "status": "not_run", "issue_count": 0, "processed_count": 0},
+        ]
+        events = [
+            {"rule_code": "formula_difference", "type": "error"},
+            {"rule_code": "unexpected_formula", "type": "not_run"},
+        ]
+        table = build_validation_check_status_table(
+            outcomes,
+            events,
+            link_for_rule=lambda rule_code, label: html.A(label, href=f"/{rule_code}"),
+        )
+        rows = table.children.children[2].children
+
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[0].children[0].children.children, "Formula difference")
+        self.assertEqual(rows[1].children[0].children, "Structure difference")
+        self.assertEqual(rows[2].children[0].children, "Formula error")
+        self.assertEqual(rows[3].children[0].children.children, "Unexpected formula")
+        self.assertEqual(rows[0].children[1].children, "Issues found")
+        self.assertEqual(rows[3].children[1].children, "Not run")
+
+    def test_paginated_table_shows_only_the_requested_page_of_rows(self):
+        rows = [[f"Data", f"A{index}", "Formula changed."] for index in range(1, 26)]
+        component = build_paginated_data_table(
+            ["Sheet", "Cell", "Explanation"],
+            rows,
+            caption="Formula difference findings",
+            component_id="formula-findings",
+            page_size=20,
+        )
+        state = component.children[0].data
+
+        self.assertEqual(len(component.children[1].children.children.children[2].children), 20)
+        self.assertEqual(component.children[2].children.className, "govuk-pagination")
+        _, _, first_page_navigation = render_paginated_table_page(state, 1, "formula-findings")
+        self.assertEqual(first_page_navigation.children[0].children[1].children.href, "#formula-findings")
+
+        page_two_state, page_two_table, page_two_navigation = render_paginated_table_page(
+            state, 2, "formula-findings"
+        )
+        self.assertEqual(page_two_state["page"], 2)
+        self.assertEqual(len(page_two_table.children.children[2].children), 5)
+        self.assertIsNotNone(page_two_navigation)
+
+    def test_paginated_table_clamps_page_numbers_to_available_rows(self):
+        state = {
+            "headers": ["Sheet", "Cell"],
+            "rows": [["Data", f"A{index}"] for index in range(1, 26)],
+            "caption": "Findings",
+            "page_size": 20,
+            "page": 1,
+            "first_column_is_row_header": False,
+        }
+
+        last_page, table, navigation = render_paginated_table_page(state, 99, "findings")
+
+        self.assertEqual(last_page["page"], 2)
+        self.assertEqual(len(table.children.children[2].children), 5)
+        self.assertIsNotNone(navigation)
 
     def test_page_heading_supports_intro_and_step_guidance(self):
         component = build_page_heading(

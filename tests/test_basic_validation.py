@@ -12,11 +12,15 @@ from openpyxl.styles import PatternFill
 from pages.basic_validation import (
     CHECK_OPTIONS,
     build_basic_validation_content,
+    build_basic_validation_detail,
+    build_basic_validation_summary,
 )
 from web.basic_validation import (
     _form_field_errors,
     _input_error_field_id,
+    _result_view_for_fragment,
     _restore_validation_display,
+    _should_preserve_result_view,
 )
 from application.basic_validation_reports import build_results_csv, build_results_filename
 from application.basic_validation_models import (
@@ -44,6 +48,134 @@ def _upload(workbook: Workbook) -> str:
 
 
 class BasicValidationTests(unittest.TestCase):
+    def test_completed_result_defaults_to_summary_and_opens_detail_only_by_fragment(self):
+        result = BasicValidationResult(
+            status="failed",
+            candidate_filename="final.xlsx",
+            template_filename="template.xlsx",
+            selected_count=1,
+            error_count=1,
+            warning_count=0,
+            complete=True,
+            outcomes=(BasicCheckOutcome("formula_difference", "Formula difference", "issues", 1, 1),),
+            events=(BasicValidationFinding(
+                "error", "formula_difference", "Formula difference", "Data", "A1",
+                "Formula changed", "=1+1", "=1+2",
+            ),),
+            fill_colour_count=0,
+        ).to_dict()
+
+        summary = _result_view_for_fragment(result, "#basic-validation-results")
+        detail = _result_view_for_fragment(result, "#basic-validation-detail-formula_difference")
+
+        self.assertIn("Results for final.xlsx", str(summary))
+        self.assertNotIn("govuk-heading-xl", str(summary))
+        self.assertIn("govuk-heading-xl", str(detail))
+        self.assertIn("final.xlsx has 1 finding for this check.", str(detail))
+
+    def test_pagination_anchor_keeps_the_current_check_detail_mounted(self):
+        self.assertTrue(
+            _should_preserve_result_view(
+                {"url.hash": "url"},
+                "#basic-validation-formula_difference-findings",
+            )
+        )
+        self.assertFalse(
+            _should_preserve_result_view(
+                {"url.hash": "url"},
+                "#basic-validation-detail-formula_difference",
+            )
+        )
+        self.assertFalse(
+            _should_preserve_result_view({"url.hash": "url"}, "#basic-validation-results")
+        )
+
+    def test_results_summary_contains_totals_and_links_but_not_finding_rows(self):
+        result = BasicValidationResult(
+            status="failed",
+            candidate_filename="final.xlsx",
+            template_filename="template.xlsx",
+            selected_count=1,
+            error_count=1,
+            warning_count=0,
+            complete=True,
+            outcomes=(
+                BasicCheckOutcome("formula_difference", "Formula difference", "issues", 1, 25),
+            ),
+            events=(
+                BasicValidationFinding(
+                    "error", "formula_difference", "Formula difference", "Data", "A1",
+                    "Formula changed", "=SUM(A1:A2)", "=A1+A2",
+                ),
+            ),
+            fill_colour_count=0,
+        ).to_dict()
+
+        summary = build_basic_validation_summary(result)
+        markup = str(summary)
+
+        self.assertIn("1 issue found", markup)
+        self.assertIn("Check status", markup)
+        self.assertIn("Items checked", markup)
+        self.assertIn("#basic-validation-detail-formula_difference", markup)
+        self.assertNotIn("=SUM(A1:A2)", markup)
+        self.assertNotIn("Findings", markup)
+
+    def test_finding_detail_uses_managed_columns_and_paginates_long_tables(self):
+        findings = tuple(
+            BasicValidationFinding(
+                "error", "formula_difference", "Formula difference", "Data", f"A{index}",
+                "Formula changed", "=SUM(A1:A2)", "=A1+A2",
+            )
+            for index in range(1, 26)
+        )
+        result = BasicValidationResult(
+            status="failed",
+            candidate_filename="final.xlsx",
+            template_filename="template.xlsx",
+            selected_count=1,
+            error_count=len(findings),
+            warning_count=0,
+            complete=True,
+            outcomes=(
+                BasicCheckOutcome(
+                    "formula_difference", "Formula difference", "issues", len(findings), 100
+                ),
+            ),
+            events=findings,
+            fill_colour_count=0,
+        ).to_dict()
+
+        detail = build_basic_validation_detail("formula_difference", result)
+        markup = str(detail)
+
+        self.assertIn("Expected", markup)
+        self.assertIn("Found", markup)
+        self.assertIn("Explanation", markup)
+        self.assertIn("shared-paginated-table-navigation", markup)
+        self.assertIn("basic-validation-formula_difference-findings", markup)
+
+    def test_not_run_reason_names_the_affected_sheet(self):
+        result = {
+            "candidate_filename": "final.xlsx",
+            "outcomes": [{
+                "rule_code": "formula_difference", "label": "Formula difference",
+                "status": "not_run", "issue_count": 0, "processed_count": 0,
+            }],
+            "events": [{
+                "type": "not_run", "rule_code": "formula_difference",
+                "sheet_name": "Quarterly_Data",
+                "description": "Formula comparison skipped because the sheet structure differs from the reference.",
+            }],
+        }
+
+        detail = build_basic_validation_detail("formula_difference", result)
+
+        self.assertIn(
+            "Sheet Quarterly_Data: Formula comparison skipped because the sheet structure differs from the reference.",
+            str(detail),
+        )
+
     def test_reentering_page_restores_running_validation_from_job_api(self):
         class PendingApi:
             def poll(self, owner_id, job_id):
@@ -72,7 +204,7 @@ class BasicValidationTests(unittest.TestCase):
 
         restored = _restore_validation_display(CompleteApi(), "browser:alice", {"job_id": "job-1"})
 
-        self.assertEqual(restored[:4], (False, "100", "Validation complete", True))
+        self.assertEqual(restored[:4], (True, None, "", True))
         self.assertIsNone(restored[4])
         self.assertEqual(restored[5], result.to_dict())
         self.assertFalse(restored[6])

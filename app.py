@@ -38,6 +38,7 @@ from components.validation_service import (
     build_action_group,
     build_primary_button,
     build_progress_region,
+    register_pagination_callbacks,
     build_secondary_button,
     build_update_banner,
 )
@@ -181,6 +182,7 @@ register_public_flow_callbacks(app, managed_public_flow, current_session_scope)
 register_dimension_loader_callbacks(app)
 register_interim_solution_callbacks(app)
 register_component_preview_callbacks(app)
+register_pagination_callbacks(app)
 
 _desktop_restart = WindowsDesktopRestart()
 _desktop_updates = DesktopUpdateApplication(

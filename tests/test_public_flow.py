@@ -494,7 +494,8 @@ class PublicFlowTests(unittest.TestCase):
         page = build_public_flow_page("success", context, result)
         markup = str(page)
 
-        self.assertIn("Validation complete", markup)
+        self.assertIn("Validation results", markup)
+        self.assertNotIn("Validation complete", markup)
         self.assertIn("govuk-notification-banner--success", markup)
         self.assertIn("final.xlsx passed all four validation checks", markup)
         self.assertIn("Check status", markup)
@@ -539,6 +540,7 @@ class PublicFlowTests(unittest.TestCase):
                     "type": "not_run",
                     "rule_code": "formula_error",
                     "rule_label": "Formula error",
+                    "sheet_name": "Quarterly_Data",
                     "description": "No cached formula result is available.",
                 }
             ],
@@ -561,7 +563,7 @@ class PublicFlowTests(unittest.TestCase):
 
         detail_page = build_public_flow_page("results/unexpected_formula", context, result)
 
-        self.assertEqual(detail_page.children[0].className, "govuk-back-link")
+        self.assertEqual(detail_page.children[0].className, "govuk-back-link app-preserve-scroll-link")
         self.assertIn("Unexpected formula", str(detail_page))
         self.assertIn("final.xlsx has 1 finding", str(detail_page))
         self.assertIn("A formula was used where a value was expected.", str(detail_page))
@@ -571,6 +573,7 @@ class PublicFlowTests(unittest.TestCase):
         not_run_detail = build_public_flow_page("results/formula_error", context, result)
         self.assertIn("This check could not be run", str(not_run_detail))
         self.assertIn("No cached formula result is available.", str(not_run_detail))
+        self.assertIn("Sheet Quarterly_Data: No cached formula result is available.", str(not_run_detail))
 
     def test_rule_details_use_the_requested_findings_columns_and_explanations(self):
         context = FlowContext(

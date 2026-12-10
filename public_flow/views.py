@@ -5,6 +5,7 @@ from typing import Any
 from dash import dcc, html
 
 from components.summary_list import build_summary_list
+from components.validation_result_tables import format_not_run_reason, format_rule_findings
 from components.validation_service import (
     build_action_group,
     build_back_link,
@@ -18,6 +19,7 @@ from components.validation_service import (
     build_progress_region,
     build_secondary_button,
     build_text_input,
+    build_validation_check_status_table,
 )
 
 from .state_machine import FlowContext, FlowState
@@ -27,76 +29,6 @@ from .navigation import back_path_for_context
 PUBLIC_FLOW_PATH = "/public-flow"
 PUBLIC_FLOW_ENTRY_PATH = f"{PUBLIC_FLOW_PATH}/start"
 PUBLIC_FLOW_START_PATH = f"{PUBLIC_FLOW_PATH}/submission-id"
-
-
-def _finding_table(rule_code: str, findings: list[dict[str, Any]]):
-    if rule_code == "sheet_structure":
-        headers = ["Sheet", "Expected", "Found", "Explanation"]
-        rows = [
-            [
-                event.get("sheet_name") or "",
-                event.get("expected_value") or "No sheet",
-                event.get("actual_value") or "No sheet",
-                event.get("description") or "",
-            ]
-            for event in findings
-        ]
-    elif rule_code == "formula_error":
-        headers = ["Sheet", "Cell", "Error", "Explanation"]
-        rows = [
-            [
-                event.get("sheet_name") or "",
-                event.get("cell_reference") or "",
-                "No cached value" if event.get("type") == "not_run" else event.get("actual_value") or "",
-                (
-                    "Recalculate the workbook to update the formula output."
-                    if event.get("type") == "not_run"
-                    else "Cached formula returns an error."
-                ),
-            ]
-            for event in findings
-        ]
-    elif rule_code == "formula_difference":
-        headers = ["Sheet", "Cell", "Expected", "Found", "Explanation"]
-        rows = [
-            [
-                event.get("sheet_name") or "",
-                event.get("cell_reference") or "",
-                event.get("expected_value") or "",
-                event.get("actual_value") or "",
-                _with_full_stop(event.get("description") or ""),
-            ]
-            for event in findings
-        ]
-    elif rule_code == "unexpected_formula":
-        headers = ["Sheet", "Cell", "Formula found", "Explanation"]
-        rows = [
-            [
-                event.get("sheet_name") or "",
-                event.get("cell_reference") or "",
-                event.get("actual_value") or "",
-                "A formula was used where a value was expected.",
-            ]
-            for event in findings
-        ]
-    else:
-        headers = ["Sheet", "Cell", "Details", "Actual value", "Expected value"]
-        rows = [
-            [
-                event.get("sheet_name") or "",
-                event.get("cell_reference") or "",
-                event.get("description") or "",
-                event.get("actual_value") or "",
-                event.get("expected_value") or "",
-            ]
-            for event in findings
-        ]
-    return headers, rows
-
-
-def _with_full_stop(text: str) -> str:
-    text = text.strip()
-    return text if not text or text.endswith((".", "!", "?")) else f"{text}."
 
 
 def _result_page(context: FlowContext, validation_result: dict[str, Any] | None):
@@ -120,7 +52,7 @@ def _result_page(context: FlowContext, validation_result: dict[str, Any] | None)
     result = validation_result or {}
     status = result.get("status")
     if status == "passed":
-        page_title = "Validation complete"
+        page_title = "Validation results"
         banner_title = "Your workbook passed all validation checks"
         banner_message = (
             f"{context.workbook_filename} passed all four validation checks. No issues were found."
@@ -144,34 +76,15 @@ def _result_page(context: FlowContext, validation_result: dict[str, Any] | None)
         banner_message = f"Some checks could not be completed for {context.workbook_filename}. Select a check below to see details."
         banner_kind = "failure"
 
-    events_by_rule: dict[str, list[dict[str, Any]]] = {}
-    for event in result.get("events", []):
-        events_by_rule.setdefault(event["rule_code"], []).append(event)
-
-    outcome_rows = []
-    for item in result.get("outcomes", []):
-        has_details = bool(events_by_rule.get(item["rule_code"]))
-        check_name = (
-            dcc.Link(
-                item["label"],
-                href=f"{PUBLIC_FLOW_PATH}/results/{item['rule_code']}",
-                className="govuk-link",
-            )
-            if has_details
-            else item["label"]
-        )
-        row = [
-            check_name,
-            {
-                "passed": "Passed",
-                "issues": "Issues found",
-                "warning": "Passed with warnings",
-                "not_run": "Not run",
-            }.get(item["status"], "Not run"),
-            str(item["issue_count"]),
-            str(item["processed_count"]),
-        ]
-        outcome_rows.append(row)
+    check_status_table = build_validation_check_status_table(
+        result.get("outcomes", []),
+        result.get("events", []),
+        link_for_rule=lambda rule_code, label: dcc.Link(
+            label,
+            href=f"{PUBLIC_FLOW_PATH}/results/{rule_code}",
+            className="govuk-link app-preserve-scroll-link",
+        ),
+    )
 
     action_items = []
     if status == "failed":
@@ -202,12 +115,7 @@ def _result_page(context: FlowContext, validation_result: dict[str, Any] | None)
         build_page_heading(page_title),
         build_notification_banner(banner_title, banner_message, kind=banner_kind),
         html.H2("Check status", className="govuk-heading-m"),
-        build_data_table(
-            ["Check", "Status", "Issues", "Items checked"],
-            outcome_rows,
-            caption="Validation check results",
-            first_column_is_row_header=True,
-        ),
+        check_status_table,
     ]
 
     return html.Div(
@@ -273,7 +181,7 @@ def _result_detail_page(
         else f"{PUBLIC_FLOW_PATH}/success"
     )
     children = [
-        build_back_link("Back to validation results", href=result_path),
+        build_back_link("Back to validation results", href=result_path, preserve_scroll=True),
         build_page_heading(heading),
         html.P(message, className="govuk-body"),
         html.H2("Check status", className="govuk-heading-m"),
@@ -293,7 +201,7 @@ def _result_detail_page(
         ),
     ]
     if findings:
-        finding_headers, finding_rows = _finding_table(rule_code, findings)
+        finding_headers, finding_rows = format_rule_findings(rule_code, findings)
         children.extend(
             [
                 html.H2("Findings", className="govuk-heading-m"),
@@ -308,7 +216,7 @@ def _result_detail_page(
         children.extend(
             [
                 html.H2("Why this check was not run", className="govuk-heading-m"),
-                html.Ul([html.Li(event["description"]) for event in not_run], className="govuk-list"),
+                html.Ul([html.Li(format_not_run_reason(event)) for event in not_run], className="govuk-list"),
             ]
         )
     return html.Div(children)
