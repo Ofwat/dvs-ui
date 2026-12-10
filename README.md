@@ -30,7 +30,7 @@ For local development, copy `.env.example` to `.env`, set a random `DASH_SECRET_
 
 Install dependencies with `pip install -r requirements.txt`, then run `python app.py` and open `http://127.0.0.1:8050`. The home page's **Start now** link opens the sign-in choice before the public submission flow.
 
-The footer version is resolved from `git describe --tags --always`. When building an image without Git metadata, set `APP_VERSION` to the release's tag description so the deployed footer identifies the same source revision.
+The footer version is resolved from the nearest Git release tag. When building an image without Git metadata, set `APP_VERSION` to the release tag so the deployed footer identifies the release.
 
 The **Basic validation** route is a local developer utility. It is available only when `APP_ENV=local` and requires a signed-in local or Microsoft account. It is not exposed as a hosted product page; use the authenticated managed submission flow for hosted workbook validation.
 

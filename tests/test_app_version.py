@@ -16,17 +16,17 @@ class ApplicationVersionTests(unittest.TestCase):
                 self.assertEqual(get_application_version(Path.cwd()), "release-2.4.0")
         run.assert_not_called()
 
-    def test_git_tag_description_is_used_when_no_version_is_configured(self):
+    def test_nearest_release_tag_is_used_when_no_version_is_configured(self):
         with patch.dict(os.environ, {"APP_VERSION": ""}):
             with patch(
                 "application.version.subprocess.run",
-                return_value=type("Result", (), {"stdout": "v1.2.0-2-gabc123\n"})(),
+                return_value=type("Result", (), {"stdout": "v1.2.0\n"})(),
             ) as run:
                 version = get_application_version(Path("/service"))
 
-        self.assertEqual(version, "v1.2.0-2-gabc123")
+        self.assertEqual(version, "v1.2.0")
         run.assert_called_once_with(
-            ["git", "describe", "--tags", "--always"],
+            ["git", "describe", "--tags", "--abbrev=0"],
             cwd=Path("/service"),
             check=True,
             capture_output=True,

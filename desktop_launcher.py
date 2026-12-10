@@ -6,6 +6,7 @@ import argparse
 import os
 from pathlib import Path
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -26,10 +27,12 @@ def _launch_directory() -> Path:
     return Path(__file__).resolve().parent
 
 
-def _configure_local_runtime() -> None:
+def _configure_local_runtime(redirect_port: int | None = None) -> None:
     # The packaged desktop app is always local-mode. It must not inherit an
     # APP_ENV=production value from the shell it was launched from.
     os.environ["APP_ENV"] = "local"
+    if redirect_port is not None:
+        os.environ["ENTRA_REDIRECT_URI"] = f"http://localhost:{redirect_port}"
     os.environ.setdefault("DASH_SECRET_KEY", secrets.token_urlsafe(48))
     os.chdir(_launch_directory())
     version_file = _resource_directory() / "APP_VERSION.txt"
@@ -37,6 +40,17 @@ def _configure_local_runtime() -> None:
         version = version_file.read_text(encoding="utf-8").strip()
         if version:
             os.environ["APP_VERSION"] = version
+
+
+def _create_loopback_listener() -> socket.socket:
+    """Reserve the desktop dashboard's port before configuring its auth URI."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.bind(("127.0.0.1", 0))
+    except OSError:
+        listener.close()
+        raise
+    return listener
 
 
 def _wait_until_ready(url: str, timeout_seconds: float = 30) -> None:
@@ -80,23 +94,32 @@ def main(argv: list[str] | None = None) -> int:
     )
     arguments = parser.parse_args(argv)
 
-    _configure_local_runtime()
-
-    # Import after freeze_support and local environment setup. This is important
-    # for the Windows worker processes used by workbook validation.
-    from waitress import create_server
-
-    import app as application_module
-
-    server = create_server(application_module.app.server, host="127.0.0.1", port=0, threads=4)
-    application_module.app.server.config["SESSION_COOKIE_NAME"] = (
-        f"validation_service_{server.effective_port}_session"
-    )
-    url = f"http://127.0.0.1:{server.effective_port}/"
-    server_thread = threading.Thread(target=server.run, name="validation-service-web", daemon=True)
-    server_thread.start()
+    listener = _create_loopback_listener()
+    application_module = None
+    server = None
 
     try:
+        # Configure auth with the actual bound port before the app reads its
+        # identity settings. Pass the same socket to Waitress to avoid a race.
+        _configure_local_runtime(listener.getsockname()[1])
+
+        # Import after freeze_support and local environment setup. This is important
+        # for the Windows worker processes used by workbook validation.
+        from waitress import create_server
+
+        import app as application_module
+
+        server = create_server(application_module.app.server, sockets=[listener], threads=4)
+        expected_redirect_uri = f"http://localhost:{server.effective_port}"
+        if application_module.identity_settings.redirect_uri != expected_redirect_uri:
+            raise RuntimeError("Microsoft sign-in callback does not match the desktop dashboard port.")
+        application_module.app.server.config["SESSION_COOKIE_NAME"] = (
+            f"validation_service_{server.effective_port}_session"
+        )
+        url = f"http://127.0.0.1:{server.effective_port}/"
+        server_thread = threading.Thread(target=server.run, name="validation-service-web", daemon=True)
+        server_thread.start()
+
         _wait_until_ready(url)
         if arguments.smoke_test:
             _check_dashboard(url)
@@ -113,8 +136,11 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("Stopping Validation Service.")
     finally:
-        server.close()
-        _shutdown_validation_executor(application_module)
+        if server is not None:
+            server.close()
+        listener.close()
+        if application_module is not None:
+            _shutdown_validation_executor(application_module)
     return 0
 
 

@@ -8,14 +8,14 @@ import subprocess
 
 
 def get_application_version(repository_root: Path) -> str:
-    """Return an explicit deployment version or the nearest Git tag description."""
+    """Return an explicit deployment version or the nearest release tag."""
     configured_version = os.getenv("APP_VERSION", "").strip()
     if configured_version:
         return configured_version
 
     try:
         result = subprocess.run(
-            ["git", "describe", "--tags", "--always"],
+            ["git", "describe", "--tags", "--abbrev=0"],
             cwd=repository_root,
             check=True,
             capture_output=True,
