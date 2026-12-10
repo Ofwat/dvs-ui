@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dash import Input, Output, State, dcc, no_update
 from dash.exceptions import PreventUpdate
-from flask import abort, send_file
+from flask import abort, request, send_file
 from io import BytesIO
 
 from application.basic_validation_reports import build_results_csv, build_results_filename
@@ -27,13 +27,22 @@ def build_public_results_download(result: BasicValidationResult):
 
 
 def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provider):
+    def require_admin_test_access(context: FlowContext | None = None):
+        if context and context.admin_test:
+            principal = current_principal()
+            if not principal or principal.role != "admin":
+                abort(403)
+
     @app.server.get("/submission-files/<submission_id>/template")
     def download_submission_template(submission_id: str):
-        if current_principal() is None:
+        principal = current_principal()
+        if principal is None:
             abort(401)
+        if request.args.get("company_id") and principal.role != "admin":
+            abort(403)
         owner_id = owner_id_provider()
         try:
-            filename, contents = flow.get_template(owner_id, submission_id)
+            filename, contents = flow.get_template(owner_id, submission_id, request.args.get("company_id", ""))
         except LookupError:
             abort(404)
         except Exception:
@@ -54,6 +63,9 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
     @authenticated_action
     def navigate_public_flow(pathname, raw_context):
         context = FlowContext.from_dict(raw_context)
+        require_admin_test_access(context)
+        if context.admin_test and context.state is FlowState.SUBMISSION_FOUND and is_back_navigation(context, pathname):
+            return pathname, FlowContext().to_dict()
         if pathname == PUBLIC_FLOW_ENTRY_PATH and context.state is FlowState.START:
             return flow.start(context).to_dict()
         if is_back_navigation(context, pathname):
@@ -114,8 +126,10 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
             # updates the summary. Keep the current upload mounted so that its
             # file selection and client-managed field error remain intact.
             return no_update, no_update, no_update, no_update
+        context = FlowContext.from_dict(raw_context)
+        require_admin_test_access(context)
         context = flow.submit_workbook(
-            FlowContext.from_dict(raw_context),
+            context,
             owner_id_provider(),
             filename,
             contents,
@@ -162,6 +176,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if not n_intervals:
             raise PreventUpdate
         context = FlowContext.from_dict(raw_context)
+        require_admin_test_access(context)
         updated = flow.poll_validation(context, owner_id_provider())
         if updated == context:
             raise PreventUpdate
@@ -179,6 +194,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if not n_clicks:
             raise PreventUpdate
         context = FlowContext.from_dict(raw_context)
+        require_admin_test_access(context)
         updated = flow.cancel_validation(context, owner_id_provider())
         if updated == context:
             raise PreventUpdate
@@ -193,6 +209,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
     @authenticated_action
     def download_public_results(n_clicks, raw_context):
         context = FlowContext.from_dict(raw_context)
+        require_admin_test_access(context)
         if not n_clicks or not context.validation_job_id:
             raise PreventUpdate
         result = flow.get_validation_result(owner_id_provider(), context.validation_job_id)
@@ -211,8 +228,10 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
     def upload_corrected_public_workbook(n_clicks, raw_context):
         if not n_clicks:
             raise PreventUpdate
+        current_context = FlowContext.from_dict(raw_context)
+        require_admin_test_access(current_context)
         context = transition(
-            FlowContext.from_dict(raw_context),
+            current_context,
             TransitionEvent.UPLOAD_CORRECTED_WORKBOOK,
         )
         return path_for_context(context), context.to_dict()

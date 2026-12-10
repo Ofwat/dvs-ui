@@ -68,7 +68,6 @@ def build_component_preview(*, version: str = "development"):
     ]
     return html.Div(
         [
-            dcc.Store(id="component-preview-status-store"),
             build_page_heading(
                 "Reusable components preview",
                 intro="Developer preview",

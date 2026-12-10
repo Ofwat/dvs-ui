@@ -47,6 +47,8 @@ class Submission:
     company_name: str
     template_filename: str
     status: str = "open"
+    company_id: str = ""
+    selected_checks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class FlowContext:
     workbook_filename: str = ""
     error: str = ""
     validation_job_id: str = ""
+    admin_test: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -66,13 +69,19 @@ class FlowContext:
             "workbook_filename": self.workbook_filename,
             "error": self.error,
             "validation_job_id": self.validation_job_id,
+            "admin_test": self.admin_test,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "FlowContext":
         data = data or {}
         raw_submission = data.get("submission")
-        submission = Submission(**raw_submission) if raw_submission else None
+        if raw_submission:
+            submission_data = dict(raw_submission)
+            submission_data["selected_checks"] = tuple(submission_data.get("selected_checks", ()))
+            submission = Submission(**submission_data)
+        else:
+            submission = None
         return cls(
             state=FlowState(data.get("state", FlowState.START.value)),
             submission_id=str(data.get("submission_id", "")),
@@ -80,6 +89,7 @@ class FlowContext:
             workbook_filename=str(data.get("workbook_filename", "")),
             error=str(data.get("error", "")),
             validation_job_id=str(data.get("validation_job_id", "")),
+            admin_test=bool(data.get("admin_test", False)),
         )
 
 

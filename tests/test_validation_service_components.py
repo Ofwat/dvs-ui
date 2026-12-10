@@ -388,9 +388,13 @@ class ValidationServiceComponentTests(unittest.TestCase):
             [{"label": "Open", "value": "open"}, {"label": "Closed", "value": "closed"}],
             value="open",
             placeholder="Choose a status",
+            store_id="submission-status-store",
         )
         select = component.children[-1]
         self.assertEqual(select.className, "govuk-select")
+        self.assertEqual(select.to_plotly_json()["props"]["data-govuk-select-state-id"], "submission-status-store")
+        self.assertEqual(component.children[-2].id, "submission-status-store")
+        self.assertEqual(component.children[-2].data, "open")
         self.assertEqual(select.children[0].value, "")
         self.assertTrue(select.children[1].selected)
         self.assertFalse(select.children[2].selected)

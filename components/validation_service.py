@@ -510,7 +510,8 @@ def build_select(
         "aria-invalid": "true" if error else None,
     }
     if store_id:
-        select_props["data-preview-store-id"] = store_id
+        select_props["data-govuk-select-state-id"] = store_id
+        children.append(dcc.Store(id=store_id, data=value, storage_type="memory"))
     children.append(
         html.Select(
             id=element_id,

@@ -153,7 +153,22 @@ Use typed request/result models and stable error codes rather than Dash componen
 | `EditCompany` | `/flow-preview/edit-company` |
 | `ConfirmRemoveCompany` | `/flow-preview/remove-company` |
 
-These are static visual previews. The controls do not persist configuration or enforce the transitions above.
+The `/flow-preview/...` routes remain static visual previews. The implemented local management flow lives separately under `/admin/submissions` and uses `AdminManagementApplication`, the SQLite configuration adapter and this pure transition machine.
+
+## Local implementation status
+
+The local dashboard now supports the management journey through shared GOV.UK components:
+
+- Create a submission using separate details, rules upload, check selection and company setup routes. Back keeps the draft; **Cancel setup** deletes it and its staged BLOBs.
+- Save the submission with an open status and a generated submission ID. The created screen lists the configured companies.
+- Edit submission status, replace the YAML file, change selected checks, add a company, or test the submission.
+- Edit a company's name, email/domain pattern and template; download configured YAML/template files; remove a company after confirmation.
+- Choose a configured company on **Test submission**. The managed journey then displays that company's name and template, and validation runs the selected checks for that submission.
+- Check admin role on every application API call. The local SQLite adapter stores configuration files as BLOBs under the ignored `instance/` directory by default; set `DVS_DATABASE_PATH` to choose another local path or mounted volume. Drafts are scoped to the initiating administrator. Configuration updates use optimistic version checks and write an audit row in the same SQLite transaction.
+
+The four selectable checks currently map to the service's existing DataPrepKit check IDs. Uploaded YAML is checked for valid YAML mapping syntax, saved and downloadable, but its rule definitions are not yet passed into the validator; the selected built-in checks still control execution. Company email/domain matching against signed-in submitters and real last-login attribution are also not implemented yet, so last-login values display as “Not recorded”. This local SQLite adapter is a replaceable implementation, not the Azure SQL/Blob production adapter.
+
+The implementation keeps a submission configured with at least one company. The application rejects removing the last company so the submission cannot become unusable without an explicit reconfiguration path.
 
 ## Decisions to confirm before implementation
 

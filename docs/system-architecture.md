@@ -56,7 +56,7 @@ The diagram shows the production target. Run production validation asynchronousl
 | Current code | Intended responsibility | Current limitation |
 | --- | --- | --- |
 | `components/` | Shared GOV.UK presentation components | Several controls bridge Dash state and markup; keep state in the Dash control itself where possible. |
-| `pages/` | Compose components into route content | Includes static flow and admin previews; these are not wired to production use cases. Basic-validation callbacks are registered in `web/basic_validation.py`. |
+| `pages/` | Compose components into route content | Includes the static `/flow-preview` screens. Live administrator management is composed by `admin_flow/views.py`; basic-validation callbacks are registered in `web/basic_validation.py`. |
 | `services/basic_validation.py` | Run selected DataPrepKit workbook checks through a typed application request/result API | Uses per-run temporary files because DataPrepKit accepts workbook paths. |
 | `public_flow/state_machine.py` | Pure public-flow domain state and transitions | Holds an opaque validation job ID and display-safe flow data; the authenticated owner is supplied to each use case from the identity/session adapter. |
 | `public_flow/application.py` | Public-flow use cases and submission/template ports | The composition root currently supplies sample adapters. They are local fixtures, not authoritative submission storage. Validation is delegated through `BasicValidationApplication`. |
@@ -139,7 +139,7 @@ The browser may hold temporary form values needed for usability, but it must not
 
 ## Administrator flow
 
-Administration is a separate use case and state machine. It shares the domain models and repositories with the public flow, but has stricter role checks and an audit trail. Administrators can create and manage submissions, configure companies and email/domain rules, upload and replace templates and validation YAML, change submission status, and remove company configuration. The proposed admin states, transition guards, outcomes and API handovers are defined in [admin-flow-state-machine.md](admin-flow-state-machine.md).
+Administration is a separate use case and state machine. It shares the domain models and repositories with the public flow, but has stricter role checks and an audit trail. The local implementation supports creation and management of submissions and companies, rules/template upload and download, status changes, and company removal. The proposed admin states, transition guards, outcomes and API handovers are defined in [admin-flow-state-machine.md](admin-flow-state-machine.md). Local SQLite is the current configuration adapter; replace it with Azure SQL and private Blob Storage before deployment.
 
 Each configuration change should create an immutable configuration version or audit event. Validation jobs should record the exact template and rules version used, so a later admin edit cannot silently change the meaning of a completed result. Only authorized administrators can download configuration artifacts or change them.
 

@@ -1,6 +1,7 @@
 """Dash presentation for the public flow; no lookup or validation rules live here."""
 
 from typing import Any
+from urllib.parse import quote
 
 from dash import dcc, html
 
@@ -257,7 +258,8 @@ def build_public_flow_page(
                     [
                         build_download_button(
                             "Download template",
-                            f"/submission-files/{submission.submission_id}/template",
+                            f"/submission-files/{submission.submission_id}/template"
+                            + (f"?company_id={quote(submission.company_id, safe='')}" if submission.company_id else ""),
                             filename=submission.template_filename,
                             secondary=True,
                         ),

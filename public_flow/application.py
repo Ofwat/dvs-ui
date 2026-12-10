@@ -21,13 +21,13 @@ from .state_machine import FlowContext, FlowState, Submission, TransitionEvent, 
 class SubmissionRepository(Protocol):
     """Lookup port implemented by the configured-submission adapter."""
 
-    def find(self, owner_id: str, submission_id: str) -> Submission | None: ...
+    def find(self, owner_id: str, submission_id: str, company_id: str = "") -> Submission | None: ...
 
 
 class TemplateRepository(Protocol):
     """Read port for the template version assigned to a submission."""
 
-    def get(self, owner_id: str, template_filename: str) -> bytes: ...
+    def get(self, owner_id: str, template_filename: str, company_id: str = "", submission_id: str = "") -> bytes: ...
 
 
 class SampleSubmissionRepository:
@@ -49,7 +49,7 @@ class SampleSubmissionRepository:
         status="closed",
     )
 
-    def find(self, owner_id: str, submission_id: str) -> Submission | None:
+    def find(self, owner_id: str, submission_id: str, company_id: str = "") -> Submission | None:
         candidates = (self.SAMPLE, self.CLOSED_SAMPLE)
         return next(
             (item for item in candidates if submission_id.strip().casefold() == item.submission_id.casefold()),
@@ -60,7 +60,7 @@ class SampleSubmissionRepository:
 class SampleTemplateRepository:
     """Generate the template fixture returned for the sample submission."""
 
-    def get(self, owner_id: str, template_filename: str) -> bytes:
+    def get(self, owner_id: str, template_filename: str, company_id: str = "", submission_id: str = "") -> bytes:
         if template_filename != SampleSubmissionRepository.SAMPLE.template_filename:
             raise FileNotFoundError("The configured workbook template could not be found.")
         return build_demo_template()
@@ -80,6 +80,18 @@ class ManagedPublicFlow:
             context = FlowContext()
         return transition(context, TransitionEvent.START_NOW)
 
+    def start_admin_test(self, owner_id: str, submission_id: str, company_id: str) -> FlowContext:
+        """Start the public submission journey with an admin-selected company."""
+        submission = self.submissions.find(owner_id, submission_id, company_id)
+        if submission is None:
+            raise LookupError("The configured submission or company could not be found.")
+        return FlowContext(
+            state=FlowState.SUBMISSION_FOUND,
+            submission_id=submission.submission_id,
+            submission=submission,
+            admin_test=True,
+        )
+
     def go_back(self, context: FlowContext, owner_id: str) -> FlowContext:
         """Move back and cancel this user's active validation before leaving it."""
         if context.state is FlowState.VALIDATING:
@@ -98,11 +110,11 @@ class ManagedPublicFlow:
             return transition(context, TransitionEvent.SUBMISSION_NOT_FOUND)
         return transition(context, TransitionEvent.SUBMISSION_RESOLVED, submission=submission)
 
-    def get_template(self, owner_id: str, submission_id: str) -> tuple[str, bytes]:
-        submission = self.submissions.find(owner_id, submission_id)
+    def get_template(self, owner_id: str, submission_id: str, company_id: str = "") -> tuple[str, bytes]:
+        submission = self.submissions.find(owner_id, submission_id, company_id)
         if submission is None:
             raise LookupError("The submission could not be found.")
-        return submission.template_filename, self.templates.get(owner_id, submission.template_filename)
+        return submission.template_filename, self.templates.get(owner_id, submission.template_filename, company_id or submission.company_id, submission_id)
 
     def continue_to_upload(self, context: FlowContext) -> FlowContext:
         return transition(context, TransitionEvent.CONTINUE_TO_UPLOAD)
@@ -134,7 +146,7 @@ class ManagedPublicFlow:
 
         try:
             template_filename = context.submission.template_filename
-            template_bytes = self.templates.get(owner_id, template_filename)
+            template_bytes = self.templates.get(owner_id, template_filename, context.submission.company_id, context.submission.submission_id)
             template_contents = (
                 "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,"
                 + base64.b64encode(template_bytes).decode("ascii")
@@ -146,7 +158,7 @@ class ManagedPublicFlow:
                     candidate_filename=filename,
                     template_contents=template_contents,
                     template_filename=template_filename,
-                    selected_checks=DEFAULT_BASIC_CHECKS,
+                    selected_checks=context.submission.selected_checks or DEFAULT_BASIC_CHECKS,
                 ),
             )
         except BasicValidationInputError as exc:

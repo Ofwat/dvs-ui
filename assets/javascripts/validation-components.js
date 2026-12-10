@@ -57,7 +57,7 @@
         }
       }
 
-      const storeId = event.target?.dataset?.previewStoreId;
+      const storeId = event.target?.dataset?.govukSelectStateId;
       if (storeId && window.dash_clientside?.set_props) {
         window.dash_clientside.set_props(storeId, { data: event.target.value });
       }

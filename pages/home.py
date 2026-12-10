@@ -82,6 +82,20 @@ def build_home_content():
                     ),
                 ],
             ),
+            build_page_section(
+                "Administration",
+                [
+                    html.P(
+                        "Create and manage submissions, company access and templates. Administrator access is required.",
+                        className="govuk-body",
+                    ),
+                    dcc.Link(
+                        "Manage submissions",
+                        href="/admin/submissions",
+                        className="govuk-link",
+                    ),
+                ],
+            ),
         ],
         className="govuk-!-margin-top-8",
     )

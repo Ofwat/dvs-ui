@@ -74,6 +74,12 @@ from public_flow.dash_adapter import register_public_flow_callbacks
 from public_flow.navigation import screen_for_context
 from public_flow.state_machine import FlowContext, FlowState
 from public_flow.views import PUBLIC_FLOW_PATH, build_public_flow_page
+from admin_flow.application import AdminManagementApplication
+from admin_flow.dash_adapter import register_admin_callbacks
+from admin_flow.file_validation import AdminConfigurationFileValidator
+from admin_flow.public_adapter import ConfiguredSubmissionRepository, ConfiguredTemplateRepository
+from admin_flow.sqlite_repository import SQLiteAdminConfigurationRepository
+from admin_flow.views import render_admin_page
 
 
 load_env()
@@ -173,11 +179,21 @@ app.layout = html.Div(
 register_online_mode_callbacks(app)
 basic_validation_api = BasicValidationApplication(LocalBasicValidationJobs())
 register_basic_validation_callbacks(app, basic_validation_api, current_session_scope)
+admin_database_path = os.getenv(
+    "DVS_DATABASE_PATH",
+    str(Path(__file__).resolve().parent / "instance" / "validation_service.sqlite3"),
+)
+admin_configuration_repository = SQLiteAdminConfigurationRepository(admin_database_path)
+admin_management = AdminManagementApplication(
+    admin_configuration_repository,
+    AdminConfigurationFileValidator(),
+)
 managed_public_flow = ManagedPublicFlow(
-    SampleSubmissionRepository(),
-    SampleTemplateRepository(),
+    ConfiguredSubmissionRepository(admin_configuration_repository, SampleSubmissionRepository()),
+    ConfiguredTemplateRepository(admin_configuration_repository, SampleTemplateRepository()),
     basic_validation_api,
 )
+register_admin_callbacks(app, admin_management, managed_public_flow)
 register_public_flow_callbacks(app, managed_public_flow, current_session_scope)
 register_dimension_loader_callbacks(app)
 register_interim_solution_callbacks(app)
@@ -395,6 +411,47 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             {},
         )
 
+    if pathname and (pathname == "/admin" or pathname.startswith("/admin/")):
+        principal = current_principal()
+        if principal is None:
+            requested_path = safe_local_path(pathname, "/admin/submissions")
+            return (
+                "govuk-service-navigation",
+                build_service_navigation([], class_name="govuk-service-navigation"),
+                build_phase(),
+                [],
+                build_sign_in_page(identity_service.sign_in_options(), next_path=requested_path),
+                build_service_footer(
+                    help_href=f"{FLOW_PREVIEW_PATH}/help",
+                    report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                    source_href="#source-code",
+                    version=APP_VERSION,
+                ),
+                {},
+            )
+        if principal.role != "admin":
+            content = html.Div([
+                html.H1("You cannot manage submissions", className="govuk-heading-xl"),
+                html.P("You need an administrator account to use this part of the service.", className="govuk-body"),
+            ])
+        else:
+            content = render_admin_page(admin_management, principal, pathname.rstrip("/"), search or "")
+        nav_items = [{"label": "Manage submissions", "path": "/admin/submissions"}]
+        return (
+            "govuk-service-navigation",
+            build_service_navigation(nav_items, active_path="/admin/submissions", class_name="govuk-service-navigation"),
+            build_phase(feedback_href=f"{FLOW_PREVIEW_PATH}/help", feedback_text="get help with the service"),
+            build_admin_context(),
+            content,
+            build_service_footer(
+                help_href=f"{FLOW_PREVIEW_PATH}/help",
+                report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                source_href="#source-code",
+                version=APP_VERSION,
+            ),
+            {},
+        )
+
     normalized_path = pathname.rstrip("/") if pathname else ""
     is_public_flow_route = normalized_path == PUBLIC_FLOW_PATH or normalized_path.startswith(f"{PUBLIC_FLOW_PATH}/")
     is_basic_validation_route = normalized_path == "/basic-validation"
@@ -527,8 +584,12 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
         )
 
     page = get_page_by_path(pathname)
+    navigation_pages = get_navigation_pages() if page.get("nav") else []
+    principal = current_principal()
+    if principal and principal.role == "admin" and page.get("nav"):
+        navigation_pages = [*navigation_pages, {"label": "Manage submissions", "path": "/admin/submissions"}]
     nav_children = build_service_navigation(
-        get_navigation_pages() if page.get("nav") else [],
+        navigation_pages,
         active_path=page["path"],
         class_name=page["nav_class"],
     )
