@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dash import dcc, html
+import dash_svg as svg
 
 from .choices import build_govuk_choice_markup
 from .footer import build_footer
@@ -61,6 +62,113 @@ def build_page_grid(children):
         html.Div(children, className="govuk-grid-column-full"),
         className="govuk-grid-row",
     )
+
+
+def _build_pagination_direction(label: str, href: str, direction: str, label_text: str | None = None):
+    is_previous = direction == "prev"
+    title = html.Span(
+        [label, html.Span(" page", className="govuk-visually-hidden")],
+        className="govuk-pagination__link-title",
+    )
+    link_children = [
+        svg.Svg(
+            svg.Path(d=(
+                "m6.5938-0.0078125-6.7266 6.7266 6.7441 6.4062 1.377-1.449-4.1856-3.9768h12.896v-2h-12.984l4.2931-4.293-1.414-1.414z"
+                if is_previous
+                else "m8.107-0.0078125-1.4136 1.414 4.2926 4.293h-12.986v2h12.896l-4.1855 3.9766 1.377 1.4492 6.7441-6.4062-6.7246-6.7266z"
+            )),
+            className=f"govuk-pagination__icon govuk-pagination__icon--{direction}",
+            xmlns="http://www.w3.org/2000/svg",
+            height="13",
+            width="15",
+            viewBox="0 0 15 13",
+            **{"aria-hidden": "true"},
+        ),
+        title,
+    ]
+    if not is_previous:
+        link_children.reverse()
+    if label_text:
+        link_children.extend(
+            [
+                html.Span(":", className="govuk-visually-hidden"),
+                html.Span(label_text, className="govuk-pagination__link-label"),
+            ]
+        )
+    return html.Div(
+        html.A(
+            link_children,
+            href=href,
+            rel=direction,
+            className="govuk-link govuk-pagination__link",
+        ),
+        className=f"govuk-pagination__{direction}",
+    )
+
+
+def build_pagination(
+    items: Sequence[dict],
+    *,
+    previous: dict | None = None,
+    next: dict | None = None,
+    aria_label: str = "Pagination",
+):
+    """Build the GOV.UK numbered pagination component for lists of similar items."""
+    numbered_items = [item for item in items if not item.get("ellipsis")]
+    has_previous = bool(previous and previous.get("href"))
+    has_next = bool(next and next.get("href"))
+    if len(numbered_items) <= 1 and not has_previous and not has_next:
+        return None
+
+    children = []
+    if has_previous:
+        children.append(
+            _build_pagination_direction(
+                "Previous",
+                previous["href"],
+                "prev",
+                previous.get("label_text"),
+            )
+        )
+
+    page_items = []
+    for item in items:
+        if item.get("ellipsis"):
+            page_items.append(
+                html.Li("…", className="govuk-pagination__item govuk-pagination__item--ellipsis")
+            )
+            continue
+
+        number = item["number"]
+        is_current = bool(item.get("current"))
+        item_class = "govuk-pagination__item"
+        link_props = {"href": item["href"]}
+        if is_current:
+            item_class += " govuk-pagination__item--current"
+            link_props["aria-current"] = "page"
+        page_items.append(
+            html.Li(
+                html.A(
+                    str(number),
+                    className="govuk-link govuk-pagination__link",
+                    **{"aria-label": f"Page {number}", **link_props},
+                ),
+                className=item_class,
+            )
+        )
+
+    if page_items:
+        children.append(html.Ul(page_items, className="govuk-pagination__list"))
+    if has_next:
+        children.append(
+            _build_pagination_direction(
+                "Next",
+                next["href"],
+                "next",
+                next.get("label_text"),
+            )
+        )
+    return html.Nav(children, className="govuk-pagination", **{"aria-label": aria_label})
 
 
 def build_action_group(children, *, element_id: str | None = None, stacked: bool = False):

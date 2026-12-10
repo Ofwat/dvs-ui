@@ -18,6 +18,7 @@ from components.validation_service import (
     build_file_upload,
     build_destructive_link,
     build_notification_banner,
+    build_pagination,
     build_page_heading,
     build_page_section,
     build_primary_button,
@@ -41,6 +42,52 @@ from components.component_preview import (
 
 
 class ValidationServiceComponentTests(unittest.TestCase):
+    def test_pagination_uses_govuk_semantics_and_marks_current_page(self):
+        pagination = build_pagination(
+            [
+                {"number": 1, "href": "?page=1"},
+                {"ellipsis": True},
+                {"number": 4, "href": "?page=4"},
+                {"number": 5, "href": "?page=5", "current": True},
+                {"number": 6, "href": "?page=6"},
+            ],
+            previous={"href": "?page=4"},
+            next={"href": "?page=6"},
+        )
+
+        self.assertEqual(pagination.to_plotly_json()["type"], "Nav")
+        self.assertEqual(pagination.className, "govuk-pagination")
+        self.assertEqual(pagination.to_plotly_json()["props"]["aria-label"], "Pagination")
+        previous, page_list, next_link = pagination.children
+        self.assertEqual(previous.children.rel, "prev")
+        self.assertEqual(next_link.children.rel, "next")
+        self.assertEqual(
+            page_list.children[3].children.to_plotly_json()["props"]["aria-current"],
+            "page",
+        )
+        self.assertEqual(
+            page_list.children[1].className,
+            "govuk-pagination__item govuk-pagination__item--ellipsis",
+        )
+
+    def test_pagination_hides_previous_and_next_when_not_provided(self):
+        pagination = build_pagination(
+            [
+                {"number": 1, "href": "?page=1", "current": True},
+                {"number": 2, "href": "?page=2"},
+            ]
+        )
+
+        self.assertEqual(len(pagination.children), 1)
+        self.assertEqual(pagination.children[0].className, "govuk-pagination__list")
+
+    def test_pagination_is_not_rendered_for_a_single_page(self):
+        pagination = build_pagination(
+            [{"number": 1, "href": "?page=1", "current": True}]
+        )
+
+        self.assertIsNone(pagination)
+
     def test_back_link_uses_dash_navigation_for_internal_pages(self):
         back_link = build_back_link("Back to validation results", href="/public-flow/needs-changes")
 
@@ -430,6 +477,8 @@ class ValidationServiceComponentTests(unittest.TestCase):
             "Leonhard Euler from Anglian Water",
             "component-preview-logout-example",
             "Manage submissions",
+            "Pagination",
+            "Do not use it to move through a step-by-step form.",
             "Manage",
             "Edit",
             "Remove this company",
@@ -466,6 +515,18 @@ class ValidationServiceComponentTests(unittest.TestCase):
             if getattr(child, "id", None) == "component-preview-remove-company-confirmation"
         )
         self.assertIn("The company will no longer be able to use this submission.", str(confirmation))
+
+    def test_component_preview_shows_shared_pagination_component(self):
+        preview = build_component_preview()
+        section = next(
+            child for child in preview.children
+            if getattr(child, "id", None) == "component-preview-pagination"
+        )
+
+        self.assertEqual(section.children[0].className, "govuk-heading-l")
+        pagination = section.children[2]
+        self.assertEqual(pagination.className, "govuk-pagination")
+        self.assertEqual(pagination.children[0].children.href, "#component-preview-page-4")
 
     def test_component_preview_matches_formula_differences_mockup_table(self):
         preview = build_component_preview()

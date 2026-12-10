@@ -15,6 +15,7 @@ from components.validation_service import (
     build_error_summary,
     build_file_upload,
     build_notification_banner,
+    build_pagination,
     build_page_heading,
     build_page_section,
     build_primary_button,
@@ -277,6 +278,30 @@ def build_component_preview(*, version: str = "development"):
                     ),
                 ],
                 element_id="component-preview-management-tables",
+            ),
+            build_page_section(
+                "Pagination",
+                [
+                    html.P(
+                        "Use pagination to move through a long list of similar items. "
+                        "Do not use it to move through a step-by-step form.",
+                        className="govuk-body",
+                    ),
+                    build_pagination(
+                        [
+                            {"number": 1, "href": "#component-preview-page-1"},
+                            {"ellipsis": True},
+                            {"number": 4, "href": "#component-preview-page-4"},
+                            {"number": 5, "href": "#component-preview-page-5", "current": True},
+                            {"number": 6, "href": "#component-preview-page-6"},
+                            {"ellipsis": True},
+                            {"number": 10, "href": "#component-preview-page-10"},
+                        ],
+                        previous={"href": "#component-preview-page-4"},
+                        next={"href": "#component-preview-page-6"},
+                    ),
+                ],
+                element_id="component-preview-pagination",
             ),
             build_page_section(
                 "Edit company",
