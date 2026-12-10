@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import base64
+import json
 from io import BytesIO
-from urllib.parse import quote
+from urllib.parse import urlencode
 
 from dash import Input, Output, State, no_update
 from dash.exceptions import PreventUpdate
@@ -18,21 +19,43 @@ from .models import AdminFlowError, AdminValidationError
 from .state_machine import AdminEvent, AdminState, transition
 
 
-def _decode_upload(value: str | None) -> bytes:
-    if not value or "," not in value:
+def _decode_upload(value: str | None, max_bytes: int = 100 * 1024 * 1024, field: str = "template") -> bytes:
+    if not isinstance(value, str) or not value or "," not in value:
         return b""
+    encoded = value.split(",", 1)[1]
+    if len(encoded) > ((max_bytes + 2) // 3) * 4:
+        raise AdminValidationError({field: f"The uploaded file must be {max_bytes // (1024 * 1024)} MB or smaller."})
     try:
-        return base64.b64decode(value.split(",", 1)[1], validate=True)
+        contents = base64.b64decode(encoded, validate=True)
     except (ValueError, TypeError):
         return b""
+    if len(contents) > max_bytes:
+        raise AdminValidationError({field: f"The uploaded file must be {max_bytes // (1024 * 1024)} MB or smaller."})
+    return contents
 
 
-def _failure_path(path: str, field: str, message: str) -> str:
-    return f"{path}?admin_field={quote(field, safe='')}&admin_error={quote(message, safe='')}"
+def _failure_path(path: str, field: str | dict[str, str], message: str | None = None) -> str:
+    errors = field if isinstance(field, dict) else {field: message or "Check this field and try again."}
+    return f"{path}?{urlencode({'admin_errors': json.dumps(errors, ensure_ascii=False)})}"
 
 
 def _route_part(path: str | None) -> str:
     return (path or "").split("?", 1)[0].rstrip("/")
+
+
+def _expected_version(value) -> int:
+    if isinstance(value, bool):
+        raise AdminValidationError({"configuration": "This page is out of date. Reload it before saving."})
+    if isinstance(value, int) and value > 0:
+        return value
+    if isinstance(value, str) and value.isdecimal():
+        try:
+            version = int(value)
+        except ValueError:
+            version = 0
+        if version > 0:
+            return version
+    raise AdminValidationError({"configuration": "This page is out of date. Reload it before saving."})
 
 
 def _state_for_route(path: str | None) -> AdminState:
@@ -40,13 +63,15 @@ def _state_for_route(path: str | None) -> AdminState:
     if parts == ["admin", "submissions"]:
         return AdminState.SUBMISSION_LIST
     if len(parts) == 5 and parts[:3] == ["admin", "submissions", "new"]:
-        return {
+        state = {
             "details": AdminState.CREATE_DETAILS,
             "rules": AdminState.UPLOAD_RULES,
             "checks": AdminState.SELECT_CHECKS,
             "companies": AdminState.CONFIGURE_COMPANIES,
             "company": AdminState.ADD_COMPANY,
-        }[parts[4]]
+        }.get(parts[4])
+        if state is not None:
+            return state
     if len(parts) == 5 and parts[3:] == ["companies", "add"]:
         return AdminState.ADD_EXISTING_COMPANY
     if len(parts) == 4 and parts[3] == "test":
@@ -78,7 +103,10 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             filename, contents = administration.get_rules_file(principal, submission_id)
         except AdminFlowError:
             abort(404)
-        return send_file(BytesIO(contents), mimetype="application/yaml", as_attachment=True, download_name=filename)
+        response = send_file(BytesIO(contents), mimetype="application/yaml", as_attachment=True, download_name=filename)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @app.server.get("/admin/submissions/<submission_id>/companies/<company_id>/template/download")
     def download_admin_template(submission_id: str, company_id: str):
@@ -91,7 +119,10 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             filename, contents = administration.get_template(principal, submission_id, company_id)
         except AdminFlowError:
             abort(404)
-        return send_file(BytesIO(contents), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name=filename)
+        response = send_file(BytesIO(contents), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name=filename)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
@@ -143,10 +174,9 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         _require_transition(route, AdminEvent.DETAILS_SAVED)
         draft_id = route.split("/")[4] if len(route.split("/")) > 4 else ""
         try:
-            administration.save_details(current_principal(), draft_id, int(version or 1), process_name, period)
+            administration.save_details(current_principal(), draft_id, _expected_version(version), process_name, period)
         except AdminValidationError as exc:
-            field, message = next(iter(exc.errors.items()))
-            return _failure_path(route, field, message)
+            return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
         return f"/admin/submissions/new/{draft_id}/rules"
@@ -165,10 +195,9 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         _require_transition(route, AdminEvent.RULES_SAVED)
         draft_id = route.split("/")[4] if len(route.split("/")) > 4 else ""
         try:
-            administration.save_rules(current_principal(), draft_id, int(version or 1), filename or "", _decode_upload(contents))
+            administration.save_rules(current_principal(), draft_id, _expected_version(version), filename or "", _decode_upload(contents, 10 * 1024 * 1024, "rules"))
         except AdminValidationError as exc:
-            field, message = next(iter(exc.errors.items()))
-            return _failure_path(route, field, message)
+            return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
         return f"/admin/submissions/new/{draft_id}/checks"
@@ -186,10 +215,9 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         _require_transition(route, AdminEvent.CHECKS_SAVED)
         draft_id = route.split("/")[4] if len(route.split("/")) > 4 else ""
         try:
-            administration.save_checks(current_principal(), draft_id, int(version or 1), tuple(checks or ()))
+            administration.save_checks(current_principal(), draft_id, _expected_version(version), checks)
         except AdminValidationError as exc:
-            field, message = next(iter(exc.errors.items()))
-            return _failure_path(route, field, message)
+            return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
         return f"/admin/submissions/new/{draft_id}/companies"
@@ -209,10 +237,9 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         _require_transition(route, AdminEvent.COMPANY_SAVED)
         draft_id = route.split("/")[4] if len(route.split("/")) > 4 else ""
         try:
-            administration.add_company(current_principal(), draft_id, int(version or 1), name, email_pattern, filename or "", _decode_upload(contents))
+            administration.add_company(current_principal(), draft_id, _expected_version(version), name, email_pattern, filename or "", _decode_upload(contents))
         except AdminValidationError as exc:
-            field, message = next(iter(exc.errors.items()))
-            return _failure_path(route, field, message)
+            return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
         return f"/admin/submissions/new/{draft_id}/companies"
@@ -233,10 +260,9 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         parts = route.split("/")
         submission_id = parts[3] if len(parts) > 3 else ""
         try:
-            administration.add_submission_company(current_principal(), submission_id, int(version or 1), name, email_pattern, filename or "", _decode_upload(contents))
+            administration.add_submission_company(current_principal(), submission_id, _expected_version(version), name, email_pattern, filename or "", _decode_upload(contents))
         except AdminValidationError as exc:
-            field, message = next(iter(exc.errors.items()))
-            return _failure_path(route, field, message)
+            return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
         return f"/admin/submissions/{submission_id}?admin_notice=Company+added"
@@ -254,10 +280,9 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         _require_transition(route, AdminEvent.CREATE_SUBMISSION)
         draft_id = route.split("/")[4] if len(route.split("/")) > 4 else ""
         try:
-            submission = administration.create_submission(current_principal(), draft_id, int(version or 1), draft_id)
+            submission = administration.create_submission(current_principal(), draft_id, _expected_version(version), draft_id)
         except AdminValidationError as exc:
-            field, message = next(iter(exc.errors.items()))
-            return _failure_path(route, field, message)
+            return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
         return f"/admin/submissions/{submission.submission_id}/created"
@@ -277,10 +302,9 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         _require_transition(route, AdminEvent.SAVE_SUBMISSION)
         submission_id = route.split("/")[3] if len(route.split("/")) > 3 else ""
         try:
-            administration.update_submission(current_principal(), submission_id, int(version or 1), status or "", tuple(checks or ()), rules_filename, _decode_upload(rules_contents) if rules_contents else None)
+            administration.update_submission(current_principal(), submission_id, _expected_version(version), status or "", checks, rules_filename, _decode_upload(rules_contents, 10 * 1024 * 1024, "rules") if rules_contents is not None else None)
         except AdminValidationError as exc:
-            field, message = next(iter(exc.errors.items()))
-            return _failure_path(route, field, message)
+            return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
         return f"{route}?admin_notice=Changes+saved"
@@ -301,10 +325,9 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         parts = route.split("/")
         submission_id, company_id = (parts[3], parts[5]) if len(parts) > 5 else ("", "")
         try:
-            administration.update_company(current_principal(), submission_id, company_id, int(version or 1), name, email_pattern, filename, _decode_upload(contents) if contents else None)
+            administration.update_company(current_principal(), submission_id, company_id, _expected_version(version), name, email_pattern, filename, _decode_upload(contents) if contents is not None else None)
         except AdminValidationError as exc:
-            field, message = next(iter(exc.errors.items()))
-            return _failure_path(route, field, message)
+            return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
         return f"/admin/submissions/{submission_id}?admin_notice=Company+updated"
@@ -322,10 +345,9 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         parts = _route_part(path).split("/")
         submission_id, company_id = (parts[3], parts[5]) if len(parts) > 5 else ("", "")
         try:
-            administration.remove_company(current_principal(), submission_id, company_id, int(version or 1))
+            administration.remove_company(current_principal(), submission_id, company_id, _expected_version(version))
         except AdminValidationError as exc:
-            field, message = next(iter(exc.errors.items()))
-            return _failure_path(_route_part(path), field, message)
+            return _failure_path(_route_part(path), exc.errors)
         except AdminFlowError as exc:
             return _failure_path(_route_part(path), "configuration", str(exc))
         return f"/admin/submissions/{submission_id}?admin_notice=Company+removed"

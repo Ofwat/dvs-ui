@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Protocol
 from uuid import uuid4
+from pathlib import PurePosixPath, PureWindowsPath
 
 from services.identity.models import Principal
 
@@ -62,15 +64,108 @@ class AdminManagementApplication:
 
     @staticmethod
     def _required(value: str | None, field: str, label: str, limit: int = 200) -> str:
-        value = (value or "").strip()
+        if value is None:
+            value = ""
+        if not isinstance(value, str):
+            raise AdminValidationError({field: f"Enter {label} using text only."})
+        value = value.strip()
         if not value:
             raise AdminValidationError({field: f"Enter {label}."})
         if len(value) > limit:
             raise AdminValidationError({field: f"{label.capitalize()} must be {limit} characters or fewer."})
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise AdminValidationError({field: f"{label.capitalize()} cannot contain control characters."})
         return value
 
     @staticmethod
+    def _required_fields(fields: dict[str, tuple[str | None, str]]) -> dict[str, str]:
+        values: dict[str, str] = {}
+        errors: dict[str, str] = {}
+        for key, (value, label) in fields.items():
+            try:
+                values[key] = AdminManagementApplication._required(value, key, label)
+            except AdminValidationError as exc:
+                errors.update(exc.errors)
+        if errors:
+            raise AdminValidationError(errors)
+        return values
+
+    @staticmethod
+    def _email_pattern(value: str | None) -> str:
+        pattern = AdminManagementApplication._required(value, "email_pattern", "an email address or domain", 254)
+        invalid = {"email_pattern": "Enter a valid email address, domain or *@domain pattern."}
+        if any(char.isspace() for char in pattern) or pattern.count("*") > 1:
+            raise AdminValidationError(invalid)
+        if pattern.startswith("*@"):
+            domain = pattern[2:]
+        elif "@" in pattern:
+            if pattern.count("@") != 1:
+                raise AdminValidationError(invalid)
+            local, domain = pattern.rsplit("@", 1)
+            if (
+                not local or len(local) > 64 or local.startswith(".") or local.endswith(".") or ".." in local
+                or not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+", local)
+            ):
+                raise AdminValidationError(invalid)
+        else:
+            domain = pattern
+        try:
+            ascii_domain = domain.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise AdminValidationError(invalid) from exc
+        labels = ascii_domain.split(".")
+        if (
+            len(ascii_domain) > 253 or len(labels) < 2
+            or any(not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in labels)
+        ):
+            raise AdminValidationError(invalid)
+        return pattern
+
+    @staticmethod
+    def _company_fields(name: str | None, email_pattern: str | None) -> tuple[str, str]:
+        errors: dict[str, str] = {}
+        try:
+            clean_name = AdminManagementApplication._required(name, "company_name", "a company name")
+        except AdminValidationError as exc:
+            clean_name = ""
+            errors.update(exc.errors)
+        try:
+            clean_pattern = AdminManagementApplication._email_pattern(email_pattern)
+        except AdminValidationError as exc:
+            clean_pattern = ""
+            errors.update(exc.errors)
+        if errors:
+            raise AdminValidationError(errors)
+        return clean_name, clean_pattern
+
+    @staticmethod
+    def _filename(value: str | None, field: str, extensions: tuple[str, ...]) -> str:
+        if not isinstance(value, str):
+            raise AdminValidationError({field: "Choose a file with an accepted filename."})
+        filename = value.strip()
+        if (
+            not filename or len(filename) > 255
+            or any(ord(char) < 32 or ord(char) == 127 for char in filename)
+            or "/" in filename or "\\" in filename
+            or PurePosixPath(filename).name != filename or PureWindowsPath(filename).name != filename
+            or not filename.casefold().endswith(extensions)
+        ):
+            accepted = ", ".join(extensions)
+            raise AdminValidationError({field: f"Choose a file with one of these extensions: {accepted}."})
+        return filename
+
+    @staticmethod
+    def _file_contents(contents: bytes | None, field: str, limit: int, label: str) -> bytes:
+        if not isinstance(contents, bytes) or not contents:
+            raise AdminValidationError({field: f"Upload a non-empty {label}."})
+        if len(contents) > limit:
+            raise AdminValidationError({field: f"The {label} must be {limit // (1024 * 1024)} MB or smaller."})
+        return contents
+
+    @staticmethod
     def _checks(checks: tuple[str, ...]) -> tuple[str, ...]:
+        if not isinstance(checks, (tuple, list)) or any(not isinstance(item, str) for item in checks):
+            raise AdminValidationError({"checks": "Select at least one valid validation check."})
         clean = tuple(dict.fromkeys(checks))
         if not clean or any(item not in AVAILABLE_CHECKS for item in clean):
             raise AdminValidationError({"checks": "Select at least one valid validation check."})
@@ -98,33 +193,36 @@ class AdminManagementApplication:
 
     def save_details(self, actor: Principal, draft_id: str, version: int, process_name: str, period: str) -> SubmissionDraft:
         owner_id = self._authorize(actor)
-        process_name = self._required(process_name, "process_name", "a process name")
-        period = self._required(period, "period", "a submission period")
-        return self.repository.update_draft_details(owner_id, draft_id, version, process_name, period)
+        fields = self._required_fields({"process_name": (process_name, "a process name"), "period": (period, "a submission period")})
+        try:
+            return self.repository.update_draft_details(owner_id, draft_id, version, fields["process_name"], fields["period"])
+        except KeyError as exc:
+            raise AdminNotFound("The draft could not be found or has expired.") from exc
 
     def save_rules(self, actor: Principal, draft_id: str, version: int, filename: str, contents: bytes) -> SubmissionDraft:
         owner_id = self._authorize(actor)
-        if not filename.lower().endswith((".yaml", ".yml")) or not contents:
-            raise AdminValidationError({"rules": "Upload a non-empty YAML file (.yaml or .yml)."})
-        if len(contents) > 10 * 1024 * 1024:
-            raise AdminValidationError({"rules": "The rules file must be smaller than 10 MB."})
+        filename = self._filename(filename, "rules", (".yaml", ".yml"))
+        contents = self._file_contents(contents, "rules", 10 * 1024 * 1024, "YAML file")
         try:
             self.file_validator.validate_rules(contents)
         except ValueError as exc:
             raise AdminValidationError({"rules": str(exc)}) from exc
-        return self.repository.save_draft_rules(owner_id, draft_id, version, filename, contents)
+        try:
+            return self.repository.save_draft_rules(owner_id, draft_id, version, filename, contents)
+        except KeyError as exc:
+            raise AdminNotFound("The draft could not be found or has expired.") from exc
 
     def save_checks(self, actor: Principal, draft_id: str, version: int, checks: tuple[str, ...]) -> SubmissionDraft:
-        return self.repository.save_draft_checks(self._authorize(actor), draft_id, version, self._checks(checks))
+        try:
+            return self.repository.save_draft_checks(self._authorize(actor), draft_id, version, self._checks(checks))
+        except KeyError as exc:
+            raise AdminNotFound("The draft could not be found or has expired.") from exc
 
     def add_company(self, actor: Principal, draft_id: str, version: int, name: str, email_pattern: str, filename: str, contents: bytes) -> SubmissionDraft:
         owner_id = self._authorize(actor)
-        name = self._required(name, "company_name", "a company name")
-        email_pattern = self._required(email_pattern, "email_pattern", "an email address or domain")
-        if not filename.lower().endswith(".xlsx") or not contents:
-            raise AdminValidationError({"template": "Upload an Excel template (.xlsx)."})
-        if len(contents) > 100 * 1024 * 1024:
-            raise AdminValidationError({"template": "The template must be smaller than 100 MB."})
+        name, email_pattern = self._company_fields(name, email_pattern)
+        filename = self._filename(filename, "template", (".xlsx",))
+        contents = self._file_contents(contents, "template", 100 * 1024 * 1024, "Excel template")
         try:
             self.file_validator.validate_template(contents)
         except ValueError as exc:
@@ -133,15 +231,14 @@ class AdminManagementApplication:
             return self.repository.add_draft_company(owner_id, draft_id, version, name, email_pattern, filename, contents)
         except ValueError as exc:
             raise AdminValidationError({"company_name": str(exc)}) from exc
+        except KeyError as exc:
+            raise AdminNotFound("The draft could not be found or has expired.") from exc
 
     def add_submission_company(self, actor: Principal, submission_id: str, version: int, name: str, email_pattern: str, filename: str, contents: bytes) -> SubmissionConfig:
         actor_id = self._authorize(actor)
-        name = self._required(name, "company_name", "a company name")
-        email_pattern = self._required(email_pattern, "email_pattern", "an email address or domain")
-        if not filename.lower().endswith(".xlsx") or not contents:
-            raise AdminValidationError({"template": "Upload an Excel template (.xlsx)."})
-        if len(contents) > 100 * 1024 * 1024:
-            raise AdminValidationError({"template": "The template must be smaller than 100 MB."})
+        name, email_pattern = self._company_fields(name, email_pattern)
+        filename = self._filename(filename, "template", (".xlsx",))
+        contents = self._file_contents(contents, "template", 100 * 1024 * 1024, "Excel template")
         try:
             self.file_validator.validate_template(contents)
         except ValueError as exc:
@@ -153,26 +250,30 @@ class AdminManagementApplication:
 
     def create_submission(self, actor: Principal, draft_id: str, version: int, idempotency_key: str | None = None) -> SubmissionConfig:
         owner_id = self._authorize(actor)
-        draft = self.get_draft(actor, draft_id)
-        if not draft.process_name or not draft.period:
-            raise AdminValidationError({"details": "Enter the process name and submission period."})
-        if not draft.has_rules or not draft.selected_checks or not draft.companies:
-            raise AdminValidationError({"configuration": "Upload rules, select checks and add at least one company."})
+        key = idempotency_key if idempotency_key is not None else uuid4().hex
+        if not isinstance(key, str) or not key.strip() or len(key) > 200 or any(ord(char) < 32 for char in key):
+            raise AdminValidationError({"configuration": "The create request could not be identified. Reload the page and try again."})
+        draft = self.repository.get_draft(owner_id, draft_id)
+        if draft is not None:
+            if not draft.process_name or not draft.period:
+                raise AdminValidationError({"details": "Enter the process name and submission period."})
+            if not draft.has_rules or not draft.selected_checks or not draft.companies:
+                raise AdminValidationError({"configuration": "Upload rules, select checks and add at least one company."})
         try:
-            return self.repository.create_submission(owner_id, draft_id, version, idempotency_key or uuid4().hex)
+            return self.repository.create_submission(owner_id, draft_id, version, key)
+        except KeyError as exc:
+            raise AdminNotFound("The draft could not be found.") from exc
         except ValueError as exc:
             raise AdminValidationError({"configuration": str(exc)}) from exc
 
     def update_submission(self, actor: Principal, submission_id: str, version: int, status: str, checks: tuple[str, ...], rules_filename: str | None = None, rules_contents: bytes | None = None) -> SubmissionConfig:
         self._authorize(actor)
-        if status not in {"open", "closed"}:
+        if not isinstance(status, str) or status not in {"open", "closed"}:
             raise AdminValidationError({"status": "Choose Open or Closed."})
         rules = None
-        if rules_filename or rules_contents:
-            if not rules_filename or not rules_filename.lower().endswith((".yaml", ".yml")) or not rules_contents:
-                raise AdminValidationError({"rules": "Upload a non-empty YAML file (.yaml or .yml)."})
-            if len(rules_contents) > 10 * 1024 * 1024:
-                raise AdminValidationError({"rules": "The rules file must be smaller than 10 MB."})
+        if rules_filename is not None or rules_contents is not None:
+            rules_filename = self._filename(rules_filename, "rules", (".yaml", ".yml"))
+            rules_contents = self._file_contents(rules_contents, "rules", 10 * 1024 * 1024, "YAML file")
             try:
                 self.file_validator.validate_rules(rules_contents)
             except ValueError as exc:
@@ -185,15 +286,12 @@ class AdminManagementApplication:
 
     def update_company(self, actor: Principal, submission_id: str, company_id: str, version: int, name: str, email_pattern: str, filename: str | None = None, contents: bytes | None = None) -> SubmissionConfig:
         self._authorize(actor)
-        name = self._required(name, "company_name", "a company name")
-        email_pattern = self._required(email_pattern, "email_pattern", "an email address or domain")
+        name, email_pattern = self._company_fields(name, email_pattern)
         template = None
-        if filename or contents:
-            if not filename or not filename.lower().endswith(".xlsx") or not contents:
-                raise AdminValidationError({"template": "Upload an Excel template (.xlsx)."})
+        if filename is not None or contents is not None:
+            filename = self._filename(filename, "template", (".xlsx",))
+            contents = self._file_contents(contents, "template", 100 * 1024 * 1024, "Excel template")
             template = (filename, contents)
-            if len(contents) > 100 * 1024 * 1024:
-                raise AdminValidationError({"template": "The template must be smaller than 100 MB."})
             try:
                 self.file_validator.validate_template(contents)
             except ValueError as exc:

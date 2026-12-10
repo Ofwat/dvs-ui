@@ -51,17 +51,30 @@ class SQLiteAdminConfigurationRepository:
                     template_contents BLOB NOT NULL, last_login TEXT, modified_at TEXT
                 );
                 CREATE TABLE IF NOT EXISTS create_requests (
-                    idempotency_key TEXT PRIMARY KEY, submission_id TEXT NOT NULL REFERENCES submissions(id)
+                    idempotency_key TEXT PRIMARY KEY, submission_id TEXT NOT NULL REFERENCES submissions(id),
+                    owner_id TEXT NOT NULL DEFAULT '', draft_id TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS admin_audit (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL,
                     resource_id TEXT NOT NULL, details TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
             """)
+            self._connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_companies_name ON companies(submission_id, lower(name))")
+            self._connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_companies_email ON companies(submission_id, lower(email_pattern))")
+            self._connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_draft_companies_name ON draft_companies(draft_id, lower(name))")
+            self._connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_draft_companies_email ON draft_companies(draft_id, lower(email_pattern))")
             for column_name, column_type in (("last_login", "TEXT"), ("modified_at", "TEXT")):
                 columns = {row["name"] for row in self._connection.execute("PRAGMA table_info(draft_companies)")}
                 if column_name not in columns:
                     self._connection.execute(f"ALTER TABLE draft_companies ADD COLUMN {column_name} {column_type}")
+            request_columns = {row["name"] for row in self._connection.execute("PRAGMA table_info(create_requests)")}
+            for column_name in ("owner_id", "draft_id"):
+                if column_name not in request_columns:
+                    self._connection.execute(f"ALTER TABLE create_requests ADD COLUMN {column_name} TEXT NOT NULL DEFAULT ''")
+            self._prune_audit()
+
+    def _prune_audit(self):
+        self._connection.execute("DELETE FROM admin_audit WHERE created_at < datetime('now', '-30 days')")
 
     def _companies(self, table: str, parent_column: str, parent_id: str) -> tuple[CompanyConfig, ...]:
         rows = self._connection.execute(
@@ -83,6 +96,7 @@ class SQLiteAdminConfigurationRepository:
         return SubmissionDraft(row["id"], row["process_name"], row["period"], row["rules_filename"], row["rules_contents"] is not None, tuple(json.loads(row["selected_checks"])), row["version"], self._companies("draft_companies", "draft_id", draft_id))
 
     def _draft_row(self, owner_id: str, draft_id: str, version: int):
+        self._discard_expired_drafts()
         row = self._connection.execute("SELECT version FROM drafts WHERE id=? AND owner_id=?", (draft_id, owner_id)).fetchone()
         if row is None:
             raise KeyError("Draft not found")
@@ -96,7 +110,23 @@ class SQLiteAdminConfigurationRepository:
         if row["version"] != version:
             raise AdminConflict("This submission changed. Reload it before saving.")
 
+    def _update_draft_versioned(self, owner_id: str, draft_id: str, version: int, statement: str, values: tuple):
+        self._discard_expired_drafts()
+        cursor = self._connection.execute(statement, (*values, draft_id, owner_id, version))
+        if cursor.rowcount == 1:
+            return
+        self._draft_row(owner_id, draft_id, version)
+        raise AdminConflict("This draft changed. Reload it before saving.")
+
+    def _increment_submission_version(self, submission_id: str, version: int):
+        cursor = self._connection.execute("UPDATE submissions SET version=version+1 WHERE id=? AND version=?", (submission_id, version))
+        if cursor.rowcount == 1:
+            return
+        self._submission_row(submission_id, version)
+        raise AdminConflict("This submission changed. Reload it before saving.")
+
     def _audit(self, actor_id: str, action: str, resource_id: str, details: str = ""):
+        self._prune_audit()
         self._connection.execute("INSERT INTO admin_audit(actor_id,action,resource_id,details) VALUES(?,?,?,?)", (actor_id, action, resource_id, details))
 
     def _discard_expired_drafts(self):
@@ -114,6 +144,7 @@ class SQLiteAdminConfigurationRepository:
     def create_draft(self, owner_id: str):
         draft_id = str(uuid4())
         with self._lock, self._connection:
+            self._prune_audit()
             self._discard_expired_drafts()
             self._connection.execute("INSERT INTO drafts(id,owner_id) VALUES(?,?)", (draft_id, owner_id))
             return self._draft(draft_id)
@@ -126,22 +157,25 @@ class SQLiteAdminConfigurationRepository:
 
     def update_draft_details(self, owner_id: str, draft_id: str, version: int, process_name: str, period: str):
         with self._lock, self._connection:
-            self._draft_row(owner_id, draft_id, version)
-            self._connection.execute("UPDATE drafts SET process_name=?,period=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=?", (process_name, period, draft_id))
+            self._update_draft_versioned(owner_id, draft_id, version,
+                "UPDATE drafts SET process_name=?,period=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?",
+                (process_name, period))
             self._audit(owner_id, "draft.details_saved", draft_id)
             return self._draft(draft_id)
 
     def save_draft_rules(self, owner_id: str, draft_id: str, version: int, filename: str, contents: bytes):
         with self._lock, self._connection:
-            self._draft_row(owner_id, draft_id, version)
-            self._connection.execute("UPDATE drafts SET rules_filename=?,rules_contents=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=?", (filename, sqlite3.Binary(contents), draft_id))
+            self._update_draft_versioned(owner_id, draft_id, version,
+                "UPDATE drafts SET rules_filename=?,rules_contents=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?",
+                (filename, sqlite3.Binary(contents)))
             self._audit(owner_id, "draft.rules_staged", draft_id)
             return self._draft(draft_id)
 
     def save_draft_checks(self, owner_id: str, draft_id: str, version: int, checks: tuple[str, ...]):
         with self._lock, self._connection:
-            self._draft_row(owner_id, draft_id, version)
-            self._connection.execute("UPDATE drafts SET selected_checks=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=?", (json.dumps(checks), draft_id))
+            self._update_draft_versioned(owner_id, draft_id, version,
+                "UPDATE drafts SET selected_checks=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?",
+                (json.dumps(checks),))
             self._audit(owner_id, "draft.checks_saved", draft_id)
             return self._draft(draft_id)
 
@@ -151,15 +185,21 @@ class SQLiteAdminConfigurationRepository:
             duplicate = self._connection.execute("SELECT 1 FROM draft_companies WHERE draft_id=? AND (lower(name)=lower(?) OR lower(email_pattern)=lower(?))", (draft_id, name, email_pattern)).fetchone()
             if duplicate:
                 raise ValueError("A company with the same name or email pattern is already configured.")
-            self._connection.execute("INSERT INTO draft_companies(id,draft_id,name,email_pattern,template_filename,template_contents) VALUES(?,?,?,?,?,?)", (str(uuid4()), draft_id, name, email_pattern, filename, sqlite3.Binary(contents)))
-            self._connection.execute("UPDATE drafts SET created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=?", (draft_id,))
+            try:
+                self._connection.execute("INSERT INTO draft_companies(id,draft_id,name,email_pattern,template_filename,template_contents) VALUES(?,?,?,?,?,?)", (str(uuid4()), draft_id, name, email_pattern, filename, sqlite3.Binary(contents)))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("A company with the same name or email pattern is already configured.") from exc
+            self._update_draft_versioned(owner_id, draft_id, version,
+                "UPDATE drafts SET created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?", ())
             self._audit(owner_id, "draft.company_added", draft_id, name)
             return self._draft(draft_id)
 
     def create_submission(self, owner_id: str, draft_id: str, version: int, idempotency_key: str):
         with self._lock, self._connection:
-            prior = self._connection.execute("SELECT submission_id FROM create_requests WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+            prior = self._connection.execute("SELECT submission_id,owner_id,draft_id FROM create_requests WHERE idempotency_key=?", (idempotency_key,)).fetchone()
             if prior:
+                if prior["owner_id"] != owner_id or prior["draft_id"] != draft_id:
+                    raise AdminConflict("This create request was already used.")
                 return self._submission(prior["submission_id"])
             self._draft_row(owner_id, draft_id, version)
             draft = self._connection.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
@@ -170,24 +210,24 @@ class SQLiteAdminConfigurationRepository:
             self._connection.execute("INSERT INTO submissions(id,process_name,period,status,rules_filename,rules_contents,selected_checks,version) VALUES(?,?,?,?,?,?,?,1)", (submission_id, draft["process_name"], draft["period"], "open", draft["rules_filename"], draft["rules_contents"], draft["selected_checks"]))
             for company in companies:
                 self._connection.execute("INSERT INTO companies(id,submission_id,name,email_pattern,template_filename,template_contents) VALUES(?,?,?,?,?,?)", (company["id"], submission_id, company["name"], company["email_pattern"], company["template_filename"], company["template_contents"]))
-            self._connection.execute("INSERT INTO create_requests(idempotency_key,submission_id) VALUES(?,?)", (idempotency_key, submission_id))
+            self._connection.execute("INSERT INTO create_requests(idempotency_key,submission_id,owner_id,draft_id) VALUES(?,?,?,?)", (idempotency_key, submission_id, owner_id, draft_id))
             self._audit(owner_id, "submission.created", submission_id)
             self._connection.execute("DELETE FROM drafts WHERE id=?", (draft_id,))
             return self._submission(submission_id)
 
     def update_submission(self, actor_id: str, submission_id: str, version: int, *, status: str, checks: tuple[str, ...], rules: tuple[str, bytes] | None = None):
         with self._lock, self._connection:
-            self._submission_row(submission_id, version)
             if rules:
-                self._connection.execute("UPDATE submissions SET status=?,selected_checks=?,rules_filename=?,rules_contents=?,version=version+1 WHERE id=?", (status, json.dumps(checks), rules[0], sqlite3.Binary(rules[1]), submission_id))
+                cursor = self._connection.execute("UPDATE submissions SET status=?,selected_checks=?,rules_filename=?,rules_contents=?,version=version+1 WHERE id=? AND version=?", (status, json.dumps(checks), rules[0], sqlite3.Binary(rules[1]), submission_id, version))
             else:
-                self._connection.execute("UPDATE submissions SET status=?,selected_checks=?,version=version+1 WHERE id=?", (status, json.dumps(checks), submission_id))
+                cursor = self._connection.execute("UPDATE submissions SET status=?,selected_checks=?,version=version+1 WHERE id=? AND version=?", (status, json.dumps(checks), submission_id, version))
+            if cursor.rowcount != 1:
+                self._submission_row(submission_id, version)
             self._audit(actor_id, "submission.updated", submission_id, status)
             return self._submission(submission_id)
 
     def update_company(self, actor_id: str, submission_id: str, company_id: str, version: int, *, name: str, email_pattern: str, template: tuple[str, bytes] | None = None):
         with self._lock, self._connection:
-            self._submission_row(submission_id, version)
             existing = self._connection.execute("SELECT id FROM companies WHERE id=? AND submission_id=?", (company_id, submission_id)).fetchone()
             if not existing:
                 raise KeyError("Company not found")
@@ -197,24 +237,29 @@ class SQLiteAdminConfigurationRepository:
             ).fetchone()
             if duplicate:
                 raise ValueError("A company with the same name or email pattern is already configured.")
-            if template:
-                self._connection.execute("UPDATE companies SET name=?,email_pattern=?,template_filename=?,template_contents=?,modified_at=CURRENT_TIMESTAMP WHERE id=?", (name, email_pattern, template[0], sqlite3.Binary(template[1]), company_id))
-            else:
-                self._connection.execute("UPDATE companies SET name=?,email_pattern=?,modified_at=CURRENT_TIMESTAMP WHERE id=?", (name, email_pattern, company_id))
-            self._connection.execute("UPDATE submissions SET version=version+1 WHERE id=?", (submission_id,))
+            try:
+                if template:
+                    self._connection.execute("UPDATE companies SET name=?,email_pattern=?,template_filename=?,template_contents=?,modified_at=CURRENT_TIMESTAMP WHERE id=?", (name, email_pattern, template[0], sqlite3.Binary(template[1]), company_id))
+                else:
+                    self._connection.execute("UPDATE companies SET name=?,email_pattern=?,modified_at=CURRENT_TIMESTAMP WHERE id=?", (name, email_pattern, company_id))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("A company with the same name or email pattern is already configured.") from exc
+            self._increment_submission_version(submission_id, version)
             self._audit(actor_id, "company.updated", company_id, submission_id)
             return self._submission(submission_id)
 
     def remove_company(self, actor_id: str, submission_id: str, company_id: str, version: int):
         with self._lock, self._connection:
-            self._submission_row(submission_id, version)
+            existing = self._connection.execute("SELECT id FROM companies WHERE id=? AND submission_id=?", (company_id, submission_id)).fetchone()
+            if not existing:
+                raise KeyError("Company not found")
             count = self._connection.execute("SELECT COUNT(*) FROM companies WHERE submission_id=?", (submission_id,)).fetchone()[0]
             if count <= 1:
                 raise ValueError("A submission must have at least one configured company.")
+            self._increment_submission_version(submission_id, version)
             cursor = self._connection.execute("DELETE FROM companies WHERE id=? AND submission_id=?", (company_id, submission_id))
             if not cursor.rowcount:
                 raise KeyError("Company not found")
-            self._connection.execute("UPDATE submissions SET version=version+1 WHERE id=?", (submission_id,))
             self._audit(actor_id, "company.removed", company_id, submission_id)
             return self._submission(submission_id)
 
@@ -234,7 +279,6 @@ class SQLiteAdminConfigurationRepository:
 
     def add_company_to_submission(self, actor_id: str, submission_id: str, version: int, name: str, email_pattern: str, filename: str, contents: bytes):
         with self._lock, self._connection:
-            self._submission_row(submission_id, version)
             duplicate = self._connection.execute(
                 "SELECT 1 FROM companies WHERE submission_id=? AND (lower(name)=lower(?) OR lower(email_pattern)=lower(?))",
                 (submission_id, name, email_pattern),
@@ -242,8 +286,11 @@ class SQLiteAdminConfigurationRepository:
             if duplicate:
                 raise ValueError("A company with the same name or email pattern is already configured.")
             company_id = str(uuid4())
-            self._connection.execute("INSERT INTO companies(id,submission_id,name,email_pattern,template_filename,template_contents) VALUES(?,?,?,?,?,?)", (company_id, submission_id, name, email_pattern, filename, sqlite3.Binary(contents)))
-            self._connection.execute("UPDATE submissions SET version=version+1 WHERE id=?", (submission_id,))
+            try:
+                self._connection.execute("INSERT INTO companies(id,submission_id,name,email_pattern,template_filename,template_contents) VALUES(?,?,?,?,?,?)", (company_id, submission_id, name, email_pattern, filename, sqlite3.Binary(contents)))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("A company with the same name or email pattern is already configured.") from exc
+            self._increment_submission_version(submission_id, version)
             self._audit(actor_id, "company.added", company_id, submission_id)
             return self._submission(submission_id)
 

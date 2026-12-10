@@ -2,6 +2,7 @@
 
 from dash import dcc, html
 from datetime import datetime
+import json
 from urllib.parse import parse_qs
 
 from components import (
@@ -26,7 +27,7 @@ from components import (
 from .application import AVAILABLE_CHECKS
 from .models import CompanyConfig, SubmissionConfig, SubmissionDraft
 from .application import AdminManagementApplication
-from .models import AdminFlowError
+from .models import AdminFlowError, AdminNotFound
 
 
 CHECK_OPTIONS = [
@@ -261,7 +262,18 @@ def render_admin_page(application: AdminManagementApplication, actor, pathname: 
     parts = [part for part in path_only.strip("/").split("/") if part]
     query = parse_qs((search or "").lstrip("?"))
     errors = {}
-    if query.get("admin_error"):
+    if query.get("admin_errors"):
+        try:
+            parsed_errors = json.loads(query["admin_errors"][0])
+            if isinstance(parsed_errors, dict):
+                errors = {
+                    str(key): str(message)
+                    for key, message in parsed_errors.items()
+                    if isinstance(key, str) and isinstance(message, str)
+                }
+        except (TypeError, ValueError):
+            errors = {}
+    if not errors and query.get("admin_error"):
         errors[query.get("admin_field", ["configuration"])[0]] = query["admin_error"][0]
     notice = query.get("admin_notice", [""])[0]
     try:
@@ -291,7 +303,7 @@ def render_admin_page(application: AdminManagementApplication, actor, pathname: 
             submission = application.get_submission(actor, parts[2])
             company = next((item for item in submission.companies if item.company_id == parts[4]), None)
             if company is None:
-                raise ValueError("The company could not be found.")
+                raise AdminNotFound("The company could not be found.")
             if len(parts) == 6 and parts[5] == "remove":
                 return remove_company_page(submission, company, errors)
             if len(parts) == 5:

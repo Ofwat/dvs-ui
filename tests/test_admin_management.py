@@ -1,12 +1,18 @@
 import unittest
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from flask import Flask
+from dash import Dash, html
 
 from openpyxl import Workbook
 
 from admin_flow.application import AdminManagementApplication
 from admin_flow.file_validation import AdminConfigurationFileValidator
-from admin_flow.models import AdminAccessDenied, AdminConflict, AdminValidationError
+from admin_flow.models import AdminAccessDenied, AdminConflict, AdminNotFound, AdminValidationError
 from admin_flow.public_adapter import ConfiguredSubmissionRepository, ConfiguredTemplateRepository
+from admin_flow.dash_adapter import _decode_upload, _expected_version, register_admin_callbacks
 from admin_flow.sqlite_repository import SQLiteAdminConfigurationRepository
 from admin_flow.state_machine import AdminEvent, AdminState, transition
 from admin_flow.views import details_page, edit_submission_page
@@ -46,6 +52,34 @@ class AdminManagementTests(unittest.TestCase):
             self.application.list_submissions(USER)
         with self.assertRaises(AdminAccessDenied):
             self.application.start_draft(USER)
+        with self.assertRaises(AdminAccessDenied):
+            self.application.get_template(USER, self.submission.submission_id, self.submission.companies[0].company_id)
+
+    def test_draft_is_owner_scoped_for_reads_writes_and_cancel(self):
+        other_admin = Principal("other-tenant", "other-admin", "admin@ofwat.gov.uk", "Other Admin", "Ofwat", "admin")
+        draft = self.application.start_draft(ADMIN)
+        self.assertIsNone(self.repository.get_draft(other_admin.subject, draft.draft_id))
+        with self.assertRaises(AdminNotFound):
+            self.application.save_details(other_admin, draft.draft_id, draft.version, "Other", "2026")
+        self.application.discard_draft(other_admin, draft.draft_id)
+        self.assertIsNotNone(self.repository.get_draft(ADMIN.subject, draft.draft_id))
+
+    def test_expired_draft_cannot_be_updated_through_a_stale_callback(self):
+        draft = self.application.start_draft(ADMIN)
+        with self.repository._connection:
+            self.repository._connection.execute("UPDATE drafts SET created_at=datetime('now','-2 hours') WHERE id=?", (draft.draft_id,))
+        with self.assertRaises(AdminNotFound):
+            self.application.save_details(ADMIN, draft.draft_id, draft.version, "Annual Returns", "2026 to 2027")
+
+    def test_local_admin_audit_retention_is_one_month(self):
+        with self.repository._connection:
+            self.repository._connection.execute(
+                "INSERT INTO admin_audit(actor_id,action,resource_id,created_at) VALUES(?,?,?,datetime('now','-31 days'))",
+                (ADMIN.subject, "old.event", "old-resource"),
+            )
+        self.application.start_draft(ADMIN)
+        old_events = self.repository._connection.execute("SELECT COUNT(*) FROM admin_audit WHERE action='old.event'").fetchone()[0]
+        self.assertEqual(old_events, 0)
 
     def test_creation_persists_details_rules_checks_and_company_templates(self):
         stored = self.application.get_submission(ADMIN, self.submission.submission_id)
@@ -108,6 +142,50 @@ class AdminManagementTests(unittest.TestCase):
         with self.assertRaises(AdminValidationError):
             self.application.save_rules(ADMIN, draft.draft_id, draft.version, "bad.yaml", b"key: [")
 
+    def test_create_retry_returns_the_same_submission_after_draft_is_deleted(self):
+        replay = self.application.create_submission(ADMIN, self.draft.draft_id, self.draft.version, "create-test")
+        self.assertEqual(replay.submission_id, self.submission.submission_id)
+
+    def test_idempotency_key_cannot_be_reused_for_a_different_owner_or_draft(self):
+        with self.assertRaises(AdminConflict):
+            self.repository.create_submission("other-tenant:other-admin", "different-draft", 1, "create-test")
+
+    def test_invalid_form_inputs_are_rejected_together(self):
+        draft = self.application.start_draft(ADMIN)
+        with self.assertRaises(AdminValidationError) as captured:
+            self.application.save_details(ADMIN, draft.draft_id, draft.version, "", "")
+        self.assertEqual(set(captured.exception.errors), {"process_name", "period"})
+        with self.assertRaises(AdminValidationError) as captured:
+            self.application.add_company(ADMIN, draft.draft_id, draft.version, "", "not-an-email-or-domain", "../evil.xlsx", self.template_a)
+        self.assertEqual(set(captured.exception.errors), {"company_name", "email_pattern"})
+
+    def test_malformed_check_values_and_client_filenames_are_rejected(self):
+        draft = self.application.start_draft(ADMIN)
+        for invalid_checks in (None, "formula_difference", (None,), ("unknown",)):
+            with self.subTest(invalid_checks=invalid_checks), self.assertRaises(AdminValidationError):
+                self.application.save_checks(ADMIN, draft.draft_id, draft.version, invalid_checks)
+        with self.assertRaises(AdminValidationError):
+            self.application.add_submission_company(ADMIN, self.submission.submission_id, self.submission.version, "South Water", "south.example", "..\\payload.xlsx", self.template_a)
+
+    def test_untrusted_callback_upload_and_version_values_fail_as_validation_errors(self):
+        self.assertEqual(_decode_upload(123), b"")
+        self.assertEqual(_decode_upload("data:application/octet-stream;base64,%%%"), b"")
+        encoded_too_large = "data:application/octet-stream;base64," + ("A" * 8)
+        with self.assertRaises(AdminValidationError):
+            _decode_upload(encoded_too_large, max_bytes=3, field="rules")
+        for invalid in (None, True, 0, -1, [], "NaN", "9" * 5000):
+            with self.subTest(version=type(invalid).__name__):
+                with self.assertRaises(AdminValidationError):
+                    _expected_version(invalid)
+        self.assertEqual(_expected_version("12"), 12)
+
+    def test_stale_updates_and_last_company_removal_are_atomic(self):
+        company = self.submission.companies[0]
+        updated = self.application.update_company(ADMIN, self.submission.submission_id, company.company_id, self.submission.version, "Anglian Water Group", "*@anglianwater.co.uk")
+        with self.assertRaises(AdminConflict):
+            self.application.add_submission_company(ADMIN, updated.submission_id, self.submission.version, "Southern Water", "*@southernwater.co.uk", "southern.xlsx", xlsx_bytes("s"))
+        self.assertEqual(len(self.application.get_submission(ADMIN, updated.submission_id).companies), 2)
+
     def test_company_can_be_added_after_submission_creation(self):
         updated = self.application.add_submission_company(
             ADMIN,
@@ -132,6 +210,40 @@ class AdminManagementTests(unittest.TestCase):
                 "Thames Water",
                 "*@different.example",
             )
+
+    def test_template_validator_rejects_non_workbooks_and_malformed_workbook_xml(self):
+        validator = AdminConfigurationFileValidator()
+        with self.assertRaises(ValueError):
+            validator.validate_template(b"not an xlsx")
+        malformed = BytesIO()
+        from zipfile import ZIP_DEFLATED, ZipFile
+        with ZipFile(malformed, "w", compression=ZIP_DEFLATED) as package:
+            package.writestr("[Content_Types].xml", "<Types/>")
+            package.writestr("xl/workbook.xml", "<workbook>")
+        with self.assertRaises(ValueError):
+            validator.validate_template(malformed.getvalue())
+
+    def test_admin_download_endpoints_require_admin_and_prevent_caching(self):
+        submissions = ConfiguredSubmissionRepository(self.repository, SampleSubmissionRepository())
+        templates = ConfiguredTemplateRepository(self.repository, SampleTemplateRepository())
+        public_flow = ManagedPublicFlow(submissions, templates, validation=object())
+        server = Flask("admin-download-test")
+        server.secret_key = "test-only-secret"
+        dash_app = Dash(__name__, server=server)
+        dash_app.layout = html.Div()
+        register_admin_callbacks(dash_app, self.application, public_flow)
+        client = server.test_client()
+        rules_path = f"/admin/submissions/{self.submission.submission_id}/rules/download"
+        self.assertEqual(client.get(rules_path).status_code, 401)
+        with client.session_transaction() as session:
+            session["identity_principal"] = USER.to_session()
+        self.assertEqual(client.get(rules_path).status_code, 403)
+        with client.session_transaction() as session:
+            session["identity_principal"] = ADMIN.to_session()
+        response = client.get(rules_path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
 
     def test_state_machine_guards_expected_management_transitions(self):
         self.assertEqual(transition(AdminState.SUBMISSION_LIST, AdminEvent.ADD_SUBMISSION), AdminState.CREATE_DETAILS)
