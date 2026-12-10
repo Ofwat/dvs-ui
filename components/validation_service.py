@@ -424,6 +424,18 @@ def build_template_download_link(filename: str, href: str):
     )
 
 
+def build_download_button(label: str, href: str, *, filename: str):
+    """Render a GOV.UK button-style link for an immediate file download."""
+    return html.A(
+        label,
+        href=href,
+        download=filename,
+        className="govuk-button",
+        role="button",
+        **{"data-module": "govuk-button"},
+    )
+
+
 def build_primary_button(label: str, *, element_id: str | None = None, type: str = "button"):
     props = {"id": element_id} if element_id else {}
     return html.Button(
@@ -459,9 +471,10 @@ def build_warning_button(label: str, *, element_id: str | None = None, type: str
     )
 
 
-def build_back_link(label: str = "Back", href: str = "#"):
+def build_back_link(label: str = "Back", href: str = "#", *, element_id: str | None = None):
     """Render an in-app back link without reloading session-scoped page state."""
-    return dcc.Link(label, href=href, className="govuk-back-link")
+    props = {"id": element_id} if element_id else {}
+    return dcc.Link(label, href=href, className="govuk-back-link", **props)
 
 
 def build_status_tag(label: str, *, status: str):

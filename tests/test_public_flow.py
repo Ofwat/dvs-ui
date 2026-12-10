@@ -26,13 +26,27 @@ from public_flow import (
 )
 from public_flow.demo_template import build_demo_template
 from public_flow.views import build_public_flow_page
-from public_flow.navigation import path_for_context, screen_for_context
+from public_flow.navigation import back_path_for_context, is_back_navigation, path_for_context, screen_for_context
 from services.basic_validation import validate_basic_workbooks
 
 
 def _upload(contents: bytes) -> str:
     encoded = base64.b64encode(contents).decode("ascii")
     return f"data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,{encoded}"
+
+
+def _table_headers(table_wrapper):
+    table = table_wrapper.children
+    header_row = table.children[1].children.children
+    return [cell.children for cell in header_row]
+
+
+def _table_rows(table_wrapper):
+    table = table_wrapper.children
+    return [
+        [cell.children for cell in row.children]
+        for row in table.children[2].children
+    ]
 
 
 class InlineValidationJobs:
@@ -137,6 +151,48 @@ class PublicFlowTests(unittest.TestCase):
         self.assertEqual(context.validation_job_id, "")
         self.assertEqual(context.workbook_filename, "")
 
+    def test_managed_flow_reports_structure_mismatch_against_dummy_template(self):
+        candidate = load_workbook(BytesIO(build_demo_template()))
+        candidate.active.title = "Guidance"
+        candidate.create_sheet("Quarterly_Data")
+        candidate.create_sheet("Code Transformations")
+        candidate.create_sheet("Flat File")
+        stream = BytesIO()
+        candidate.save(stream)
+        candidate.close()
+
+        context = self.flow.submit_workbook(
+            self._to_upload(), self.owner_id, "SWB.xlsx", _upload(stream.getvalue())
+        )
+        context = self.flow.poll_validation(context, self.owner_id)
+
+        self.assertEqual(context.state, FlowState.NEEDS_CHANGES)
+        result = self.flow.get_validation_result(self.owner_id, context.validation_job_id)
+        outcomes = {outcome.rule_code: outcome for outcome in result.outcomes}
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(outcomes["sheet_structure"].status, "issues")
+        self.assertEqual(outcomes["formula_difference"].status, "not_run")
+        self.assertEqual(outcomes["unexpected_formula"].status, "not_run")
+        detail = build_public_flow_page("results/sheet_structure", context, result.to_dict())
+        findings_table = detail.children[-1].children
+        finding_rows = findings_table.children[2].children
+        self.assertEqual(len(finding_rows), 5)
+        self.assertEqual(
+            [row.children[0].children for row in finding_rows],
+            ["Data", "Guidance", "Quarterly_Data", "Code Transformations", "Flat File"],
+        )
+        self.assertEqual(
+            _table_headers(detail.children[-1]),
+            ["Sheet", "Expected", "Found", "Explanation"],
+        )
+        missing_sheet = next(
+            row for row in _table_rows(detail.children[-1]) if row[0] == "Data"
+        )
+        self.assertEqual(
+            missing_sheet,
+            ["Data", "Sheet Data", "No sheet", "Expected sheet was removed."],
+        )
+
     def test_starting_again_resets_a_completed_flow(self):
         completed = self.flow.find_submission(self.context, self.owner_id, "aaaa-bbbb-cccc-1234")
         completed = self.flow.continue_to_upload(completed)
@@ -163,10 +219,15 @@ class PublicFlowTests(unittest.TestCase):
     def test_closed_submission_reset_action_uses_shared_action_spacing(self):
         page = build_public_flow_page(
             "closed",
-            FlowContext(state=FlowState.SUBMISSION_CLOSED),
+            FlowContext(
+                state=FlowState.SUBMISSION_CLOSED,
+                submission_id=SampleSubmissionRepository.CLOSED_SAMPLE.submission_id,
+                submission=SampleSubmissionRepository.CLOSED_SAMPLE,
+            ),
         )
 
-        action_group = page.children[2]
+        self.assertEqual(page.children[0].className, "govuk-back-link")
+        action_group = page.children[3]
         self.assertEqual(action_group.className, "app-action-group")
         self.assertEqual(action_group.children[0].id, "reset-public-flow")
         self.assertEqual(action_group.children[0].children, "Enter another submission ID")
@@ -261,7 +322,68 @@ class PublicFlowTests(unittest.TestCase):
             "results/formula_difference",
         )
 
-    def test_submission_found_template_download_uses_a_server_navigation_link(self):
+    def test_back_navigation_is_available_for_safe_managed_flow_steps(self):
+        submission = SampleSubmissionRepository.SAMPLE
+        submission_found = FlowContext(
+            state=FlowState.SUBMISSION_FOUND,
+            submission_id=submission.submission_id,
+            submission=submission,
+        )
+        upload = FlowContext(state=FlowState.UPLOAD_WORKBOOK, submission_id=submission.submission_id, submission=submission)
+        validating = FlowContext(state=FlowState.VALIDATING, submission_id=submission.submission_id, submission=submission)
+
+        self.assertEqual(back_path_for_context(FlowContext(state=FlowState.ENTER_SUBMISSION_ID)), "/")
+        self.assertEqual(back_path_for_context(submission_found), "/public-flow/submission-id")
+        self.assertEqual(back_path_for_context(upload), "/public-flow/submission-found")
+        self.assertEqual(back_path_for_context(validating), "/public-flow/upload-workbook")
+        self.assertTrue(is_back_navigation(upload, "/public-flow/submission-found"))
+        self.assertFalse(is_back_navigation(upload, "/public-flow/success"))
+        self.assertTrue(is_back_navigation(submission_found, "/public-flow/start"))
+        self.assertTrue(is_back_navigation(validating, "/public-flow/upload-workbook"))
+
+    def test_back_from_validation_cancels_owner_scoped_job_and_returns_to_upload(self):
+        context = self.flow.submit_workbook(
+            self._to_upload(), self.owner_id, "completed.xlsx", _upload(build_demo_template())
+        )
+
+        returned = self.flow.go_back(context, self.owner_id)
+
+        self.assertEqual(returned.state, FlowState.UPLOAD_WORKBOOK)
+        self.assertEqual(self.jobs.owner_id, self.owner_id)
+        self.assertEqual(self.jobs.cancelled_job_ids, ["job-123"])
+        self.assertEqual(returned.validation_job_id, "")
+        self.assertEqual(returned.workbook_filename, "")
+
+    def test_back_transition_preserves_submission_id_and_clears_upload_error(self):
+        submission = SampleSubmissionRepository.SAMPLE
+        found = FlowContext(
+            state=FlowState.SUBMISSION_FOUND,
+            submission_id=submission.submission_id,
+            submission=submission,
+        )
+        upload = transition(found, TransitionEvent.CONTINUE_TO_UPLOAD)
+        with_error = FlowContext(
+            state=FlowState.SERVICE_ERROR,
+            submission_id=upload.submission_id,
+            submission=upload.submission,
+            workbook_filename="final.xlsx",
+            validation_job_id="stale-job",
+            error="Try again.",
+        )
+
+        back_to_id = transition(found, TransitionEvent.GO_BACK)
+        back_to_found = transition(with_error, TransitionEvent.GO_BACK)
+
+        self.assertEqual(back_to_id.state, FlowState.ENTER_SUBMISSION_ID)
+        self.assertEqual(back_to_id.submission_id, submission.submission_id)
+        self.assertIsNone(back_to_id.submission)
+        self.assertEqual(back_to_found.state, FlowState.SUBMISSION_FOUND)
+        self.assertEqual(back_to_found.submission, submission)
+        self.assertEqual(back_to_found.workbook_filename, "")
+        self.assertEqual(back_to_found.validation_job_id, "")
+        self.assertEqual(back_to_found.error, "")
+
+    def test_submission_found_template_download_uses_a_shared_govuk_download_button(self):
         context = FlowContext(
             state=FlowState.SUBMISSION_FOUND,
             submission=Submission(
@@ -274,20 +396,62 @@ class PublicFlowTests(unittest.TestCase):
         )
 
         page = build_public_flow_page("submission-found", context)
-        template_link = page.children[2].children
+        self.assertEqual(page.children[0].className, "govuk-back-link")
+        action_group = page.children[3]
+        template_link = action_group.children[0]
 
         self.assertEqual(template_link.to_plotly_json()["type"], "A")
+        self.assertEqual(template_link.className, "govuk-button")
+        self.assertEqual(template_link.role, "button")
+        self.assertEqual(template_link.download, "AFW_QD_template.xlsx")
         self.assertEqual(
             template_link.href,
             "/submission-files/aaaa-bbbb-cccc-1234/template",
         )
+        self.assertEqual(action_group.children[1].children, "Continue to upload")
+
+    def test_checking_workbook_has_back_link_to_upload(self):
+        context = FlowContext(
+            state=FlowState.VALIDATING,
+            submission=SampleSubmissionRepository.SAMPLE,
+            validation_job_id="job-123",
+        )
+
+        page = build_public_flow_page("checking-workbook", context)
+
+        self.assertEqual(page.children[0].className, "govuk-back-link")
+        self.assertEqual(page.children[0].href, "/public-flow/upload-workbook")
+
+    def test_results_page_has_back_link_to_upload(self):
+        context = FlowContext(
+            state=FlowState.NEEDS_CHANGES,
+            submission=SampleSubmissionRepository.SAMPLE,
+            workbook_filename="final.xlsx",
+            validation_job_id="job-123",
+        )
+        result = {
+            "status": "failed",
+            "error_count": 1,
+            "warning_count": 0,
+            "outcomes": [],
+            "events": [],
+        }
+
+        page = build_public_flow_page("needs-changes", context, result)
+
+        self.assertEqual(page.children[0].className, "govuk-back-link")
+        self.assertEqual(page.children[0].href, "/public-flow/upload-workbook")
 
     def test_upload_page_provides_an_updateable_error_summary_for_file_type_feedback(self):
         page = build_public_flow_page(
             "upload-workbook",
-            FlowContext(state=FlowState.UPLOAD_WORKBOOK),
+            FlowContext(
+                state=FlowState.UPLOAD_WORKBOOK,
+                submission_id=SampleSubmissionRepository.SAMPLE.submission_id,
+                submission=SampleSubmissionRepository.SAMPLE,
+            ),
         )
-        error_summary = page.children[1]
+        error_summary = page.children[2]
 
         self.assertEqual(error_summary.id, "public-workbook-error-summary")
         self.assertTrue(error_summary.hidden)
@@ -296,14 +460,16 @@ class PublicFlowTests(unittest.TestCase):
             "upload-workbook",
             FlowContext(
                 state=FlowState.UPLOAD_WORKBOOK,
+                submission_id=SampleSubmissionRepository.SAMPLE.submission_id,
+                submission=SampleSubmissionRepository.SAMPLE,
                 error="The Excel workbook (.xlsx) must have a .xlsx extension.",
             ),
         )
 
-        self.assertFalse(error_page.children[1].hidden)
+        self.assertFalse(error_page.children[2].hidden)
         self.assertIn(
             "The Excel workbook (.xlsx) must have a .xlsx extension.",
-            str(error_page.children[1].children),
+            str(error_page.children[2].children),
         )
 
     def test_success_results_follow_example_flow_with_check_status(self):
@@ -331,6 +497,8 @@ class PublicFlowTests(unittest.TestCase):
         self.assertIn("govuk-notification-banner--success", markup)
         self.assertIn("final.xlsx passed all four validation checks", markup)
         self.assertIn("Check status", markup)
+        self.assertIn("Items checked", markup)
+        self.assertNotIn("Cells checked", markup)
         self.assertIn("Formula difference", markup)
         self.assertNotIn("File checked", markup)
         self.assertNotIn("Results for final.xlsx", markup)
@@ -392,15 +560,127 @@ class PublicFlowTests(unittest.TestCase):
 
         detail_page = build_public_flow_page("results/unexpected_formula", context, result)
 
+        self.assertEqual(detail_page.children[0].className, "govuk-back-link")
         self.assertIn("Unexpected formula", str(detail_page))
-        self.assertIn("final.xlsx has 1 issue", str(detail_page))
-        self.assertIn("Formula found in configured input cell", str(detail_page))
+        self.assertIn("final.xlsx has 1 finding", str(detail_page))
+        self.assertIn("A formula was used where a value was expected.", str(detail_page))
         self.assertNotIn("govuk-notification-banner", str(detail_page))
         self.assertIn("Back to validation results", str(detail_page))
 
         not_run_detail = build_public_flow_page("results/formula_error", context, result)
         self.assertIn("This check could not be run", str(not_run_detail))
         self.assertIn("No cached formula result is available.", str(not_run_detail))
+
+    def test_rule_details_use_the_requested_findings_columns_and_explanations(self):
+        context = FlowContext(
+            state=FlowState.NEEDS_CHANGES,
+            submission=SampleSubmissionRepository.SAMPLE,
+            workbook_filename="final.xlsx",
+        )
+        cases = (
+            (
+                "sheet_structure",
+                "Structure difference",
+                "Items checked",
+                [
+                    {
+                        "type": "error", "sheet_name": "G1", "cell_reference": None,
+                        "actual_value": "7 rows, 1 column", "expected_value": "5 rows, 6 columns",
+                        "description": "2 rows were added and 5 columns were removed.",
+                    },
+                    {
+                        "type": "error", "sheet_name": "H2", "cell_reference": None,
+                        "actual_value": "Sheet H2", "expected_value": "No sheet",
+                        "description": "Unexpected sheet was added.",
+                    },
+                    {
+                        "type": "error", "sheet_name": "J3", "cell_reference": None,
+                        "actual_value": "No sheet", "expected_value": "Sheet J3",
+                        "description": "Expected sheet was removed.",
+                    },
+                ],
+                ["Sheet", "Expected", "Found", "Explanation"],
+                [
+                    ["G1", "5 rows, 6 columns", "7 rows, 1 column", "2 rows were added and 5 columns were removed."],
+                    ["H2", "No sheet", "Sheet H2", "Unexpected sheet was added."],
+                    ["J3", "Sheet J3", "No sheet", "Expected sheet was removed."],
+                ],
+            ),
+            (
+                "formula_error",
+                "Formula error",
+                "Cells checked",
+                [
+                    {
+                        "type": "error", "sheet_name": "A1", "cell_reference": "B1",
+                        "actual_value": "#DIV/0!", "expected_value": None,
+                        "description": "Excel error value found: #DIV/0!",
+                    },
+                    {
+                        "type": "not_run", "sheet_name": "A3", "cell_reference": "F3",
+                        "actual_value": None, "expected_value": None,
+                        "description": "Formula result is unavailable because the workbook has no cached value",
+                    },
+                ],
+                ["Sheet", "Cell", "Error", "Explanation"],
+                [
+                    ["A1", "B1", "#DIV/0!", "Cached formula returns an error."],
+                    ["A3", "F3", "No cached value", "Recalculate the workbook to update the formula output."],
+                ],
+            ),
+            (
+                "formula_difference",
+                "Formula difference",
+                "Cells checked",
+                [
+                    {"type": "error", "sheet_name": "A1", "cell_reference": "B2", "expected_value": "=SUM(A1:A2)", "actual_value": "=A1+A2", "description": "Formula changed"},
+                    {"type": "error", "sheet_name": "A3", "cell_reference": "F4", "expected_value": "=A1", "actual_value": "15", "description": "Formula removed"},
+                    {"type": "error", "sheet_name": "Input_O1", "cell_reference": "AB21", "expected_value": "1002", "actual_value": "=1002", "description": "Formula added"},
+                ],
+                ["Sheet", "Cell", "Expected", "Found", "Explanation"],
+                [
+                    ["A1", "B2", "=SUM(A1:A2)", "=A1+A2", "Formula changed."],
+                    ["A3", "F4", "=A1", "15", "Formula removed."],
+                    ["Input_O1", "AB21", "1002", "=1002", "Formula added."],
+                ],
+            ),
+            (
+                "unexpected_formula",
+                "Unexpected formula",
+                "Cells checked",
+                [
+                    {
+                        "type": "error", "sheet_name": "Inputs", "cell_reference": "H13",
+                        "actual_value": "=SUM(B12:C12)", "expected_value": "user-entered value",
+                        "description": "Formula found in configured input cell",
+                    },
+                ],
+                ["Sheet", "Cell", "Formula found", "Explanation"],
+                [["Inputs", "H13", "=SUM(B12:C12)", "A formula was used where a value was expected."]],
+            ),
+        )
+
+        for rule_code, label, items_header, events, expected_headers, expected_rows in cases:
+            with self.subTest(rule_code=rule_code):
+                result = {
+                    "status": "failed",
+                    "error_count": sum(item["type"] == "error" for item in events),
+                    "warning_count": 0,
+                    "outcomes": [{
+                        "rule_code": rule_code, "label": label, "status": "issues",
+                        "issue_count": len(events), "processed_count": 12,
+                    }],
+                    "events": [
+                        {"rule_code": rule_code, "rule_label": label, **event}
+                        for event in events
+                    ],
+                }
+                page = build_public_flow_page(f"results/{rule_code}", context, result)
+                status_table = page.children[4]
+                findings_table = page.children[6]
+                self.assertEqual(_table_headers(status_table)[-1], items_header)
+                self.assertEqual(_table_headers(findings_table), expected_headers)
+                self.assertEqual(_table_rows(findings_table), expected_rows)
 
     def test_transition_rejects_events_that_are_invalid_for_current_state(self):
         with self.assertRaises(InvalidTransition):

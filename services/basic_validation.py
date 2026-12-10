@@ -216,6 +216,36 @@ def _validation_config(
     }
 
 
+def _worksheet_names(workbook_bytes: bytes) -> tuple[str, ...]:
+    """Read workbook tab names directly from the bounded XLSX package."""
+    with ZipFile(BytesIO(workbook_bytes)) as package:
+        workbook = ET.fromstring(package.read("xl/workbook.xml"))
+    sheets = workbook.find(f"{{{_SHEET_NS}}}sheets")
+    if sheets is None:
+        return ()
+    return tuple(sheet.get("name", "") for sheet in sheets)
+
+
+def _shape_label(rows: int, columns: int) -> str:
+    row_label = "row" if rows == 1 else "rows"
+    column_label = "column" if columns == 1 else "columns"
+    return f"{rows} {row_label}, {columns} {column_label}"
+
+
+def _shape_change_description(actual: dict[str, int], expected: dict[str, int]) -> str:
+    changes = []
+    for dimension, label in (("max_row", "row"), ("max_column", "column")):
+        difference = actual[dimension] - expected[dimension]
+        if not difference:
+            continue
+        count = abs(difference)
+        plural = "s" if count != 1 else ""
+        action = "added" if difference > 0 else "removed"
+        verb = "were" if count != 1 else "was"
+        changes.append(f"{count} {label}{plural} {verb} {action}")
+    return " and ".join(changes).capitalize() + "." if changes else "Worksheet dimensions differ."
+
+
 def _workbook_scan_profile(workbook_bytes: bytes) -> tuple[int, bool]:
     """Return the largest stored-cell count and whether an inflated sparse range exists."""
     main = f"{{{_SHEET_NS}}}"
@@ -288,21 +318,90 @@ def _serialise_result(
     input_colours: list[str],
     candidate_filename: str,
     template_filename: str,
+    candidate_sheet_names: tuple[str, ...],
+    template_sheet_names: tuple[str, ...],
 ) -> BasicValidationResult:
     events: list[BasicValidationFinding] = []
     for event_type, source in (("error", result.errors), ("warning", result.warnings), ("not_run", result.not_run)):
         for event in source:
+            actual_value = event.actual_value
+            expected_value = event.expected_value
+            description = event.description
+            if (
+                event.rule_code == "sheet_structure"
+                and isinstance(actual_value, dict)
+                and isinstance(expected_value, dict)
+                and {"max_row", "max_column"}.issubset(actual_value)
+                and {"max_row", "max_column"}.issubset(expected_value)
+            ):
+                description = _shape_change_description(actual_value, expected_value)
+                actual_value = _shape_label(actual_value["max_row"], actual_value["max_column"])
+                expected_value = _shape_label(expected_value["max_row"], expected_value["max_column"])
             events.append(BasicValidationFinding(
                 type=event_type,
                 rule_code=event.rule_code,
                 rule_label=CHECK_LABELS.get(event.rule_code, event.rule_code),
                 sheet_name=event.sheet_name,
                 cell_reference=event.cell_reference,
-                description=event.description,
-                actual_value=None if event.actual_value is None else str(event.actual_value),
-                expected_value=None if event.expected_value is None else str(event.expected_value),
+                description=description,
+                actual_value=None if actual_value is None else str(actual_value),
+                expected_value=None if expected_value is None else str(expected_value),
             )
             )
+
+    candidate_sheet_set = set(candidate_sheet_names)
+    template_sheet_set = set(template_sheet_names)
+    unmatched_sheets = candidate_sheet_set != template_sheet_set
+    if unmatched_sheets and "sheet_structure" in selected_checks:
+        missing_sheets = [name for name in template_sheet_names if name not in candidate_sheet_set]
+        unexpected_sheets = [name for name in candidate_sheet_names if name not in template_sheet_set]
+        for sheet_name in missing_sheets:
+            events.append(
+                BasicValidationFinding(
+                    type="error",
+                    rule_code="sheet_structure",
+                    rule_label=CHECK_LABELS["sheet_structure"],
+                    sheet_name=sheet_name,
+                    cell_reference=None,
+                    description="Expected sheet was removed.",
+                    actual_value="No sheet",
+                    expected_value=f"Sheet {sheet_name}",
+                )
+            )
+        for sheet_name in unexpected_sheets:
+            events.append(
+                BasicValidationFinding(
+                    type="error",
+                    rule_code="sheet_structure",
+                    rule_label=CHECK_LABELS["sheet_structure"],
+                    sheet_name=sheet_name,
+                    cell_reference=None,
+                    description="Unexpected sheet was added.",
+                    actual_value=f"Sheet {sheet_name}",
+                    expected_value="No sheet",
+                )
+            )
+
+    if unmatched_sheets:
+        unavailable_checks = {
+            "formula_difference": "The worksheet names do not match the template, so formula comparison is incomplete.",
+            "unexpected_formula": "The worksheet names do not match the template, so expected input cells could not be compared across the workbook.",
+        }
+        reported_not_run = {event.rule_code for event in events if event.type == "not_run"}
+        for rule_code, description in unavailable_checks.items():
+            if rule_code in selected_checks and rule_code not in reported_not_run:
+                events.append(
+                    BasicValidationFinding(
+                        type="not_run",
+                        rule_code=rule_code,
+                        rule_label=CHECK_LABELS[rule_code],
+                        sheet_name=None,
+                        cell_reference=None,
+                        description=description,
+                        actual_value=None,
+                        expected_value=None,
+                    )
+                )
 
     outcomes: list[BasicCheckOutcome] = []
     for rule_code, label in CHECK_LABELS.items():
@@ -312,16 +411,29 @@ def _serialise_result(
         rule_errors = sum(event.type == "error" for event in rule_events)
         rule_warnings = sum(event.type == "warning" for event in rule_events)
         not_run = any(event.type == "not_run" for event in rule_events)
-        outcomes.append(BasicCheckOutcome(
-            rule_code=rule_code,
-            label=label,
-            status="not_run" if not_run else "issues" if rule_errors else "warning" if rule_warnings else "passed",
-            issue_count=rule_errors + rule_warnings,
-            processed_count=result.processed_counts.get(rule_code, 0),
-        )
+        outcomes.append(
+            BasicCheckOutcome(
+                rule_code=rule_code,
+                label=label,
+                status=(
+                    "issues"
+                    if rule_errors
+                    else "not_run"
+                    if not_run
+                    else "warning"
+                    if rule_warnings
+                    else "passed"
+                ),
+                issue_count=rule_errors + rule_warnings,
+                processed_count=result.processed_counts.get(rule_code, 0),
+            )
         )
 
-    if "unexpected_formula" in selected_checks and not input_colours:
+    unexpected_formula_already_not_run = any(
+        event.rule_code == "unexpected_formula" and event.type == "not_run"
+        for event in events
+    )
+    if "unexpected_formula" in selected_checks and not input_colours and not unexpected_formula_already_not_run:
         events.append(
             BasicValidationFinding(
                 type="not_run",
@@ -350,15 +462,15 @@ def _serialise_result(
             for outcome in outcomes
         ]
 
-    has_errors = bool(result.errors)
-    has_not_run = bool(result.not_run) or ("unexpected_formula" in selected_checks and not input_colours)
+    has_errors = any(event.type == "error" for event in events)
+    has_not_run = any(event.type == "not_run" for event in events)
     return BasicValidationResult(
         status="failed" if has_errors else "incomplete" if has_not_run or not result.complete else "passed",
         candidate_filename=candidate_filename,
         template_filename=template_filename,
         selected_count=len(selected_checks),
-        error_count=len(result.errors),
-        warning_count=len(result.warnings),
+        error_count=sum(event.type == "error" for event in events),
+        warning_count=sum(event.type == "warning" for event in events),
         complete=result.complete and not has_not_run,
         outcomes=tuple(outcomes),
         events=tuple(events),
@@ -373,6 +485,8 @@ def validate_basic_workbooks(
 ) -> BasicValidationResult:
     """Run selected DataPrepKit checks; upload bytes are deleted when this call returns."""
     selected, candidate_bytes, template_bytes = _validate_basic_request_inputs(request)
+    candidate_sheet_names = _worksheet_names(candidate_bytes)
+    template_sheet_names = _worksheet_names(template_bytes)
     input_colours = _template_input_colours(template_bytes) if "unexpected_formula" in selected else []
     use_in_memory_mode = _should_use_in_memory_mode(
         candidate_bytes,
@@ -417,6 +531,8 @@ def validate_basic_workbooks(
             input_colours,
             Path(request.candidate_filename or "final workbook.xlsx").name,
             Path(request.template_filename or "template.xlsx").name,
+            candidate_sheet_names,
+            template_sheet_names,
         )
 
 

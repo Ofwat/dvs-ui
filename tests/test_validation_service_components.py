@@ -23,6 +23,7 @@ from components.validation_service import (
     build_primary_button,
     build_secondary_button,
     build_data_table,
+    build_download_button,
     build_progress_indicator,
     build_progress_region,
     build_select,
@@ -52,6 +53,17 @@ class ValidationServiceComponentTests(unittest.TestCase):
 
         self.assertEqual(button.className, "govuk-button govuk-button--secondary")
         self.assertEqual(button.id, "download-results")
+
+    def test_download_button_uses_the_official_button_treatment_and_download_semantics(self):
+        button = build_download_button(
+            "Download template", "/template.xlsx", filename="template.xlsx"
+        )
+
+        self.assertEqual(button.to_plotly_json()["type"], "A")
+        self.assertEqual(button.className, "govuk-button")
+        self.assertEqual(button.href, "/template.xlsx")
+        self.assertEqual(button.download, "template.xlsx")
+        self.assertEqual(button.role, "button")
 
     def test_validation_results_own_shared_result_markup(self):
         component = build_validation_results(

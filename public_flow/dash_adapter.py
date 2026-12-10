@@ -10,7 +10,7 @@ from io import BytesIO
 from application.basic_validation_reports import build_results_csv, build_results_filename
 from components.validation_service import build_error_summary
 from .application import ManagedPublicFlow
-from .navigation import path_for_context
+from .navigation import is_back_navigation, path_for_context
 from .state_machine import FlowContext, FlowState, TransitionEvent, transition
 from .views import PUBLIC_FLOW_ENTRY_PATH, PUBLIC_FLOW_PATH, PUBLIC_FLOW_START_PATH
 from services.identity.web import authenticated_action, current_principal
@@ -42,13 +42,14 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         prevent_initial_call=True,
     )
     @authenticated_action
-    def enter_public_flow(pathname, raw_context):
-        if pathname != PUBLIC_FLOW_ENTRY_PATH:
-            raise PreventUpdate
+    def navigate_public_flow(pathname, raw_context):
         context = FlowContext.from_dict(raw_context)
-        if context.state is not FlowState.START:
+        if pathname == PUBLIC_FLOW_ENTRY_PATH and context.state is FlowState.START:
+            return flow.start(context).to_dict()
+        if is_back_navigation(context, pathname):
+            return flow.go_back(context, owner_id_provider()).to_dict()
+        else:
             raise PreventUpdate
-        return flow.start(context).to_dict()
 
     @app.callback(
         Output("url", "pathname"),

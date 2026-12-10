@@ -341,6 +341,85 @@ class BasicValidationTests(unittest.TestCase):
         self.assertTrue(any(event.rule_code == "formula_difference" for event in result.events))
         self.assertEqual(result.candidate_filename, "final.xlsx")
 
+    def test_mismatched_workbook_tabs_fail_structure_and_do_not_pass_uncomparable_checks(self):
+        template = Workbook()
+        template.active.title = "Data"
+        template.active["A1"] = "Expected template tab"
+
+        candidate = Workbook()
+        candidate.active.title = "Guidance"
+        candidate.active["A1"] = "Instructions"
+        candidate.active["B1"] = "=1+1"
+        for name in ("Quarterly_Data", "Code Transformations", "Flat File"):
+            candidate.create_sheet(name)
+
+        result = validate_basic_workbooks(
+            BasicValidationRequest(
+                candidate_contents=_upload(candidate),
+                candidate_filename="SWB.xlsx",
+                template_contents=_upload(template),
+                template_filename="dummy-template.xlsx",
+                selected_checks=(
+                    "formula_difference",
+                    "sheet_structure",
+                    "formula_error",
+                    "unexpected_formula",
+                ),
+            )
+        )
+
+        outcomes = {outcome.rule_code: outcome for outcome in result.outcomes}
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(outcomes["sheet_structure"].status, "issues")
+        self.assertEqual(outcomes["formula_difference"].status, "not_run")
+        self.assertEqual(outcomes["unexpected_formula"].status, "not_run")
+        self.assertIn(outcomes["formula_error"].status, {"passed", "not_run"})
+        structure_events = [
+            event for event in result.events
+            if event.rule_code == "sheet_structure" and event.type == "error"
+        ]
+        self.assertEqual(len(structure_events), 5)
+        missing_event = next(event for event in structure_events if event.sheet_name == "Data")
+        self.assertEqual(missing_event.expected_value, "Sheet Data")
+        self.assertEqual(missing_event.actual_value, "No sheet")
+        unexpected_event = next(
+            event for event in structure_events if event.sheet_name == "Quarterly_Data"
+        )
+        self.assertEqual(unexpected_event.actual_value, "Sheet Quarterly_Data")
+        self.assertEqual(unexpected_event.expected_value, "No sheet")
+        self.assertTrue(any(
+            event.rule_code == "formula_difference"
+            and event.type == "not_run"
+            and "worksheet names do not match" in event.description
+            for event in result.events
+        ))
+
+    def test_structure_findings_summarise_expected_and_found_sheet_dimensions(self):
+        template = Workbook()
+        template.active.title = "G1"
+        template.active["A1"] = "start"
+        template.active["F5"] = "end"
+
+        candidate = Workbook()
+        candidate.active.title = "G1"
+        candidate.active["A1"] = "start"
+        candidate.active["A7"] = "end"
+
+        result = validate_basic_workbooks(
+            BasicValidationRequest(
+                candidate_contents=_upload(candidate),
+                candidate_filename="final.xlsx",
+                template_contents=_upload(template),
+                template_filename="template.xlsx",
+                selected_checks=("sheet_structure",),
+            )
+        )
+
+        event = next(item for item in result.events if item.rule_code == "sheet_structure")
+        self.assertEqual(event.expected_value, "5 rows, 6 columns")
+        self.assertEqual(event.actual_value, "7 rows, 1 column")
+        self.assertEqual(event.description, "2 rows were added and 5 columns were removed.")
+
     def test_unexpected_formula_uses_blank_filled_template_cells(self):
         template = Workbook()
         template.active.title = "Data"

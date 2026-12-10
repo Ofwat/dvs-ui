@@ -80,6 +80,12 @@ class ManagedPublicFlow:
             context = FlowContext()
         return transition(context, TransitionEvent.START_NOW)
 
+    def go_back(self, context: FlowContext, owner_id: str) -> FlowContext:
+        """Move back and cancel this user's active validation before leaving it."""
+        if context.state is FlowState.VALIDATING:
+            return self.cancel_validation(context, owner_id)
+        return transition(context, TransitionEvent.GO_BACK)
+
     def find_submission(self, context: FlowContext, owner_id: str, submission_id: str | None) -> FlowContext:
         context = transition(context, TransitionEvent.SUBMIT_SUBMISSION_ID, submission_id=submission_id)
         if context.state is not FlowState.LOOKING_UP_SUBMISSION:

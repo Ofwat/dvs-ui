@@ -12,12 +12,15 @@ The flow is based on the current screen mockups in `pages/mockup_flow_preview.py
 stateDiagram-v2
     [*] --> Start
     Start --> EnterSubmissionID: Start now
+    EnterSubmissionID --> Start: Back
     EnterSubmissionID --> LookingUpSubmission: Submit ID
     LookingUpSubmission --> EnterSubmissionID: ID is invalid or not found
     LookingUpSubmission --> SubmissionClosed: Submission is closed
     LookingUpSubmission --> SubmissionFound: ID matches an open submission
     SubmissionClosed --> EnterSubmissionID: Try another ID
+    SubmissionFound --> EnterSubmissionID: Back
     SubmissionFound --> UploadWorkbook: Continue
+    UploadWorkbook --> SubmissionFound: Back
     UploadWorkbook --> UploadWorkbook: File missing or invalid
     UploadWorkbook --> Validating: Submit valid XLSX
     Validating --> ValidationError: Service cannot complete checks
@@ -50,13 +53,16 @@ stateDiagram-v2
 | Current state | User or system event | Guard or result | Next state |
 | --- | --- | --- | --- |
 | `Start` | Select **Start now** | Always | `EnterSubmissionID` |
+| `EnterSubmissionID` | Select **Back** | Leave the submission journey and return to the service home page. | `Start` |
 | `EnterSubmissionID` | Submit ID | ID is empty or malformed | `EnterSubmissionID` with an accessible error summary and field error |
 | `EnterSubmissionID` | Submit ID | ID has an acceptable format | `LookingUpSubmission` |
 | `LookingUpSubmission` | Lookup completes | No matching submission | `EnterSubmissionID` with a useful error; retain the entered ID |
 | `LookingUpSubmission` | Lookup completes | Match is closed | `SubmissionClosed` |
 | `LookingUpSubmission` | Lookup completes | Match is open | `SubmissionFound` |
 | `SubmissionClosed` | Select **Try another ID** | Clear data tied to the previous submission | `EnterSubmissionID` |
+| `SubmissionFound` | Select **Back** | Keep the entered ID so it can be corrected; clear the looked-up submission. | `EnterSubmissionID` |
 | `SubmissionFound` | Select **Continue to upload** | Submission remains open | `UploadWorkbook` |
+| `UploadWorkbook` or `ValidationError` | Select **Back** | Keep the found submission; clear transient upload/error data. | `SubmissionFound` |
 | `SubmissionFound` | Download template | Download succeeds or fails | Remain in `SubmissionFound` |
 | `UploadWorkbook` | Submit upload | No file, wrong file type, or other upload validation error | `UploadWorkbook` with an accessible error summary and field error |
 | `UploadWorkbook` | Submit upload | File is an accepted XLSX and submission is open | `Validating` |
@@ -82,6 +88,7 @@ stateDiagram-v2
 7. **Recheck mutable conditions before consequential transitions.** For example, confirm that a submission is still open before accepting an upload or retry.
 8. **Reset data when switching submissions.** Do not carry the previous submission's company, template, upload, validation job or results into the next ID.
 9. **Errors must be accessible.** For form errors, provide a summary linked to the relevant field and an inline field error. Explain service errors in plain language and provide a safe next action.
+10. **Back links follow state transitions.** Put the GOV.UK back link before the page heading on steps that have a safe previous state. Resolve it through the flow API and state machine so returning from submission details or upload restores the correct state. Do not offer Back while a validation job is running; provide the explicit cancel action instead. On issue detail pages, Back returns to the same validation results.
 
 ## Upload privacy and lifecycle requirements
 

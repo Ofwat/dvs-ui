@@ -22,6 +22,7 @@ class FlowState(str, Enum):
 
 class TransitionEvent(str, Enum):
     START_NOW = "start_now"
+    GO_BACK = "go_back"
     SUBMIT_SUBMISSION_ID = "submit_submission_id"
     SUBMISSION_RESOLVED = "submission_resolved"
     SUBMISSION_NOT_FOUND = "submission_not_found"
@@ -98,6 +99,31 @@ def transition(
     """Return a new context for an event, without performing side effects."""
     if event is TransitionEvent.RESET:
         return FlowContext(state=FlowState.ENTER_SUBMISSION_ID)
+
+    if event is TransitionEvent.GO_BACK:
+        if context.state is FlowState.ENTER_SUBMISSION_ID:
+            return FlowContext(state=FlowState.START)
+        if context.state in {FlowState.SUBMISSION_FOUND, FlowState.SUBMISSION_CLOSED}:
+            return FlowContext(
+                state=FlowState.ENTER_SUBMISSION_ID,
+                submission_id=context.submission_id,
+            )
+        if context.state in {FlowState.UPLOAD_WORKBOOK, FlowState.SERVICE_ERROR} and context.submission:
+            return replace(
+                context,
+                state=FlowState.SUBMISSION_FOUND,
+                workbook_filename="",
+                error="",
+                validation_job_id="",
+            )
+        if context.state in {FlowState.SUCCEEDED, FlowState.NEEDS_CHANGES} and context.submission:
+            return replace(
+                context,
+                state=FlowState.UPLOAD_WORKBOOK,
+                workbook_filename="",
+                error="",
+                validation_job_id="",
+            )
 
     if event is TransitionEvent.START_NOW and context.state is FlowState.START:
         return FlowContext(state=FlowState.ENTER_SUBMISSION_ID)

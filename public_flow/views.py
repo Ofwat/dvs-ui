@@ -9,6 +9,7 @@ from components.validation_service import (
     build_action_group,
     build_back_link,
     build_data_table,
+    build_download_button,
     build_error_summary,
     build_file_upload,
     build_notification_banner,
@@ -20,6 +21,7 @@ from components.validation_service import (
 )
 
 from .state_machine import FlowContext, FlowState
+from .navigation import back_path_for_context
 
 
 PUBLIC_FLOW_PATH = "/public-flow"
@@ -27,10 +29,83 @@ PUBLIC_FLOW_ENTRY_PATH = f"{PUBLIC_FLOW_PATH}/start"
 PUBLIC_FLOW_START_PATH = f"{PUBLIC_FLOW_PATH}/submission-id"
 
 
+def _finding_table(rule_code: str, findings: list[dict[str, Any]]):
+    if rule_code == "sheet_structure":
+        headers = ["Sheet", "Expected", "Found", "Explanation"]
+        rows = [
+            [
+                event.get("sheet_name") or "",
+                event.get("expected_value") or "No sheet",
+                event.get("actual_value") or "No sheet",
+                event.get("description") or "",
+            ]
+            for event in findings
+        ]
+    elif rule_code == "formula_error":
+        headers = ["Sheet", "Cell", "Error", "Explanation"]
+        rows = [
+            [
+                event.get("sheet_name") or "",
+                event.get("cell_reference") or "",
+                "No cached value" if event.get("type") == "not_run" else event.get("actual_value") or "",
+                (
+                    "Recalculate the workbook to update the formula output."
+                    if event.get("type") == "not_run"
+                    else "Cached formula returns an error."
+                ),
+            ]
+            for event in findings
+        ]
+    elif rule_code == "formula_difference":
+        headers = ["Sheet", "Cell", "Expected", "Found", "Explanation"]
+        rows = [
+            [
+                event.get("sheet_name") or "",
+                event.get("cell_reference") or "",
+                event.get("expected_value") or "",
+                event.get("actual_value") or "",
+                _with_full_stop(event.get("description") or ""),
+            ]
+            for event in findings
+        ]
+    elif rule_code == "unexpected_formula":
+        headers = ["Sheet", "Cell", "Formula found", "Explanation"]
+        rows = [
+            [
+                event.get("sheet_name") or "",
+                event.get("cell_reference") or "",
+                event.get("actual_value") or "",
+                "A formula was used where a value was expected.",
+            ]
+            for event in findings
+        ]
+    else:
+        headers = ["Sheet", "Cell", "Details", "Actual value", "Expected value"]
+        rows = [
+            [
+                event.get("sheet_name") or "",
+                event.get("cell_reference") or "",
+                event.get("description") or "",
+                event.get("actual_value") or "",
+                event.get("expected_value") or "",
+            ]
+            for event in findings
+        ]
+    return headers, rows
+
+
+def _with_full_stop(text: str) -> str:
+    text = text.strip()
+    return text if not text or text.endswith((".", "!", "?")) else f"{text}."
+
+
 def _result_page(context: FlowContext, validation_result: dict[str, Any] | None):
+    result_back_path = back_path_for_context(context)
+    result_back_link = build_back_link(href=result_back_path) if result_back_path else None
     if not validation_result or validation_result.get("status") == "service_error":
         return html.Div(
             [
+                *([result_back_link] if result_back_link else []),
                 build_page_heading("Validation results"),
                 build_notification_banner(
                     "Results are no longer available",
@@ -123,11 +198,12 @@ def _result_page(context: FlowContext, validation_result: dict[str, Any] | None)
         )
 
     children = [
+        *([result_back_link] if result_back_link else []),
         build_page_heading(page_title),
         build_notification_banner(banner_title, banner_message, kind=banner_kind),
         html.H2("Check status", className="govuk-heading-m"),
         build_data_table(
-            ["Check", "Status", "Issues", "Cells checked"],
+            ["Check", "Status", "Issues", "Items checked"],
             outcome_rows,
             caption="Validation check results",
             first_column_is_row_header=True,
@@ -164,13 +240,26 @@ def _result_detail_page(
     events = [
         event for event in validation_result.get("events", []) if event.get("rule_code") == rule_code
     ]
+    cell_formula_cache_not_run = [
+        event
+        for event in events
+        if rule_code == "formula_error"
+        and event.get("type") == "not_run"
+        and event.get("sheet_name")
+        and event.get("cell_reference")
+    ]
     findings = [event for event in events if event.get("type") in {"error", "warning"}]
-    not_run = [event for event in events if event.get("type") == "not_run"]
+    findings.extend(cell_formula_cache_not_run)
+    cell_cache_event_ids = {id(event) for event in cell_formula_cache_not_run}
+    not_run = [
+        event for event in events
+        if event.get("type") == "not_run" and id(event) not in cell_cache_event_ids
+    ]
     if findings:
         heading = outcome["label"]
         finding_count = len(findings)
-        issue_text = "issue" if finding_count == 1 else "issues"
-        message = f"{context.workbook_filename} has {finding_count} {issue_text} for this check."
+        finding_label = "finding" if finding_count == 1 else "findings"
+        message = f"{context.workbook_filename} has {finding_count} {finding_label} for this check."
     elif not_run:
         heading = outcome["label"]
         message = f"This check could not be run. {not_run[0]['description']}"
@@ -184,11 +273,12 @@ def _result_detail_page(
         else f"{PUBLIC_FLOW_PATH}/success"
     )
     children = [
+        build_back_link("Back to validation results", href=result_path),
         build_page_heading(heading),
         html.P(message, className="govuk-body"),
         html.H2("Check status", className="govuk-heading-m"),
         build_data_table(
-            ["Status", "Issues", "Cells checked"],
+            ["Status", "Issues", "Items checked" if rule_code == "sheet_structure" else "Cells checked"],
             [[
                 {
                     "passed": "Passed",
@@ -203,21 +293,13 @@ def _result_detail_page(
         ),
     ]
     if findings:
+        finding_headers, finding_rows = _finding_table(rule_code, findings)
         children.extend(
             [
                 html.H2("Findings", className="govuk-heading-m"),
                 build_data_table(
-                    ["Sheet", "Cell", "Details", "Actual value", "Expected value"],
-                    [
-                        [
-                            event.get("sheet_name") or "",
-                            event.get("cell_reference") or "",
-                            event["description"],
-                            event.get("actual_value") or "",
-                            event.get("expected_value") or "",
-                        ]
-                        for event in findings
-                    ],
+                    finding_headers,
+                    finding_rows,
                     caption=f"{outcome['label']} findings",
                 ),
             ]
@@ -229,7 +311,6 @@ def _result_detail_page(
                 html.Ul([html.Li(event["description"]) for event in not_run], className="govuk-list"),
             ]
         )
-    children.append(build_back_link("Back to validation results", href=result_path))
     return html.Div(children)
 
 
@@ -238,6 +319,9 @@ def build_public_flow_page(
     context: FlowContext,
     validation_result: dict[str, Any] | None = None,
 ):
+    back_path = back_path_for_context(context)
+    back_link = build_back_link(href=back_path) if back_path else None
+
     if (
         screen.startswith("results/")
         and context.state in {FlowState.SUCCEEDED, FlowState.NEEDS_CHANGES}
@@ -250,6 +334,7 @@ def build_public_flow_page(
         submission = context.submission
         return html.Div(
             [
+                *([back_link] if back_link else []),
                 build_page_heading("Submission found", hint="Check these details before you upload your workbook."),
                 build_summary_list(
                     [
@@ -260,16 +345,15 @@ def build_public_flow_page(
                         {"key": "Template", "value": submission.template_filename},
                     ]
                 ),
-                html.P(
-                    html.A(
-                        f"Download {submission.template_filename}",
-                        href=f"/submission-files/{submission.submission_id}/template",
-                        className="govuk-link",
-                    ),
-                    className="govuk-body",
-                ),
                 build_action_group(
-                    [build_primary_button("Continue to upload", element_id="continue-public-upload")]
+                    [
+                        build_download_button(
+                            "Download template",
+                            f"/submission-files/{submission.submission_id}/template",
+                            filename=submission.template_filename,
+                        ),
+                        build_primary_button("Continue to upload", element_id="continue-public-upload"),
+                    ]
                 ),
             ]
         )
@@ -298,11 +382,12 @@ def build_public_flow_page(
                 ),
             ]
         )
-        return html.Div(parts)
+        return html.Div([*([back_link] if back_link else []), *parts])
 
     if screen == "checking-workbook" and context.state is FlowState.VALIDATING:
         return html.Div(
             [
+                *([back_link] if back_link else []),
                 build_page_heading("Checking your workbook", hint="We are running the validation checks for this submission."),
                 build_progress_region(
                     "Checking your workbook",
@@ -321,6 +406,7 @@ def build_public_flow_page(
     if screen == "closed" and context.state is FlowState.SUBMISSION_CLOSED:
         return html.Div(
             [
+                *([back_link] if back_link else []),
                 build_page_heading("This submission is closed"),
                 html.P("Contact the person who asked you to submit this workbook if you think you should still be able to submit it.", className="govuk-body"),
                 build_action_group(
@@ -336,6 +422,7 @@ def build_public_flow_page(
 
     error = context.error or None
     parts = [
+        *([back_link] if back_link else []),
         build_page_heading(
             "Enter your submission ID",
             hint="Enter the ID from your submission invitation. For local testing, use aaaa-bbbb-cccc-1234.",
