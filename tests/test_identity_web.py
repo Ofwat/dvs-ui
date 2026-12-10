@@ -69,6 +69,26 @@ class IdentityWebTests(unittest.TestCase):
         self.assertEqual(component.children.className, "govuk-grid-column-full")
         self.assertIn("/auth/local?next=%2Fbasic-validation", page)
 
+    def test_sign_in_failures_use_shared_notification_banner(self):
+        cases = {
+            "unavailable": "Microsoft sign-in is not configured",
+            "signin": "There is a problem signing in",
+            "expired": "There is a problem signing in",
+        }
+
+        for error, title in cases.items():
+            with self.subTest(error=error):
+                page = str(
+                    build_sign_in_page(
+                        _Identity().sign_in_options(),
+                        error=error,
+                    )
+                )
+
+                self.assertIn("govuk-notification-banner", page)
+                self.assertIn(title, page)
+                self.assertNotIn("govuk-error-summary", page)
+
     def test_local_account_redirects_to_requested_safe_path(self):
         response = self.client.get("/auth/local?next=%2Fbasic-validation")
         self.assertEqual(response.status_code, 302)

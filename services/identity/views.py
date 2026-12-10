@@ -4,7 +4,7 @@ from urllib.parse import quote
 
 from dash import dcc, html
 
-from components.validation_service import build_page_grid
+from components import build_notification_banner, build_page_grid
 
 from .application import SignInOptions
 from .models import Principal
@@ -20,20 +20,18 @@ def build_sign_in_page(
     children = [html.H1("Sign in", className="govuk-heading-xl")]
     if error == "unavailable":
         children.append(
-            html.Div(
-                [html.H2("Microsoft sign-in is not configured", className="govuk-heading-m"),
-                 html.P("Set the Entra application settings for this environment, then try again.", className="govuk-body")],
-                className="govuk-error-summary",
-                role="alert",
+            build_notification_banner(
+                "Microsoft sign-in is not configured",
+                "Set the Entra application settings for this environment, then try again.",
+                kind="failure",
             )
         )
     elif error in {"signin", "expired"}:
         children.append(
-            html.Div(
-                [html.H2("There is a problem signing in", className="govuk-heading-m"),
-                 html.P("Your sign-in could not be completed. Try again.", className="govuk-body")],
-                className="govuk-error-summary",
-                role="alert",
+            build_notification_banner(
+                "There is a problem signing in",
+                "Your sign-in could not be completed. Try again.",
+                kind="failure",
             )
         )
 
