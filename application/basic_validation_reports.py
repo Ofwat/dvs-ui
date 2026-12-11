@@ -6,12 +6,14 @@ from dataclasses import asdict
 from io import BytesIO
 from pathlib import PurePosixPath, PureWindowsPath
 import re
+from typing import Iterable
 
 from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font
 
-from application.basic_validation_models import BasicValidationResult
-from application.validation_findings import format_rule_findings
+from application.basic_validation_models import BasicValidationFinding, BasicValidationResult
+from application.validation_findings import iter_rule_finding_rows, rule_finding_headers
 
 
 _STATUS_LABELS = {
@@ -29,11 +31,14 @@ _SHEET_TITLES = {
 
 
 def build_results_xlsx(result: BasicValidationResult) -> bytes:
-    """Create an Excel workbook with an overview and a worksheet per check."""
-    workbook = Workbook()
-    summary = workbook.active
-    summary.title = "Summary"
-    _append_rows(summary, [
+    """Create an Excel workbook while streaming rows to keep export memory bounded."""
+    workbook = Workbook(write_only=True)
+    output = BytesIO()
+
+    summary = workbook.create_sheet(title="Summary")
+    summary.freeze_panes = "A2"
+    summary_widths: dict[int, int] = {}
+    summary_rows = [
         ["Validation results", ""],
         ["Final workbook", result.candidate_filename],
         ["Template", result.template_filename],
@@ -42,71 +47,132 @@ def build_results_xlsx(result: BasicValidationResult) -> bytes:
         ["Warnings", result.warning_count],
         [],
         ["Check", "Status", "Issues", "Items checked"],
-    ])
+    ]
+    summary_row_count = 0
+    for index, row in enumerate(summary_rows, start=1):
+        _append_excel_row(summary, row, summary_widths, bold=index == 1)
+        summary_row_count += 1
     for outcome in result.outcomes:
-        summary.append([
-            outcome.label,
-            _STATUS_LABELS.get(outcome.status, "Not run"),
-            outcome.issue_count,
-            outcome.processed_count,
-        ])
+        _append_excel_row(
+            summary,
+            [
+                outcome.label,
+                _STATUS_LABELS.get(outcome.status, "Not run"),
+                outcome.issue_count,
+                outcome.processed_count,
+            ],
+            summary_widths,
+        )
+        summary_row_count += 1
+    _set_column_widths(summary, summary_widths)
+    summary.auto_filter.ref = f"A8:D{max(8, summary_row_count)}"
 
     for outcome in result.outcomes:
         title = _SHEET_TITLES.get(outcome.rule_code, outcome.label[:31])[:31]
         sheet = workbook.create_sheet(title=title)
-        sheet.append(["Check", outcome.label])
-        sheet.append(["Status", _STATUS_LABELS.get(outcome.status, "Not run")])
-        sheet.append(["Issues", outcome.issue_count])
-        sheet.append(["Items checked", outcome.processed_count])
-        sheet.append([])
+        sheet.freeze_panes = "A6"
+        widths: dict[int, int] = {}
+        row_count = 0
+        for row in (
+            ["Check", outcome.label],
+            ["Status", _STATUS_LABELS.get(outcome.status, "Not run")],
+            ["Issues", outcome.issue_count],
+            ["Items checked", outcome.processed_count],
+            [],
+            rule_finding_headers(outcome.rule_code),
+        ):
+            _append_excel_row(sheet, row, widths, bold=row_count == 0)
+            row_count += 1
 
-        events = [asdict(event) for event in result.events if event.rule_code == outcome.rule_code]
-        findings = [event for event in events if event["type"] in {"error", "warning"}]
-        if outcome.rule_code == "formula_error":
-            findings.extend(
-                event for event in events
-                if event["type"] == "not_run" and event.get("sheet_name") and event.get("cell_reference")
+        has_findings = False
+        for row in iter_rule_finding_rows(
+            outcome.rule_code,
+            _finding_dicts_for_sheet(result.events, outcome.rule_code),
+        ):
+            _append_excel_row(sheet, row, widths)
+            row_count += 1
+            has_findings = True
+
+        other_not_run = (
+            event
+            for event in result.events
+            if event.rule_code == outcome.rule_code
+            and event.type == "not_run"
+            and not (
+                outcome.rule_code == "formula_error"
+                and event.sheet_name
+                and event.cell_reference
             )
-        headers, rows = format_rule_findings(outcome.rule_code, findings)
-        sheet.append(headers)
-        for row in rows:
-            sheet.append(row)
-
-        other_not_run = [
-            event for event in events
-            if event["type"] == "not_run"
-            and not (outcome.rule_code == "formula_error" and event.get("sheet_name") and event.get("cell_reference"))
-        ]
-        if other_not_run:
-            sheet.append([])
-            sheet.append(["Why this check was not run"])
+        )
+        first_not_run = next(other_not_run, None)
+        if first_not_run is not None:
+            _append_excel_row(sheet, [], widths)
+            _append_excel_row(sheet, ["Why this check was not run"], widths)
+            row_count += 2
+            _append_excel_row(
+                sheet,
+                [first_not_run.description or "This check could not be run."],
+                widths,
+            )
+            row_count += 1
             for event in other_not_run:
-                sheet.append([event.get("description") or "This check could not be run."])
-        elif not findings:
-            sheet.append([f"No issues were found for {result.candidate_filename}."])
+                _append_excel_row(
+                    sheet,
+                    [event.description or "This check could not be run."],
+                    widths,
+                )
+                row_count += 1
+        elif not has_findings:
+            _append_excel_row(
+                sheet,
+                [f"No issues were found for {result.candidate_filename}."],
+                widths,
+            )
+            row_count += 1
 
-    for sheet in workbook.worksheets:
-        sheet.freeze_panes = "A2" if sheet.title == "Summary" else "A6"
-        if sheet.title == "Summary":
-            sheet.auto_filter.ref = f"A8:D{max(8, sheet.max_row)}"
-        else:
-            header_row = 6
-            sheet.auto_filter.ref = f"A{header_row}:{_column_letter(sheet.max_column)}{max(header_row, sheet.max_row)}"
-        for cell in sheet[1]:
-            cell.font = Font(bold=True)
-        for column in sheet.columns:
-            letter = column[0].column_letter
-            width = min(60, max(14, max((len(str(cell.value or "")) for cell in column), default=0) + 2))
-            sheet.column_dimensions[letter].width = width
-        for row in sheet.iter_rows():
-            for cell in row:
-                if isinstance(cell.value, str):
-                    # Workbook-provided text (including formula strings) is report data.
-                    cell.data_type = "s"
+        _set_column_widths(sheet, widths)
+        sheet.auto_filter.ref = (
+            f"A6:{_column_letter(len(rule_finding_headers(outcome.rule_code)))}{max(6, row_count)}"
+        )
 
-    output = BytesIO()
     workbook.save(output)
     return output.getvalue()
+
+
+def _finding_dicts_for_sheet(
+    events: Iterable[BasicValidationFinding],
+    rule_code: str,
+):
+    for event in events:
+        if event.rule_code != rule_code:
+            continue
+        if event.type in {"error", "warning"} or (
+            rule_code == "formula_error"
+            and event.type == "not_run"
+            and event.sheet_name
+            and event.cell_reference
+        ):
+            yield asdict(event)
+
+
+def _append_excel_row(sheet, values: list, widths: dict[int, int], *, bold: bool = False) -> None:
+    cells = []
+    for column_index, value in enumerate(values, start=1):
+        cell = WriteOnlyCell(sheet, value=value)
+        if isinstance(value, str):
+            # Workbook-provided text (including formula strings) is report data.
+            cell.data_type = "s"
+        if bold:
+            cell.font = Font(bold=True)
+        cells.append(cell)
+        width = min(60, max(14, len(str(value or "")) + 2))
+        widths[column_index] = max(widths.get(column_index, 14), width)
+    sheet.append(cells)
+
+
+def _set_column_widths(sheet, widths: dict[int, int]) -> None:
+    for column_index, width in widths.items():
+        sheet.column_dimensions[_column_letter(column_index)].width = width
 
 
 def build_results_filename(candidate_filename: str) -> str:
@@ -115,11 +181,6 @@ def build_results_filename(candidate_filename: str) -> str:
     basename = PurePosixPath(basename).name
     stem = re.sub(r"[^A-Za-z0-9._-]+", "-", PureWindowsPath(basename).stem).strip(".-")
     return f"{stem or 'workbook'}-validation-results.xlsx"
-
-
-def _append_rows(sheet, rows):
-    for row in rows:
-        sheet.append(row)
 
 
 def _column_letter(number: int) -> str:

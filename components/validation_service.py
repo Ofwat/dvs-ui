@@ -14,6 +14,9 @@ from .choices import build_govuk_choice_markup
 from .footer import FooterLink, build_footer
 
 SOURCE_CODE_URL = "https://github.com/Ofwat/dvs-ui"
+_MAX_PAGINATED_TABLE_ROWS = 400_000
+_MAX_PAGINATED_TABLE_COLUMNS = 50
+_MAX_PAGINATION_PAGE_SIZE = 100
 
 def _described_by(*ids: str | None) -> str | None:
     value = " ".join(item for item in ids if item)
@@ -231,8 +234,20 @@ def build_paginated_data_table(
     first_column_is_row_header: bool = False,
 ):
     """Build a shared data table that adds GOV.UK pagination above its row limit."""
-    if page_size < 1:
+    if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size < 1:
         raise ValueError("page_size must be a positive integer")
+    if page_size > _MAX_PAGINATION_PAGE_SIZE:
+        raise ValueError("page_size must not exceed the shared pagination limit")
+    if (
+        not isinstance(headers, list)
+        or not headers
+        or len(headers) > _MAX_PAGINATED_TABLE_COLUMNS
+        or any(not isinstance(header, str) for header in headers)
+        or not isinstance(rows, list)
+    ):
+        raise ValueError("Invalid paginated table data")
+    if len(rows) > _MAX_PAGINATED_TABLE_ROWS:
+        raise ValueError("The table contains too many rows to paginate safely")
     if len(rows) <= page_size:
         return build_data_table(
             headers,
@@ -265,16 +280,49 @@ def build_paginated_data_table(
 
 def render_paginated_table_page(state: dict, requested_page: int, component_id: str):
     """Return a bounded table page and its GOV.UK navigation from serializable state."""
-    rows = state["rows"]
-    page_size = state["page_size"]
+    if not isinstance(state, dict):
+        raise ValueError("Invalid pagination state")
+    headers = state.get("headers")
+    rows = state.get("rows")
+    page_size = state.get("page_size")
+    caption = state.get("caption")
+    row_header = state.get("first_column_is_row_header")
+    if (
+        not isinstance(headers, list)
+        or not headers
+        or len(headers) > _MAX_PAGINATED_TABLE_COLUMNS
+        or any(not isinstance(header, str) for header in headers)
+        or not isinstance(rows, list)
+        or len(rows) > _MAX_PAGINATED_TABLE_ROWS
+        or isinstance(page_size, bool)
+        or not isinstance(page_size, int)
+        or not 1 <= page_size <= _MAX_PAGINATION_PAGE_SIZE
+        or not isinstance(caption, str)
+        or len(caption) > 500
+        or not isinstance(row_header, bool)
+        or not isinstance(component_id, str)
+        or not component_id
+        or len(component_id) > 128
+        or isinstance(requested_page, bool)
+        or not isinstance(requested_page, int)
+    ):
+        raise ValueError("Invalid pagination state")
     page_count = max(1, ceil(len(rows) / page_size))
-    page = max(1, min(int(requested_page), page_count))
+    page = max(1, min(requested_page, page_count))
     start = (page - 1) * page_size
+    page_rows = rows[start : start + page_size]
+    if any(
+        not isinstance(row, list)
+        or len(row) != len(headers)
+        or any(not isinstance(value, str) for value in row)
+        for row in page_rows
+    ):
+        raise ValueError("Invalid pagination rows")
     table = build_data_table(
-        state["headers"],
-        rows[start : start + page_size],
-        caption=state["caption"],
-        first_column_is_row_header=state["first_column_is_row_header"],
+        headers,
+        page_rows,
+        caption=caption,
+        first_column_is_row_header=row_header,
     )
     pagination = build_pagination(
         _pagination_items(page, page_count, href=f"#{component_id}"),
@@ -282,7 +330,15 @@ def render_paginated_table_page(state: dict, requested_page: int, component_id: 
         next={"href": f"#{component_id}", "page": page + 1} if page < page_count else None,
         component_id=component_id,
     )
-    return {**state, "page": page}, table, pagination
+    updated_state = {
+        "headers": headers,
+        "rows": rows,
+        "caption": caption,
+        "page_size": page_size,
+        "page": page,
+        "first_column_is_row_header": row_header,
+    }
+    return updated_state, table, pagination
 
 
 def _pagination_items(current_page: int, page_count: int, *, href: str = "#"):
@@ -329,11 +385,14 @@ def register_pagination_callbacks(app) -> None:
             requested_page = int(triggered_id["page"])
         except (KeyError, TypeError, ValueError):
             raise PreventUpdate from None
-        updated_state, table, pagination = render_paginated_table_page(
-            state,
-            requested_page,
-            triggered_id["index"],
-        )
+        try:
+            updated_state, table, pagination = render_paginated_table_page(
+                state,
+                requested_page,
+                triggered_id["index"],
+            )
+        except (KeyError, TypeError, ValueError):
+            raise PreventUpdate from None
         return table, pagination, updated_state
 
 

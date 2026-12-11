@@ -55,9 +55,10 @@ The diagram shows the production target. Run production validation asynchronousl
 
 | Current code | Intended responsibility | Current limitation |
 | --- | --- | --- |
-| `components/` | Shared GOV.UK presentation components | Several controls bridge Dash state and markup; keep state in the Dash control itself where possible. |
+| `components/` | Shared GOV.UK presentation components | Several controls bridge Dash state and markup; keep state in the Dash control itself where possible. The shared paginator validates browser-provided state and bounds its row, column and page-size limits. |
 | `pages/` | Compose components into route content | Includes the static `/flow-preview` screens. Live administrator management is composed by `admin_flow/views.py`; basic-validation callbacks are registered in `web/basic_validation.py`. |
 | `services/basic_validation.py` | Run selected DataPrepKit workbook checks through a typed application request/result API | Uses per-run temporary files because DataPrepKit accepts workbook paths. |
+| `application/basic_validation_reports.py` | Export typed validation findings as an Excel workbook | Streams result rows into a write-only workbook to keep report generation memory bounded. |
 | `public_flow/state_machine.py` | Pure public-flow domain state and transitions | Holds an opaque validation job ID and display-safe flow data; the authenticated owner is supplied to each use case from the identity/session adapter. |
 | `public_flow/application.py` | Public-flow use cases and submission/template ports | The composition root currently supplies sample adapters. They are local fixtures, not authoritative submission storage. Validation is delegated through `BasicValidationApplication`. |
 | `public_flow/dash_adapter.py` | Dash callback and route adapter | Uses per-tab session state to resume navigation and polling after refresh; job lookup, cancellation and result access remain owner-scoped in the validation API. Local job results are process-local and not shared across web workers. |

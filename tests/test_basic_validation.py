@@ -366,10 +366,46 @@ class BasicValidationTests(unittest.TestCase):
         formula_error_rows = list(workbook["Formula errors"].values)
         self.assertEqual(formula_error_rows[5], ("Sheet", "Cell", "Error", "Explanation"))
         self.assertEqual(formula_error_rows[6], ("Data", "A1", "No cached value", "Recalculate the workbook to update the formula output."))
+        self.assertEqual(workbook["Formula differences"].freeze_panes, "A6")
+        self.assertEqual(workbook["Formula differences"].auto_filter.ref, "A6:E7")
         self.assertEqual(
             build_results_filename(r"C:\\uploads\\AFW_2025-26.xlsx"),
             "AFW_2025-26-validation-results.xlsx",
         )
+
+    def test_results_workbook_exports_large_finding_sets_without_dropping_rows(self):
+        finding_count = 5000
+        result_bytes = build_results_xlsx(
+            BasicValidationResult(
+                status="failed",
+                candidate_filename="final.xlsx",
+                template_filename="template.xlsx",
+                selected_count=1,
+                error_count=finding_count,
+                warning_count=0,
+                complete=True,
+                outcomes=(
+                    BasicCheckOutcome(
+                        "formula_difference", "Formula difference", "issues", finding_count, finding_count
+                    ),
+                ),
+                events=tuple(
+                    BasicValidationFinding(
+                        "error", "formula_difference", "Formula difference", "Data", f"A{index}",
+                        "Formula changed.", "=A1+1", "=A1",
+                    )
+                    for index in range(1, finding_count + 1)
+                ),
+                fill_colour_count=0,
+            )
+        )
+
+        workbook = load_workbook(BytesIO(result_bytes), data_only=False, read_only=True)
+        rows = workbook["Formula differences"].iter_rows(values_only=True)
+        last_row = None
+        for row in rows:
+            last_row = row
+        self.assertEqual(last_row, ("Data", f"A{finding_count}", "=A1", "=A1+1", "Formula changed."))
 
     def test_missing_template_is_reported_against_template_field(self):
         with self.assertRaises(BasicValidationInputError) as error:

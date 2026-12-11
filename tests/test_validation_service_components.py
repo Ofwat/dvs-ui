@@ -242,6 +242,74 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(len(table.children.children[2].children), 5)
         self.assertIsNotNone(navigation)
 
+    def test_paginated_table_rejects_malformed_browser_state_without_building_markup(self):
+        valid = {
+            "headers": ["Sheet", "Cell"],
+            "rows": [["Data", "A1"]],
+            "caption": "Findings",
+            "page_size": 20,
+            "page": 1,
+            "first_column_is_row_header": False,
+        }
+        invalid_states = [
+            None,
+            [],
+            {**valid, "headers": "Sheet"},
+            {**valid, "rows": "not rows"},
+            {**valid, "rows": [["wrong number of cells"]]},
+            {**valid, "page_size": True},
+            {**valid, "page_size": 101},
+            {**valid, "caption": []},
+            {**valid, "first_column_is_row_header": "false"},
+        ]
+
+        for state in invalid_states:
+            with self.subTest(state_type=type(state).__name__):
+                with self.assertRaises(ValueError):
+                    render_paginated_table_page(state, 1, "findings")
+
+    def test_paginated_table_builder_rejects_invalid_page_sizes_and_input_shapes(self):
+        for page_size in (True, 1.5, 0, 101):
+            with self.subTest(page_size=page_size):
+                with self.assertRaises(ValueError):
+                    build_paginated_data_table(
+                        ["Sheet"], [["Data"]], caption="Findings",
+                        component_id="findings", page_size=page_size,
+                    )
+
+        with self.assertRaises(ValueError):
+            build_paginated_data_table(
+                "Sheet", [["Data"]], caption="Findings", component_id="findings"
+            )
+
+    def test_paginated_table_rejects_invalid_rows_only_when_they_are_requested(self):
+        state = {
+            "headers": ["Sheet", "Cell"],
+            "rows": [["Data", "A1"], ["malformed row"]],
+            "caption": "Findings",
+            "page_size": 1,
+            "page": 1,
+            "first_column_is_row_header": False,
+        }
+
+        with self.assertRaises(ValueError):
+            render_paginated_table_page(state, 2, "findings")
+
+    def test_paginated_table_drops_unrecognised_client_state_fields(self):
+        state = {
+            "headers": ["Sheet", "Cell"],
+            "rows": [["Data", "A1"]],
+            "caption": "Findings",
+            "page_size": 20,
+            "page": 1,
+            "first_column_is_row_header": False,
+            "untrusted_extra": "preserve me?",
+        }
+
+        updated, _, _ = render_paginated_table_page(state, 1, "findings")
+
+        self.assertNotIn("untrusted_extra", updated)
+
     def test_page_heading_supports_intro_and_step_guidance(self):
         component = build_page_heading(
             "Add a submission",
