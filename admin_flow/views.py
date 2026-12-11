@@ -64,7 +64,6 @@ def _errors(errors: dict[str, str] | None, field_ids: dict[str, str] | None = No
         "company_name": "admin-company-name",
         "email_pattern": "admin-email-pattern",
         "template": "admin-template-upload-label-input",
-        "company": "admin-test-company",
         "configuration": "admin-add-company-link",
     }
     ids.update(field_ids or {})
@@ -85,13 +84,12 @@ def submission_list_page(submissions: tuple[SubmissionConfig, ...], feedback: st
             _display_date(item.created_at, "Not recorded"),
             "Open" if item.status == "open" else "Closed",
             dcc.Link("Manage", href=f"/admin/submissions/{item.submission_id}", className="govuk-link"),
-            dcc.Link("Test submission", href=f"/admin/submissions/{item.submission_id}/test", className="govuk-link"),
         ])
     content = [build_page_heading("Manage submissions", hint="Create and manage validation rules, company access and templates.")]
     if feedback:
         content.append(build_notification_banner("Submission updated", feedback, kind="success"))
     if rows:
-        content.append(build_data_table(["Submission ID", "Process", "Period", "Created", "Status", "Manage", "Test"], rows, caption="Configured submissions"))
+        content.append(build_data_table(["Submission ID", "Process", "Period", "Created", "Status", "Manage"], rows, caption="Configured submissions"))
     else:
         content.append(html.P("There are no configured submissions yet.", className="govuk-body"))
     content.append(_actions(build_primary_button("Add submission", element_id="admin-start-submission")))
@@ -214,7 +212,7 @@ def edit_submission_page(submission: SubmissionConfig, feedback: str = "", error
         build_data_table(["Company", "Email or domain", "Template", "Last login", "Modified", "Action"], company_rows, caption="Companies for this submission"),
         dcc.Link("Add another company", href=f"/admin/submissions/{submission.submission_id}/companies/add", className="govuk-link"),
         dcc.Store(id="admin-submission-version", data=submission.version),
-        _actions(build_primary_button("Save changes", element_id="admin-update-submission"), dcc.Link("Test submission", href=f"/admin/submissions/{submission.submission_id}/test", className="govuk-link")),
+        _actions(build_primary_button("Save changes", element_id="admin-update-submission")),
     ])
     return html.Div(children)
 
@@ -242,16 +240,6 @@ def remove_company_page(submission: SubmissionConfig, company: CompanyConfig, er
         html.P("The company will no longer be able to use this submission.", className="govuk-body"),
         dcc.Store(id="admin-submission-version", data=submission.version),
         _actions(build_warning_button("Remove company", element_id="admin-confirm-remove-company"), dcc.Link("Cancel", href=f"/admin/submissions/{submission.submission_id}/companies/{company.company_id}", className="govuk-link")),
-    ])
-
-
-def test_submission_page(submission: SubmissionConfig, errors: dict[str, str] | None = None):
-    return html.Div([
-        build_back_link("Back to submission", href=f"/admin/submissions/{submission.submission_id}"),
-        build_page_heading("Test submission", hint="Choose the company to submit as. The selected company's template will be used for this test."),
-        _errors(errors, {"company": "admin-test-company"}),
-        build_select("admin-test-company", "Company", [{"label": company.name, "value": company.company_id} for company in submission.companies], value=submission.companies[0].company_id if submission.companies else None, store_id="admin-test-company-store"),
-        build_primary_button("Continue to test submission", element_id="admin-start-test-submission"),
     ])
 
 
@@ -292,9 +280,6 @@ def render_admin_page(application: AdminManagementApplication, actor, pathname: 
                 return companies_page(draft, errors)
             if page == "company":
                 return add_company_page(draft, errors)
-        if len(parts) == 4 and parts[:2] == ["admin", "submissions"] and parts[3] == "test":
-            submission = application.get_submission(actor, parts[2])
-            return test_submission_page(submission, errors)
         if len(parts) == 4 and parts[:2] == ["admin", "submissions"] and parts[3] == "created":
             return submission_created_page(application.get_submission(actor, parts[2]))
         if len(parts) == 5 and parts[:2] == ["admin", "submissions"] and parts[3:] == ["companies", "add"]:

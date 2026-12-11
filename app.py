@@ -195,7 +195,7 @@ managed_public_flow = ManagedPublicFlow(
     ConfiguredTemplateRepository(admin_configuration_repository, SampleTemplateRepository()),
     basic_validation_api,
 )
-register_admin_callbacks(app, admin_management, managed_public_flow)
+register_admin_callbacks(app, admin_management)
 register_public_flow_callbacks(app, managed_public_flow, current_session_scope)
 register_dimension_loader_callbacks(app)
 register_interim_solution_callbacks(app)
@@ -507,7 +507,6 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                     context,
                     current_session_scope(),
                     submitter_email=principal.email,
-                    administrator=principal.role == "admin",
                 )
             except LookupError:
                 has_access = False
@@ -519,8 +518,8 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 [],
                 html.Div(
                     [
-                        html.H1("You cannot access this test submission", className="govuk-heading-xl"),
-                        html.P("You need an administrator account to use this configured company.", className="govuk-body"),
+                        html.H1("You cannot access this submission", className="govuk-heading-xl"),
+                        html.P("Check that you are signed in with the account invited to use this submission.", className="govuk-body"),
                         dcc.Link("Return to the start page", href="/", className="govuk-link"),
                     ]
                 ),

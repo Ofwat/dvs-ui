@@ -80,18 +80,6 @@ class ManagedPublicFlow:
             context = FlowContext()
         return transition(context, TransitionEvent.START_NOW)
 
-    def start_admin_test(self, owner_id: str, submission_id: str, company_id: str) -> FlowContext:
-        """Start the public submission journey with an admin-selected company."""
-        submission = self.submissions.find(owner_id, submission_id, company_id)
-        if submission is None:
-            raise LookupError("The configured submission or company could not be found.")
-        return FlowContext(
-            state=FlowState.SUBMISSION_FOUND,
-            submission_id=submission.submission_id,
-            submission=submission,
-            admin_test=True,
-        )
-
     def go_back(self, context: FlowContext, owner_id: str) -> FlowContext:
         """Move back and cancel this user's active validation before leaving it."""
         if context.state is FlowState.VALIDATING:
@@ -150,8 +138,6 @@ class ManagedPublicFlow:
         context: FlowContext,
         owner_id: str,
         submitter_email: str = "",
-        *,
-        administrator: bool = False,
     ) -> FlowContext:
         """Replace browser-supplied submission details with repository data.
 
@@ -166,7 +152,7 @@ class ManagedPublicFlow:
             owner_id,
             submission_id,
             company_id=company_id,
-            submitter_email="" if administrator else submitter_email,
+            submitter_email=submitter_email,
         )
         if submission is None or (company_id and submission.company_id != company_id):
             raise LookupError("The submission could not be found.")

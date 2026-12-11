@@ -42,7 +42,6 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
                 context,
                 owner_id_provider(),
                 submitter_email=principal.email,
-                administrator=principal.role == "admin",
             )
         except LookupError:
             abort(403)
@@ -54,9 +53,8 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
             abort(401)
         owner_id = owner_id_provider()
         try:
-            submitter_email = "" if principal.role == "admin" else principal.email
             filename, contents = flow.get_template(
-                owner_id, submission_id, request.args.get("company_id", ""), submitter_email
+                owner_id, submission_id, request.args.get("company_id", ""), principal.email
             )
         except LookupError:
             abort(404)
@@ -84,8 +82,6 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if pathname == PUBLIC_FLOW_NEW_SUBMISSION_PATH:
             return flow.start(context).to_dict()
         context = require_flow_access(context)
-        if context.admin_test and context.state is FlowState.SUBMISSION_FOUND and is_back_navigation(context, pathname):
-            return pathname, FlowContext().to_dict()
         if pathname == PUBLIC_FLOW_ENTRY_PATH and context.state is FlowState.START:
             return flow.start(context).to_dict()
         if is_back_navigation(context, pathname):

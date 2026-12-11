@@ -10,8 +10,6 @@ def back_path_for_context(context: FlowContext) -> str | None:
     if context.state is FlowState.ENTER_SUBMISSION_ID:
         return "/"
     if context.state in {FlowState.SUBMISSION_FOUND, FlowState.SUBMISSION_CLOSED}:
-        if context.admin_test and context.submission:
-            return f"/admin/submissions/{context.submission.submission_id}/test"
         return PUBLIC_FLOW_START_PATH
     if context.state in {FlowState.UPLOAD_WORKBOOK, FlowState.SERVICE_ERROR} and context.submission:
         return f"{PUBLIC_FLOW_PATH}/submission-found"
@@ -27,8 +25,6 @@ def is_back_navigation(context: FlowContext, requested_path: str | None) -> bool
     expected = back_path_for_context(context)
     requested = (requested_path or "").rstrip("/") or "/"
     if context.state in {FlowState.SUBMISSION_FOUND, FlowState.SUBMISSION_CLOSED}:
-        if context.admin_test and context.submission:
-            return requested == expected
         from .views import PUBLIC_FLOW_ENTRY_PATH
 
         return requested in {expected, PUBLIC_FLOW_ENTRY_PATH}

@@ -2,10 +2,22 @@
 .venv
 __pycache__
 *.py[cod]
-instance/*.sqlite3
+# Keep local credentials, keys and persistent state out of image build context.
+.env
+.env.*
+!.env.example
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+instance/
+*.sqlite*
+*.db
 build
 dist
 *.spec
+.pytest_cache
 tests
 downloads
 *.xlsx

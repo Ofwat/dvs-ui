@@ -59,7 +59,6 @@ class FlowContext:
     workbook_filename: str = ""
     error: str = ""
     validation_job_id: str = ""
-    admin_test: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -69,7 +68,6 @@ class FlowContext:
             "workbook_filename": self.workbook_filename,
             "error": self.error,
             "validation_job_id": self.validation_job_id,
-            "admin_test": self.admin_test,
         }
 
     @classmethod
@@ -114,17 +112,15 @@ class FlowContext:
             workbook_filename = data.get("workbook_filename", "")
             error = data.get("error", "")
             validation_job_id = data.get("validation_job_id", "")
-            admin_test = data.get("admin_test", False)
             if (
                 any(not isinstance(value, str) for value in (submission_id, workbook_filename, error, validation_job_id))
-                or not isinstance(admin_test, bool)
                 or len(submission_id) > 255
                 or len(workbook_filename) > 255
                 or len(error) > 4000
                 or len(validation_job_id) > 255
             ):
                 return cls()
-            return cls(state, submission_id, submission, workbook_filename, error, validation_job_id, admin_test)
+            return cls(state, submission_id, submission, workbook_filename, error, validation_job_id)
         except (TypeError, ValueError, KeyError):
             # Browser session storage is client-controlled; invalid or stale
             # serialized state must not turn a direct link into a server error.
