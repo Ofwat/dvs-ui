@@ -19,9 +19,17 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def install_update(parent_pid: int, downloaded: Path, target: Path, expected_sha256: str) -> int:
+def install_update(
+    parent_pid: int,
+    downloaded: Path,
+    target: Path,
+    expected_sha256: str,
+    port: int | None = None,
+) -> int:
     import ctypes
 
+    if port is not None and not 1 <= port <= 65535:
+        return 9
     process = ctypes.windll.kernel32.OpenProcess(0x00100000, False, parent_pid)
     if not process:
         return 2
@@ -59,7 +67,10 @@ def install_update(parent_pid: int, downloaded: Path, target: Path, expected_sha
             os.replace(backup, target)
         return 5
     try:
-        subprocess.Popen([str(target)], cwd=str(target.parent), close_fds=True)
+        command = [str(target)]
+        if port is not None:
+            command.extend(["--port", str(port)])
+        subprocess.Popen(command, cwd=str(target.parent), close_fds=True)
     except Exception:
         target.unlink(missing_ok=True)
         if backup.exists():
@@ -76,8 +87,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--downloaded", type=Path, required=True)
     parser.add_argument("--target", type=Path, required=True)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument("--port", type=int)
     args = parser.parse_args(argv)
-    return install_update(args.parent_pid, args.downloaded.resolve(), args.target.resolve(), args.sha256)
+    return install_update(args.parent_pid, args.downloaded.resolve(), args.target.resolve(), args.sha256, args.port)
 
 
 if __name__ == "__main__":

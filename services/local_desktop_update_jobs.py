@@ -23,6 +23,8 @@ class LocalDesktopUpdateJobs:
         def progress(done: int, total: int) -> None:
             with self._lock:
                 job["downloaded"], job["total"] = done, total
+                if total > 0 and done >= total:
+                    job["status"] = "verifying"
 
         def work() -> DownloadedUpdate:
             return download(update, target_executable, progress)

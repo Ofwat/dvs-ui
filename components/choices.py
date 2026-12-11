@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from html import escape as escape_html
+import json
 
 from dash import Input, Output, dcc, html
 
@@ -31,8 +32,6 @@ def build_govuk_choice_markup(
             f'type="{choice_type}"',
             f'value="{escape_html(str(option["value"]), quote=True)}"',
         ]
-        if str(option["value"]) in selected_values:
-            attributes.append("checked")
         if described_by:
             attributes.append(f'aria-describedby="{escape_html(described_by, quote=True)}"')
         if error_id:
@@ -53,6 +52,7 @@ def build_govuk_choice_markup(
             "data-module": f"govuk-{component}",
             "data-govuk-choice-state-id": state_id,
             "data-govuk-choice-type": "checkbox" if component == "checkboxes" else "radio",
+            "data-govuk-choice-selected-values": json.dumps(sorted(selected_values)),
         },
     )
 

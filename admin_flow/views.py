@@ -344,7 +344,7 @@ def render_admin_page(application: AdminManagementApplication, actor, pathname: 
     return html.Div([
         build_page_heading("Page not found"),
         html.P("This administration page is not available.", className="govuk-body"),
-        dcc.Link("Manage submissions", href="/admin/submissions", className="govuk-link"),
+        _actions(dcc.Link("Back to submissions", href="/admin/submissions", className="govuk-link")),
     ])
 
 

@@ -33,6 +33,7 @@ def _configure_local_runtime(redirect_port: int | None = None) -> None:
     os.environ["APP_ENV"] = "local"
     if redirect_port is not None:
         os.environ["ENTRA_REDIRECT_URI"] = f"http://localhost:{redirect_port}"
+        os.environ["DVS_DESKTOP_PORT"] = str(redirect_port)
     os.environ.setdefault("DASH_SECRET_KEY", secrets.token_urlsafe(48))
     os.chdir(_launch_directory())
     version_file = _resource_directory() / "APP_VERSION.txt"
@@ -42,11 +43,13 @@ def _configure_local_runtime(redirect_port: int | None = None) -> None:
             os.environ["APP_VERSION"] = version
 
 
-def _create_loopback_listener() -> socket.socket:
+def _create_loopback_listener(port: int | None = None) -> socket.socket:
     """Reserve the desktop dashboard's port before configuring its auth URI."""
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("The dashboard port must be between 1 and 65535.")
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        listener.bind(("127.0.0.1", 0))
+        listener.bind(("127.0.0.1", port or 0))
     except OSError:
         listener.close()
         raise
@@ -92,9 +95,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=argparse.SUPPRESS,
     )
+    parser.add_argument("--port", type=int, default=None, help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
+    if arguments.port is not None and not 1 <= arguments.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
 
-    listener = _create_loopback_listener()
+    listener = _create_loopback_listener(arguments.port)
     application_module = None
     server = None
 

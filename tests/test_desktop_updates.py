@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from application.desktop_updates import (
     DesktopUpdate,
@@ -125,6 +126,19 @@ class GitHubReleaseMetadataTests(unittest.TestCase):
 
 
 class DesktopUpdateComponentTests(unittest.TestCase):
+    def test_download_failure_keeps_version_for_a_retry_and_restart(self):
+        class FailedDownload:
+            @staticmethod
+            def poll_download(_job_id):
+                return {"status": "failed", "message": "The connection was interrupted."}
+
+        with patch.object(dashboard_app, "_desktop_updates", FailedDownload()):
+            state = dashboard_app._desktop_download_state("job-123", "v2.0.0")
+
+        self.assertEqual(state["status"], "failed")
+        self.assertEqual(state["job_id"], "job-123")
+        self.assertEqual(state["version"], "v2.0.0")
+
     def test_update_notice_uses_shared_govuk_notification_region(self):
         banner = build_update_banner(
             "Update available",
@@ -136,6 +150,17 @@ class DesktopUpdateComponentTests(unittest.TestCase):
         self.assertEqual(banner.children[0].className, "govuk-notification-banner__title")
         self.assertEqual(banner.children[1].children[1].className, "app-action-group")
         self.assertEqual(banner.children[1].children[1].children[0].id, "update-download")
+
+    def test_update_banner_exposes_restart_state_for_the_reconnect_script(self):
+        banner = build_update_banner(
+            "Restarting the dashboard",
+            "The page will reload when the update is ready.",
+            [],
+            status="restarting",
+            version="v2.0.0",
+        )
+        self.assertEqual(banner.to_plotly_json()["props"]["data-update-status"], "restarting")
+        self.assertEqual(banner.to_plotly_json()["props"]["data-update-version"], "v2.0.0")
 
     def test_update_check_callback_has_only_always_present_inputs(self):
         callback = dashboard_app.app.callback_map[

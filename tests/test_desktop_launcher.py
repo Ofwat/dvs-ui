@@ -13,6 +13,12 @@ from services.identity.settings import IdentitySettings
 
 
 class DesktopLauncherTests(unittest.TestCase):
+    def test_launcher_can_reserve_the_requested_restart_port(self):
+        with desktop_launcher._create_loopback_listener() as initial_listener:
+            port = initial_listener.getsockname()[1]
+        with desktop_launcher._create_loopback_listener(port) as restarted_listener:
+            self.assertEqual(restarted_listener.getsockname(), ("127.0.0.1", port))
+
     def test_dynamic_listener_port_is_used_for_local_microsoft_callback(self):
         launch_directory = Path.cwd()
         with tempfile.TemporaryDirectory() as resource_directory:
@@ -29,6 +35,7 @@ class DesktopLauncherTests(unittest.TestCase):
                         self.assertEqual(host, "127.0.0.1")
                         self.assertGreater(port, 0)
                         self.assertEqual(os.environ["APP_ENV"], "local")
+                        self.assertEqual(os.environ["DVS_DESKTOP_PORT"], str(port))
                         self.assertEqual(
                             os.environ["ENTRA_REDIRECT_URI"],
                             f"http://localhost:{port}",

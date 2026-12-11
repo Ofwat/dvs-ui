@@ -52,7 +52,11 @@ class RadioGroupTests(unittest.TestCase):
         self.assertIn('id="dimension-loader-environment-option-0"', markup)
         self.assertIn('class="govuk-radios__input"', markup)
         self.assertIn('name="dimension-loader-environment--govuk-choice"', markup)
-        self.assertIn('value="dev" checked', markup)
+        self.assertIn('value="dev"', markup)
+        self.assertEqual(
+            radios.to_plotly_json()["props"]["data-govuk-choice-selected-values"],
+            '["dev"]',
+        )
         self.assertIn('class="govuk-label govuk-radios__label"', markup)
         self.assertEqual(state.id, "dimension-loader-environment")
         self.assertIsInstance(state, dcc.Store)

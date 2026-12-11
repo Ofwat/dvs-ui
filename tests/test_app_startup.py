@@ -52,6 +52,21 @@ class AppStartupTests(unittest.TestCase):
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)
 
+    def test_shared_main_content_uses_govuk_spacing_before_footer(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            main = next(
+                child for child in module.app.layout.children
+                if getattr(child, "id", None) == "main-content"
+            )
+            self.assertIn("govuk-!-padding-bottom-8", main.className)
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
     def test_app_layout_starts_with_alpha_phase_banner(self):
         refactor_dir = Path(__file__).resolve().parents[1]
         sys.path.insert(0, str(refactor_dir))

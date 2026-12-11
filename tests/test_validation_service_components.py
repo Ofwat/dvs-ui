@@ -337,6 +337,8 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertIn('id="checks-option-0"', markup)
         self.assertIn('class="govuk-checkboxes__input"', markup)
         self.assertIn('class="govuk-label govuk-checkboxes__label"', markup)
+        self.assertNotIn(" checked", markup)
+        self.assertEqual(choices.to_plotly_json()["props"]["data-govuk-choice-selected-values"], "[]")
         self.assertEqual(
             choices.to_plotly_json()["props"]["data-module"],
             "govuk-checkboxes",
@@ -345,6 +347,24 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(state.data, [])
         self.assertFalse(hasattr(state, "style"))
         self.assertEqual(fieldset.to_plotly_json()["props"]["aria-describedby"], "checks-hint")
+
+    def test_checkbox_group_stores_initial_selection_without_react_controlled_inputs(self):
+        component = build_checkbox_group(
+            "Checks to run",
+            "checks",
+            [
+                {"label": "Formula difference", "value": "formula_difference"},
+                {"label": "Formula errors", "value": "formula_error"},
+            ],
+            value=["formula_error"],
+        )
+        choices = component.children[0].children[-1]
+        markup = choices.children.children
+        self.assertNotIn(" checked", markup)
+        self.assertEqual(
+            choices.to_plotly_json()["props"]["data-govuk-choice-selected-values"],
+            '["formula_error"]',
+        )
 
     def test_file_upload_exposes_file_types_and_upload_feedback_target(self):
         component = build_file_upload(

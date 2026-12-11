@@ -654,7 +654,15 @@ def build_notification_banner(title: str, message: str, *, kind: str = "success"
     )
 
 
-def build_update_banner(title: str, message: str, actions: list, *, element_id: str = "desktop-update-banner"):
+def build_update_banner(
+    title: str,
+    message: str,
+    actions: list,
+    *,
+    element_id: str = "desktop-update-banner",
+    status: str | None = None,
+    version: str | None = None,
+):
     """Render a neutral GOV.UK notification region for optional service actions."""
     action_content = list(actions) if isinstance(actions, (list, tuple)) else [actions]
     return html.Div(
@@ -668,7 +676,12 @@ def build_update_banner(title: str, message: str, actions: list, *, element_id: 
         id=element_id,
         className="govuk-notification-banner",
         role="region",
-        **{"aria-labelledby": f"{element_id}-title", "data-module": "govuk-notification-banner"},
+        **{
+            "aria-labelledby": f"{element_id}-title",
+            "data-module": "govuk-notification-banner",
+            "data-update-status": status,
+            "data-update-version": version,
+        },
     )
 
 

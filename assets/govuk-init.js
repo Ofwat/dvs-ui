@@ -13,6 +13,26 @@ window.govukChoiceComponents.syncChoiceInputs = function (stateId, selectedValue
     .forEach((input) => { input.checked = selected.has(input.value); });
 };
 
+function initialiseChoiceInputs(root) {
+  const selector = "[data-govuk-choice-state-id][data-govuk-choice-selected-values]";
+  const groups = new Set([
+    ...(root instanceof Element && root.matches(selector) ? [root] : []),
+    ...(root instanceof Element ? [root.closest(selector)].filter(Boolean) : []),
+    ...root.querySelectorAll(selector),
+  ]);
+  groups.forEach((group) => {
+    try {
+      const selectedValues = JSON.parse(group.dataset.govukChoiceSelectedValues);
+      window.govukChoiceComponents.syncChoiceInputs(
+        group.dataset.govukChoiceStateId,
+        selectedValues,
+      );
+    } catch (_) {
+      // Invalid server-rendered selection metadata leaves native controls unchecked.
+    }
+  });
+}
+
 function initialiseGovukFrontend() {
   document.body.classList.add("govuk-template__body", "js-enabled", "govuk-frontend-supported");
   if (!document.documentElement.dataset.govukChoiceStateInitialised) {
@@ -226,6 +246,7 @@ function initialiseGovukFrontend() {
 
       function initialiseAddedNode(node) {
         window.requestAnimationFrame(() => {
+          initialiseChoiceInputs(node);
           const moduleElements = [
             ...(node.matches?.("[data-module]") ? [node] : []),
             ...node.querySelectorAll("[data-module]"),

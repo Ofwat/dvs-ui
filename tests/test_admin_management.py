@@ -63,6 +63,12 @@ class AdminManagementTests(unittest.TestCase):
         with self.assertRaises(AdminAccessDenied):
             self.application.get_template(USER, self.submission.submission_id, self.submission.companies[0].company_id)
 
+    def test_missing_admin_page_uses_shared_action_spacing_for_return_link(self):
+        page = str(render_admin_page(self.application, ADMIN, "/admin/submissions/missing"))
+        self.assertIn("Page not found", page)
+        self.assertIn("Back to submissions", page)
+        self.assertIn("app-action-group", page)
+
     def test_draft_is_owner_scoped_for_reads_writes_and_cancel(self):
         other_admin = Principal("other-tenant", "other-admin", "admin@ofwat.gov.uk", "Other Admin", "Ofwat", "admin")
         draft = self.application.start_draft(ADMIN)

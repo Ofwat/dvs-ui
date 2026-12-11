@@ -162,7 +162,7 @@ app.layout = html.Div(
         html.Div(id="masthead-slot", children=initial_page["masthead"]),
         html.Main(
             id="main-content",
-            className="govuk-width-container",
+            className="govuk-width-container govuk-!-padding-bottom-8",
             children=initial_page["content"],
         ),
         html.Div(
@@ -202,7 +202,10 @@ register_interim_solution_callbacks(app)
 register_component_preview_callbacks(app)
 register_pagination_callbacks(app)
 
-_desktop_restart = WindowsDesktopRestart()
+_desktop_port_value = os.getenv("DVS_DESKTOP_PORT", "").strip()
+_desktop_restart = WindowsDesktopRestart(
+    port=int(_desktop_port_value) if _desktop_port_value.isdecimal() else None,
+)
 _desktop_updates = DesktopUpdateApplication(
     gateway=GitHubDesktopUpdateService(),
     jobs=LocalDesktopUpdateJobs(),
@@ -212,17 +215,54 @@ _desktop_updates = DesktopUpdateApplication(
     enabled=bool(getattr(sys, "frozen", False) and os.name == "nt"),
 )
 _desktop_check_lock = threading.Lock()
-_desktop_check = {"started": False, "finished": False, "version": None}
+_desktop_check = {"started": False, "finished": False, "version": None, "failed": False}
 
 
 def _check_desktop_update_in_background() -> None:
+    failed = False
     try:
         update = _desktop_updates.check_for_update()
         version = update.get("version") if update else None
     except Exception:
         version = None
+        failed = True
     with _desktop_check_lock:
-        _desktop_check.update(finished=True, version=version)
+        _desktop_check.update(finished=True, version=version, failed=failed)
+
+
+def _desktop_download_state(job_id: str, version: str) -> dict:
+    progress = _desktop_updates.poll_download(job_id)
+    status = progress.get("status")
+    if status == "failed":
+        return {
+            "status": "failed",
+            "failure_stage": "download",
+            "message": progress.get("message"),
+            "job_id": job_id,
+            "version": version,
+        }
+    if status not in {"downloading", "verifying", "ready"}:
+        return {
+            "status": "failed",
+            "failure_stage": "download",
+            "message": progress.get("message") or "The update is no longer available. Check for updates again.",
+            "job_id": job_id,
+            "version": version,
+        }
+    return {
+        "status": status,
+        "job_id": job_id,
+        "version": version,
+        "downloaded": progress.get("downloaded", 0),
+        "total": progress.get("total", 0),
+    }
+
+
+def _format_download_size(value: int) -> str:
+    amount = max(0, int(value))
+    if amount < 1024 * 1024:
+        return f"{amount / 1024:.0f} KB"
+    return f"{amount / (1024 * 1024):.1f} MB"
 
 
 @app.callback(
@@ -263,68 +303,123 @@ def render_desktop_update(_ticks, action_state, state):
     triggered = ctx.triggered_id
     if triggered == "desktop-update-tick" and _ticks:
         with _desktop_check_lock:
-            if not _desktop_check["started"]:
+            start_check = not _desktop_check["started"]
+            if start_check:
                 _desktop_check["started"] = True
-                threading.Thread(target=_check_desktop_update_in_background, daemon=True).start()
             check_finished = _desktop_check["finished"]
             update_version = _desktop_check["version"]
-        if state["status"] == "idle" and check_finished and update_version:
-            state = {"status": "available", "version": update_version}
-        elif state["status"] == "downloading":
-            progress = _desktop_updates.poll_download(state["job_id"])
-            if progress.get("status") == "ready":
-                state = {"status": "ready", "job_id": state["job_id"]}
-            elif progress.get("status") == "failed":
-                state = {"status": "failed", "message": progress.get("message")}
+            check_failed = _desktop_check["failed"]
+        if start_check:
+            threading.Thread(target=_check_desktop_update_in_background, daemon=True).start()
+        if state.get("status") in {"idle", "checking"}:
+            if check_finished and update_version:
+                state = {"status": "available", "version": update_version}
+            elif check_finished and check_failed:
+                state = {"status": "check-failed"}
+            elif check_finished:
+                state = {"status": "idle"}
             else:
-                state = {"status": "downloading", "job_id": state["job_id"],
-                         "downloaded": progress.get("downloaded", 0), "total": progress.get("total", 0)}
+                state = {"status": "checking"}
+        elif state.get("status") in {"downloading", "verifying"}:
+            state = _desktop_download_state(state["job_id"], state.get("version", ""))
     elif triggered == "desktop-update-action" and (action_state or {}).get("action") == "download":
         if state.get("status") not in {"available", "failed"}:
             return no_update, no_update
         try:
-            state = {"status": "downloading", "job_id": _desktop_updates.start_download(),
-                     "version": state.get("version")}
+            job_id = _desktop_updates.start_download()
+            state = _desktop_download_state(job_id, state.get("version", ""))
         except Exception:
-            state = {"status": "failed", "message": "We could not start the update download. Try again later."}
+            state = {"status": "failed", "failure_stage": "download",
+                     "message": "We could not start the update download. Try again later."}
     elif triggered == "desktop-update-action" and (action_state or {}).get("action") in {"later", "install-later"}:
         state = {"status": "dismissed"}
     elif triggered == "desktop-update-action" and (action_state or {}).get("action") == "restart":
         try:
             _desktop_updates.install(state["job_id"])
             return build_update_banner(
-                "Installing update", "The dashboard is closing now. The updated version will open when installation is complete.", []
-            ), {"status": "restarting"}
+                "Restarting the dashboard",
+                "The page will reload automatically when the updated dashboard is ready.",
+                [], status="restarting", version=state.get("version"),
+            ), {"status": "restarting", "version": state.get("version")}
         except Exception:
-            state = {"status": "failed", "message": "We could not install the update. Your current version is still available."}
+            state = {
+                "status": "failed",
+                "failure_stage": "install",
+                "message": "We could not restart the update. Your current dashboard is still available.",
+                "job_id": state.get("job_id"),
+                "version": state.get("version"),
+            }
 
     status = state.get("status")
-    if status == "available":
+    if status == "checking":
         banner = build_update_banner(
-            "Update available", f"Version {state.get('version', '')} of Validation Service is available. Download it now, or choose Remind me later.",
+            "Checking for an update", "You can continue using the dashboard while we check.",
+            [build_progress_region("Checking for updates", value=None, element_id="desktop-update-check")],
+        )
+    elif status == "available":
+        banner = build_update_banner(
+            "Update available", f"Version {state.get('version', '')} is available. Download it now; you can keep using the dashboard while it downloads.",
             build_action_group([build_primary_button("Download update", element_id="desktop-update-download"),
                                 build_secondary_button("Remind me later", element_id="desktop-update-later")]),
         )
     elif status == "downloading":
+        downloaded = max(0, int(state.get("downloaded", 0)))
+        total = max(0, int(state.get("total", 0)))
+        percentage = min(100, round(100 * downloaded / total)) if total else None
+        if total:
+            download_message = (
+                f"{percentage}% downloaded ({_format_download_size(downloaded)} of "
+                f"{_format_download_size(total)}). You can continue using the dashboard."
+            )
+        else:
+            download_message = "The download is starting. You can continue using the dashboard."
         banner = build_update_banner(
-            "Downloading update", "Keep this dashboard open while the update downloads and is checked.",
+            "Downloading update", download_message,
             [build_progress_region(
-                "Downloading update",
-                value=round(100 * state.get("downloaded", 0) / state.get("total", 1)),
+                f"Download progress: {percentage}%" if percentage is not None else "Preparing download",
+                value=percentage,
                 element_id="desktop-update-progress",
             )],
         )
+    elif status == "verifying":
+        banner = build_update_banner(
+            "Checking the downloaded files",
+            "The download is complete. We’re verifying the files before enabling restart.",
+            [build_progress_region("Verifying downloaded files", value=None, element_id="desktop-update-verification")],
+        )
     elif status == "ready":
         banner = build_update_banner(
-            "Update ready to install", "Installing will close this dashboard. If a validation is in progress, wait until it finishes before restarting. Choose when you are ready to restart.",
-            build_action_group([build_primary_button("Restart and install", element_id="desktop-update-restart"),
-                                build_secondary_button("Install later", element_id="desktop-update-install-later")]),
+            "Update ready", f"Version {state.get('version', '')} has downloaded and passed its checks. Restart the dashboard to start using it. Any work in progress will be interrupted.",
+            build_action_group([build_primary_button("Restart dashboard", element_id="desktop-update-restart"),
+                                build_secondary_button("Restart later", element_id="desktop-update-install-later")]),
         )
     elif status == "failed":
+        if state.get("failure_stage") == "install":
+            failed_actions = build_action_group([
+                build_primary_button("Restart dashboard", element_id="desktop-update-restart"),
+                build_secondary_button("Restart later", element_id="desktop-update-install-later"),
+            ])
+        else:
+            failed_actions = build_action_group([
+                build_primary_button("Try again", element_id="desktop-update-download"),
+                build_secondary_button("Remind me later", element_id="desktop-update-later"),
+            ])
         banner = build_update_banner(
-            "Update not downloaded", state.get("message", "We could not download the update. Your current version is still available."),
-            build_action_group([build_primary_button("Try again", element_id="desktop-update-download"),
-                                build_secondary_button("Remind me later", element_id="desktop-update-later")]),
+            "Update could not be installed" if state.get("failure_stage") == "install" else "Update could not be downloaded",
+            state.get("message", "Your current version is still available."),
+            failed_actions,
+        )
+    elif status == "check-failed":
+        banner = build_update_banner(
+            "Could not check for an update",
+            "You can continue using the dashboard. Check again the next time you start it.",
+            [],
+        )
+    elif status == "restarting":
+        banner = build_update_banner(
+            "Restarting the dashboard",
+            "The page will reload automatically when the updated dashboard is ready.",
+            [], status="restarting", version=state.get("version"),
         )
     else:
         banner = []
