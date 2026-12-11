@@ -1,8 +1,18 @@
+from dataclasses import dataclass
+
 from dash import html
 import dash_svg as svg
 
 
-def build_footer(service_links: list[tuple[str, str]] | None = None, version: str | None = None):
+@dataclass(frozen=True)
+class FooterLink:
+    label: str
+    href: str
+    target: str | None = None
+    rel: str | None = None
+
+
+def build_footer(service_links: list[FooterLink | tuple[str, str]] | None = None, version: str | None = None):
     footer = html.Footer(
     className="govuk-footer",
     children=[
@@ -90,13 +100,20 @@ def build_footer(service_links: list[tuple[str, str]] | None = None, version: st
 
     if service_links:
         footer_container = footer.children[0]
-        links = [
-            html.Li(
-                html.A(label, href=href, className="govuk-footer__link"),
-                className="govuk-footer__inline-list-item",
+        links = []
+        for item in service_links:
+            footer_link = item if isinstance(item, FooterLink) else FooterLink(*item)
+            link_attributes = {"href": footer_link.href, "className": "govuk-footer__link"}
+            if footer_link.target:
+                link_attributes["target"] = footer_link.target
+            if footer_link.rel:
+                link_attributes["rel"] = footer_link.rel
+            links.append(
+                html.Li(
+                    html.A(footer_link.label, **link_attributes),
+                    className="govuk-footer__inline-list-item",
+                )
             )
-            for label, href in service_links
-        ]
         if version:
             links.append(
                 html.Li(

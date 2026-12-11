@@ -562,8 +562,10 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertIn("Crown copyright", str(meta.children))
         self.assertEqual(service_links.children[0].children.children, "Help using this service")
         source_link = service_links.children[2].children
-        self.assertEqual(source_link.children, "Source code")
+        self.assertEqual(source_link.children, "Source code (opens in a new tab)")
         self.assertEqual(source_link.href, "https://github.com/Ofwat/dvs-ui")
+        self.assertEqual(source_link.target, "_blank")
+        self.assertEqual(source_link.rel, "noopener noreferrer")
 
     def test_component_preview_exposes_the_component_test_page(self):
         preview = build_component_preview()

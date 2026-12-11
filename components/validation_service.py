@@ -11,7 +11,7 @@ from dash.exceptions import PreventUpdate
 import dash_svg as svg
 
 from .choices import build_govuk_choice_markup
-from .footer import build_footer
+from .footer import FooterLink, build_footer
 
 SOURCE_CODE_URL = "https://github.com/Ofwat/dvs-ui"
 
@@ -1024,7 +1024,12 @@ def build_service_footer(
         service_links=[
             ("Help using this service", help_href),
             ("Report a problem with this page", report_href),
-            ("Source code", SOURCE_CODE_URL),
+            FooterLink(
+                "Source code (opens in a new tab)",
+                SOURCE_CODE_URL,
+                target="_blank",
+                rel="noopener noreferrer",
+            ),
         ],
         version=version,
     )
