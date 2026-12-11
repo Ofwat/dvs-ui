@@ -52,6 +52,7 @@ class DesktopUpdateJobs(Protocol):
         update: DesktopUpdate,
         target_executable: str,
         download: Callable[[DesktopUpdate, str, Callable[[int, int], None]], DownloadedUpdate],
+        prepare: Callable[[DownloadedUpdate], None],
     ) -> str: ...
 
     def poll(self, job_id: str) -> dict: ...
@@ -69,6 +70,7 @@ class DesktopUpdateApplication:
     current_version: str
     target_executable: str
     enabled: bool
+    prepare_download: Callable[[DownloadedUpdate, str], None] = lambda _downloaded, _target: None
 
     def __post_init__(self) -> None:
         self._available: DesktopUpdate | None = None
@@ -87,7 +89,10 @@ class DesktopUpdateApplication:
             update = self._available
         if update is None:
             raise RuntimeError("There is no verified desktop update available.")
-        return self.jobs.start(update, self.target_executable, self.gateway.download)
+        return self.jobs.start(
+            update, self.target_executable, self.gateway.download,
+            lambda downloaded: self.prepare_download(downloaded, self.target_executable),
+        )
 
     def poll_download(self, job_id: str) -> dict:
         return self.jobs.poll(job_id)

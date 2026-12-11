@@ -12,6 +12,8 @@ from application.desktop_updates import (
 )
 from components.validation_service import build_action_group, build_primary_button, build_update_banner
 from services.github_desktop_updates import _asset, _version_tuple
+from services.local_desktop_update_jobs import LocalDesktopUpdateJobs
+from services.desktop_update_preparation import prepare_desktop_update
 import app as dashboard_app
 
 
@@ -36,8 +38,8 @@ class FakeJobs:
         self.started = None
         self.downloaded = None
 
-    def start(self, update, target_executable, download):
-        self.started = (update, target_executable, download)
+    def start(self, update, target_executable, download, prepare):
+        self.started = (update, target_executable, download, prepare)
         return "opaque-job-id"
 
     def poll(self, job_id):
@@ -79,6 +81,7 @@ class DesktopUpdateApplicationTests(unittest.TestCase):
         self.assertEqual(job_id, "opaque-job-id")
         self.assertEqual(self.jobs.started[0], self.gateway.update)
         self.assertEqual(self.jobs.started[1], "C:/app/ValidationService.exe")
+        self.assertTrue(callable(self.jobs.started[3]))
 
         downloaded = DownloadedUpdate("C:/app/.update.exe", "a" * 64, "C:/updates/helper.exe")
         self.jobs.downloaded = downloaded
@@ -161,6 +164,98 @@ class DesktopUpdateComponentTests(unittest.TestCase):
         progress_label = banner.children[1].children[1].children[0].children[0].children
         self.assertEqual(message, "10.0 MB of 99.0 MB downloaded. You can continue using the dashboard.")
         self.assertEqual(progress_label, "Download progress")
+
+    def test_preparation_progress_is_mapped_before_restart_is_available(self):
+        class PreparingUpdates:
+            @staticmethod
+            def poll_download(_job_id):
+                return {"status": "preparing", "stage": "preparation", "downloaded": 9, "total": 9}
+
+        with patch.object(dashboard_app, "_desktop_updates", PreparingUpdates()):
+            state = dashboard_app._desktop_download_state("job-123", "v2.0.0")
+
+        self.assertEqual(state["status"], "preparing")
+
+    def test_preparer_runs_the_staged_build_smoke_test(self):
+        update = DownloadedUpdate(
+            "C:/app/.update.exe", "a" * 64, "C:/updates/ValidationServiceUpdater.exe"
+        )
+        with (
+            patch("services.desktop_update_preparation.Path.is_file", return_value=True),
+            patch("services.desktop_update_preparation.subprocess.run") as run,
+        ):
+            run.return_value.returncode = 0
+            prepare_desktop_update(update, "C:/app/ValidationService.exe")
+
+        self.assertEqual(run.call_args.args[0], ["C:\\app\\.update.exe", "--smoke-test"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 60)
+
+    def test_local_job_marks_ready_only_after_preparation_completes(self):
+        class ImmediateFuture:
+            def __init__(self, value):
+                self.value = value
+
+            def result(self):
+                return self.value
+
+            def add_done_callback(self, callback):
+                callback(self)
+
+        class ImmediateExecutor:
+            def submit(self, work):
+                return ImmediateFuture(work())
+
+        jobs = LocalDesktopUpdateJobs()
+        jobs._executor.shutdown(wait=False)
+        jobs._executor = ImmediateExecutor()
+        downloaded = DownloadedUpdate("C:/app/.update.exe", "a" * 64, "C:/updates/helper.exe")
+        prepared = []
+        order = []
+        job_id = jobs.start(
+            FakeGateway().update,
+            "C:/app/ValidationService.exe",
+            lambda *_args: (order.append("download"), downloaded)[1],
+            lambda result: (order.append("prepare"), prepared.append(result)),
+        )
+
+        self.assertEqual(prepared, [downloaded])
+        self.assertEqual(order, ["download", "prepare"])
+        self.assertEqual(jobs.poll(job_id)["status"], "ready")
+
+    def test_local_job_failure_during_preparation_never_marks_update_ready(self):
+        class ImmediateFuture:
+            def __init__(self, work):
+                self.error = None
+                try:
+                    self.value = work()
+                except Exception as exc:
+                    self.error = exc
+
+            def result(self):
+                if self.error:
+                    raise self.error
+                return self.value
+
+            def add_done_callback(self, callback):
+                callback(self)
+
+        class ImmediateExecutor:
+            def submit(self, work):
+                return ImmediateFuture(work)
+
+        jobs = LocalDesktopUpdateJobs()
+        jobs._executor.shutdown(wait=False)
+        jobs._executor = ImmediateExecutor()
+        job_id = jobs.start(
+            FakeGateway().update,
+            "C:/app/ValidationService.exe",
+            lambda *_args: DownloadedUpdate("C:/app/.update.exe", "a" * 64, "C:/updates/helper.exe"),
+            lambda _downloaded: (_ for _ in ()).throw(RuntimeError("smoke test failed")),
+        )
+
+        progress = jobs.poll(job_id)
+        self.assertEqual(progress["status"], "failed")
+        self.assertEqual(progress["stage"], "preparation")
 
     def test_download_failure_keeps_version_for_a_retry_and_restart(self):
         class FailedDownload:

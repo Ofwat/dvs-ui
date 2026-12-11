@@ -35,6 +35,7 @@ from application.version import get_application_version
 from services.github_desktop_updates import GitHubDesktopUpdateService
 from services.local_desktop_update_jobs import LocalDesktopUpdateJobs
 from services.windows_desktop_restart import WindowsDesktopRestart
+from services.desktop_update_preparation import prepare_desktop_update
 from application.desktop_updates import DesktopUpdateApplication
 from components.validation_service import (
     build_action_group,
@@ -219,6 +220,7 @@ _desktop_updates = DesktopUpdateApplication(
     current_version=APP_VERSION,
     target_executable=sys.executable,
     enabled=bool(getattr(sys, "frozen", False) and os.name == "nt"),
+    prepare_download=prepare_desktop_update,
 )
 _desktop_check_lock = threading.Lock()
 _desktop_check = {"started": False, "finished": False, "version": None, "failed": False}
@@ -242,12 +244,12 @@ def _desktop_download_state(job_id: str, version: str) -> dict:
     if status == "failed":
         return {
             "status": "failed",
-            "failure_stage": "download",
+            "failure_stage": progress.get("stage", "download"),
             "message": progress.get("message"),
             "job_id": job_id,
             "version": version,
         }
-    if status not in {"downloading", "verifying", "ready"}:
+    if status not in {"downloading", "verifying", "preparing", "ready"}:
         return {
             "status": "failed",
             "failure_stage": "download",
@@ -326,7 +328,7 @@ def render_desktop_update(_ticks, action_state, state):
                 state = {"status": "idle"}
             else:
                 state = {"status": "checking"}
-        elif state.get("status") in {"downloading", "verifying"}:
+        elif state.get("status") in {"downloading", "verifying", "preparing"}:
             state = _desktop_download_state(state["job_id"], state.get("version", ""))
     elif triggered == "desktop-update-action" and (action_state or {}).get("action") == "download":
         if state.get("status") not in {"available", "failed"}:
@@ -393,6 +395,12 @@ def render_desktop_update(_ticks, action_state, state):
             "The download is complete. We’re verifying the files before enabling restart.",
             [build_progress_region("Verifying downloaded files", value=None, element_id="desktop-update-verification")],
         )
+    elif status == "preparing":
+        banner = build_update_banner(
+            "Checking the update",
+            "The download is verified. We’re checking that the new dashboard starts before restart becomes available.",
+            [build_progress_region("Checking the new version", value=None, element_id="desktop-update-preparation")],
+        )
     elif status == "ready":
         banner = build_update_banner(
             "Update ready", f"Version {state.get('version', '')} has downloaded and passed its checks. Restart the dashboard to start using it. Any work in progress will be interrupted.",
@@ -410,8 +418,11 @@ def render_desktop_update(_ticks, action_state, state):
                 build_primary_button("Try again", element_id="desktop-update-download"),
                 build_secondary_button("Remind me later", element_id="desktop-update-later"),
             ])
+        failure_stage = state.get("failure_stage")
         banner = build_update_banner(
-            "Update could not be installed" if state.get("failure_stage") == "install" else "Update could not be downloaded",
+            "Update could not be restarted" if failure_stage == "install" else (
+                "Update did not pass its checks" if failure_stage == "preparation" else "Update could not be downloaded"
+            ),
             state.get("message", "Your current version is still available."),
             failed_actions,
         )

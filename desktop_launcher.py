@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 from pathlib import Path
 import secrets
 import socket
 import sys
-import threading
+from threading import Event, Thread
 import time
 from urllib.error import URLError
 from urllib.request import urlopen
 import webbrowser
+
+
+LOGGER = logging.getLogger("validation_service.desktop")
 
 
 def _resource_directory() -> Path:
@@ -25,6 +29,28 @@ def _launch_directory() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
+
+
+def _configure_logging(*, smoke_test: bool = False) -> None:
+    if not getattr(sys, "frozen", False):
+        logging.basicConfig(level=logging.WARNING)
+        return
+    local_app_data = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
+    log_directory = local_app_data / "Ofwat" / "ValidationService"
+    log_directory.mkdir(parents=True, exist_ok=True)
+    log_path = log_directory / ("desktop-smoke-test.log" if smoke_test else "desktop.log")
+    if log_path.exists() and log_path.stat().st_size > 2 * 1024 * 1024:
+        rotated_path = log_directory / "desktop.previous.log"
+        rotated_path.unlink(missing_ok=True)
+        log_path.replace(rotated_path)
+    log_stream = log_path.open("a", encoding="utf-8", buffering=1)
+    sys.stdout = log_stream
+    sys.stderr = log_stream
+    logging.basicConfig(
+        stream=log_stream,
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
 
 
 def _configure_local_runtime(redirect_port: int | None = None) -> None:
@@ -81,6 +107,10 @@ def _check_dashboard(url: str) -> None:
             raise RuntimeError("Dashboard layout smoke check failed.")
 
 
+def _wait_for_browser_probe(probe_seen: Event, timeout_seconds: float = 3.0) -> bool:
+    return probe_seen.wait(timeout_seconds)
+
+
 def _shutdown_validation_executor(application_module) -> None:
     validation = getattr(application_module, "basic_validation_api", None)
     shutdown = getattr(validation, "shutdown", None)
@@ -96,11 +126,14 @@ def main(argv: list[str] | None = None) -> int:
         help=argparse.SUPPRESS,
     )
     parser.add_argument("--port", type=int, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--restarted", action="store_true", help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
+    _configure_logging(smoke_test=arguments.smoke_test)
     if arguments.port is not None and not 1 <= arguments.port <= 65535:
         parser.error("--port must be between 1 and 65535")
 
     listener = _create_loopback_listener(arguments.port)
+    browser_probe_seen = None
     application_module = None
     server = None
 
@@ -115,6 +148,16 @@ def main(argv: list[str] | None = None) -> int:
 
         import app as application_module
 
+        from flask import request
+
+        if arguments.restarted and not arguments.smoke_test:
+            browser_probe_seen = Event()
+
+            @application_module.app.server.before_request
+            def record_reconnecting_browser():
+                if request.path == "/_dash-layout" and "update_probe" in request.args:
+                    browser_probe_seen.set()
+
         server = create_server(application_module.app.server, sockets=[listener], threads=4)
         expected_redirect_uri = f"http://localhost:{server.effective_port}"
         if application_module.identity_settings.redirect_uri != expected_redirect_uri:
@@ -123,24 +166,29 @@ def main(argv: list[str] | None = None) -> int:
             f"validation_service_{server.effective_port}_session"
         )
         url = f"http://127.0.0.1:{server.effective_port}/"
-        server_thread = threading.Thread(target=server.run, name="validation-service-web", daemon=True)
+        server_thread = Thread(target=server.run, name="validation-service-web", daemon=True)
         server_thread.start()
 
         _wait_until_ready(url)
         if arguments.smoke_test:
             _check_dashboard(url)
-            print(f"DESKTOP_SMOKE_TEST_OK {url}")
+            LOGGER.info("Desktop update start-up check passed")
             return 0
 
-        print("Validation Service is running in this window.")
-        print(f"Browser address: {url}")
-        print("Close this window or press Ctrl+C to stop the service.")
-        if not webbrowser.open_new_tab(url):
-            print("The browser did not open automatically. Copy the address above into your browser.")
+        LOGGER.info("Validation Service dashboard is ready on port %s", server.effective_port)
+        if arguments.restarted:
+            if browser_probe_seen is None or not _wait_for_browser_probe(browser_probe_seen):
+                if not webbrowser.open_new_tab(url):
+                    LOGGER.warning("The browser did not open automatically")
+        elif not webbrowser.open_new_tab(url):
+            LOGGER.warning("The browser did not open automatically")
         while server_thread.is_alive() and not application_module._desktop_updates.should_shutdown():
             server_thread.join(timeout=0.25)
     except KeyboardInterrupt:
-        print("Stopping Validation Service.")
+        LOGGER.info("Validation Service stopped by keyboard interrupt")
+    except Exception:
+        LOGGER.exception("Validation Service desktop launcher failed")
+        return 1
     finally:
         if server is not None:
             server.close()

@@ -29,7 +29,6 @@ class WindowsDesktopRestart:
         command = [
             str(updater), "--install", "--parent-pid", str(os.getpid()),
             "--downloaded", update.application_path, "--target", str(target),
-            "--sha256", update.application_sha256,
         ]
         if self.port is not None:
             if not 1 <= self.port <= 65535:
@@ -41,4 +40,4 @@ class WindowsDesktopRestart:
             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
             close_fds=True,
         )
-        Timer(2.5, self.shutdown_requested.set).start()
+        Timer(1.0, self.shutdown_requested.set).start()

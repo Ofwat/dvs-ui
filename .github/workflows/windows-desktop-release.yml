@@ -48,7 +48,7 @@ jobs:
       - name: Build standard-library update helper
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --console --name ValidationServiceUpdater --distpath dist --workpath build/updater desktop_updater.py
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name ValidationServiceUpdater --distpath dist --workpath build/updater desktop_updater.py
 
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4

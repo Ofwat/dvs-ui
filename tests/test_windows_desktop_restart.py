@@ -31,7 +31,8 @@ class WindowsDesktopRestartTests(unittest.TestCase):
             command = start_helper.call_args.args[0]
             port_position = command.index("--port")
             self.assertEqual(command[port_position + 1], "48231")
-            shutdown_timer.assert_called_once_with(2.5, restart.shutdown_requested.set)
+            self.assertNotIn("--sha256", command)
+            shutdown_timer.assert_called_once_with(1.0, restart.shutdown_requested.set)
 
 
 if __name__ == "__main__":

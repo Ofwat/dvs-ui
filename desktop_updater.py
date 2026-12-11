@@ -3,27 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import subprocess
 import sys
-import time
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def install_update(
     parent_pid: int,
     downloaded: Path,
     target: Path,
-    expected_sha256: str,
     port: int | None = None,
 ) -> int:
     import ctypes
@@ -40,7 +29,9 @@ def install_update(
     if wait_result != 0:
         return 6
 
-    if not downloaded.is_file() or _sha256(downloaded) != expected_sha256:
+    # The staged executable is SHA-256 checked and smoke-tested while the old
+    # dashboard is running. Restart only checks that the staged path remains.
+    if not downloaded.is_file():
         return 3
     if target.suffix.casefold() != ".exe" or downloaded.parent != target.parent:
         return 4
@@ -50,17 +41,6 @@ def install_update(
             backup.unlink()
         os.replace(target, backup)
         os.replace(downloaded, target)
-        smoke_test = subprocess.run(
-            [str(target), "--smoke-test"],
-            cwd=str(target.parent),
-            capture_output=True,
-            timeout=60,
-            check=False,
-        )
-        if smoke_test.returncode != 0:
-            target.unlink(missing_ok=True)
-            os.replace(backup, target)
-            return 7
     except Exception:
         if backup.exists():
             target.unlink(missing_ok=True)
@@ -70,6 +50,7 @@ def install_update(
         command = [str(target)]
         if port is not None:
             command.extend(["--port", str(port)])
+        command.append("--restarted")
         subprocess.Popen(command, cwd=str(target.parent), close_fds=True)
     except Exception:
         target.unlink(missing_ok=True)
@@ -86,10 +67,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parent-pid", type=int, required=True)
     parser.add_argument("--downloaded", type=Path, required=True)
     parser.add_argument("--target", type=Path, required=True)
-    parser.add_argument("--sha256", required=True)
     parser.add_argument("--port", type=int)
     args = parser.parse_args(argv)
-    return install_update(args.parent_pid, args.downloaded.resolve(), args.target.resolve(), args.sha256, args.port)
+    return install_update(args.parent_pid, args.downloaded.resolve(), args.target.resolve(), args.port)
 
 
 if __name__ == "__main__":

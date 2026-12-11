@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,12 @@ from services.identity.settings import IdentitySettings
 
 
 class DesktopLauncherTests(unittest.TestCase):
+    def test_restart_opens_a_browser_only_when_no_existing_tab_reconnects(self):
+        probe_seen = Event()
+        self.assertFalse(desktop_launcher._wait_for_browser_probe(probe_seen, 0.01))
+        probe_seen.set()
+        self.assertTrue(desktop_launcher._wait_for_browser_probe(probe_seen, 0.01))
+
     def test_launcher_can_reserve_the_requested_restart_port(self):
         with desktop_launcher._create_loopback_listener() as initial_listener:
             port = initial_listener.getsockname()[1]
@@ -96,7 +103,7 @@ class DesktopLauncherTests(unittest.TestCase):
                     patch.object(desktop_launcher, "_resource_directory", return_value=Path(resource_directory)),
                     patch.object(desktop_launcher, "_wait_until_ready"),
                     patch.object(desktop_launcher, "_check_dashboard"),
-                    patch.object(desktop_launcher.threading, "Thread", FakeThread),
+                    patch.object(desktop_launcher, "Thread", FakeThread),
                     patch.dict(sys.modules, {"waitress": fake_waitress, "app": fake_app}),
                 ):
                     result = desktop_launcher.main(["--smoke-test"])
