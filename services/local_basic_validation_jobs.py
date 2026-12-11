@@ -130,6 +130,17 @@ def _stop_process(process: Any, *, timeout: float = 2) -> bool:
     return False
 
 
+def _job_has_running_process(job: _LocalJob) -> bool:
+    """Keep capacity reserved while a worker may still be running, even after an error."""
+    if job.process is None:
+        return False
+    try:
+        return job.process.is_alive()
+    except Exception:
+        # If process state is unknown, keep the slot reserved until cleanup confirms it.
+        return True
+
+
 def _cleanup_orphaned_workdirs(root: str | Path | None = None) -> None:
     """Remove job folders left by a stopped local app, without touching live instances."""
     work_root = Path(root or tempfile.gettempdir())
@@ -348,6 +359,7 @@ class LocalBasicValidationJobs(BasicValidationJobs):
         working_directory: str,
         result_sender: Connection,
     ) -> None:
+        process = None
         try:
             process = self._context.Process(
                 target=_run_validation_process,
@@ -356,6 +368,7 @@ class LocalBasicValidationJobs(BasicValidationJobs):
             )
             process.start()
         except Exception:
+            stopped = process is None or _stop_process(process)
             try:
                 result_sender.close()
             except Exception:
@@ -366,13 +379,29 @@ class LocalBasicValidationJobs(BasicValidationJobs):
                 if job is not None:
                     job.start_event.set()
                     job.starter = None
-                    if job.result is None:
+                    if process is not None:
+                        job.process = process
+                    if stopped:
                         self._remove_job_directory(job)
                         self._close_job_resources(job)
-                        job.result = _SERVICE_ERROR
-                        job.expires_at = monotonic() + _RESULT_TTL_SECONDS
+                        if job.result is None:
+                            job.result = _SERVICE_ERROR
+                            job.expires_at = monotonic() + _RESULT_TTL_SECONDS
+                    else:
+                        # Startup may raise after the child has actually launched.
+                        # Keep it attached so polling, timeout and cancellation can
+                        # continue to account for and stop it safely.
+                        _LOGGER.error("Validation worker may still be running after startup failure")
                 else:
-                    _remove_working_directory(working_directory)
+                    if stopped:
+                        _remove_working_directory(working_directory)
+                        if process is not None:
+                            try:
+                                process.close()
+                            except Exception:
+                                _LOGGER.debug("Validation worker handle was already closed")
+                    elif process is not None:
+                        _LOGGER.error("Validation worker may still be running after startup failure")
             return
 
         try:
@@ -406,11 +435,15 @@ class LocalBasicValidationJobs(BasicValidationJobs):
             now = monotonic()
             self._purge_expired(now)
             if any(
-                job.owner_id == owner_id and job.result is None
+                job.owner_id == owner_id
+                and (job.result is None or _job_has_running_process(job))
                 for job in self._jobs.values()
             ):
                 raise BasicValidationBusyError("This user already has a validation in progress.")
-            active = sum(job.result is None for job in self._jobs.values())
+            active = sum(
+                job.result is None or _job_has_running_process(job)
+                for job in self._jobs.values()
+            )
             if active >= _MAX_OUTSTANDING_JOBS:
                 raise BasicValidationBusyError("The local validation capacity is full.")
 

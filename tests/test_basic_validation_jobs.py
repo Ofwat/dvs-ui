@@ -299,6 +299,59 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         self.assertEqual(poll.error.code, "service_error")
         self.assertIsNone(jobs._jobs[job_id].working_directory)
 
+    def test_partial_worker_start_failure_stops_process_and_cleans_uploads(self):
+        class PartiallyStartedProcess(FakeProcess):
+            def start(self):
+                self.alive = True
+                raise OSError("process start failed after child launch")
+
+        class PartialStartContext(FakeProcessContext):
+            def Process(self, *, target, args, daemon):
+                process = PartiallyStartedProcess(target=target, args=args, daemon=daemon)
+                self.processes.append(process)
+                return process
+
+        context = PartialStartContext()
+        jobs = self.create_jobs(context)
+        job_id = jobs.submit("browser:alice", BasicValidationRequest(None, None, None, None, ()))
+        self.wait_for_start(jobs, job_id)
+
+        poll = jobs.poll("browser:alice", job_id)
+
+        self.assertTrue(poll.complete)
+        self.assertEqual(poll.error.code, "service_error")
+        self.assertTrue(context.processes[0].terminated)
+        self.assertTrue(context.processes[0].closed)
+        self.assertIsNone(jobs._jobs[job_id].working_directory)
+
+    def test_worker_whose_partial_start_cannot_be_stopped_keeps_capacity_reserved(self):
+        class UnstoppablePartialStart(FakeProcess):
+            def start(self):
+                self.alive = True
+                raise OSError("process start status is uncertain")
+
+            def terminate(self):
+                return None
+
+            def kill(self):
+                return None
+
+        class UnstoppablePartialStartContext(FakeProcessContext):
+            def Process(self, *, target, args, daemon):
+                process = UnstoppablePartialStart(target=target, args=args, daemon=daemon)
+                self.processes.append(process)
+                return process
+
+        jobs = self.create_jobs(UnstoppablePartialStartContext())
+        request = BasicValidationRequest(None, None, None, None, ())
+        job_id = jobs.submit("browser:alice", request)
+        self.wait_for_start(jobs, job_id)
+
+        self.assertFalse(jobs.poll("browser:alice", job_id).complete)
+        jobs.submit("browser:bob", request)
+        with self.assertRaises(BasicValidationBusyError):
+            jobs.submit("browser:carol", request)
+
     def test_broken_result_pipe_stops_worker_before_releasing_job_capacity(self):
         context = FakeProcessContext()
         jobs = self.create_jobs(context)
