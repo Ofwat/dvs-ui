@@ -32,6 +32,45 @@ class ButtonStartTests(unittest.TestCase):
         self.assertIn("Start now", text)
         self.assertIn("/public-flow/new-submission", text)
 
+    def test_local_home_masthead_starts_basic_validation(self):
+        masthead = build_home_masthead(local_mode=True)
+        text = str(masthead)
+
+        self.assertIn("/basic-validation", text)
+        self.assertNotIn("/public-flow/new-submission", text)
+
+    def test_home_has_managed_validation_section_with_both_actions(self):
+        from pages.home import build_home_content
+
+        content = build_home_content(local_mode=True)
+        text = str(content)
+
+        self.assertIn("Managed validation service", text)
+        self.assertIn("Start validation", text)
+        self.assertIn("/public-flow/new-submission", text)
+        self.assertIn("Manage validation", text)
+        self.assertIn("/admin/submissions", text)
+        self.assertNotIn("Open basic validation", text)
+
+    def test_managed_validation_section_is_available_outside_local_mode(self):
+        from pages.home import build_home_content
+
+        content = build_home_content()
+
+        self.assertIn("Managed validation service", str(content))
+        self.assertIn("Start validation", str(content))
+        self.assertIn("Manage validation", str(content))
+
+    def test_developer_section_groups_component_preview_and_flow(self):
+        from pages.home import build_home_content
+
+        content = build_home_content()
+        markup = str(content)
+
+        self.assertIn("Developer", markup)
+        self.assertIn("Component preview", markup)
+        self.assertIn("Flow", markup)
+
 
 if __name__ == "__main__":
     unittest.main()

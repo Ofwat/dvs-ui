@@ -566,12 +566,8 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(source_link.href, "https://github.com/Ofwat/dvs-ui")
         self.assertNotIn("target", source_link.to_plotly_json()["props"])
         self.assertNotIn("rel", source_link.to_plotly_json()["props"])
-        software_license_link = service_links.children[3].children
-        self.assertEqual(software_license_link.children, "Software licence (GPL-3.0-only) on GitHub")
-        self.assertEqual(
-            software_license_link.href,
-            "https://github.com/Ofwat/dvs-ui/blob/main/LICENSE",
-        )
+        self.assertEqual(len(service_links.children), 4)
+        self.assertNotIn("Software licence", str(component))
 
     def test_component_preview_exposes_the_component_test_page(self):
         preview = build_component_preview()

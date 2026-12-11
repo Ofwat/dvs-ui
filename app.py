@@ -709,7 +709,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             {},
         )
 
-    page = get_page_by_path(pathname)
+    page = get_page_by_path(pathname, local_mode=APP_ENV == "local")
     navigation_pages = get_navigation_pages() if page.get("nav") else []
     principal = current_principal()
     if principal and principal.role == "admin" and page.get("nav"):

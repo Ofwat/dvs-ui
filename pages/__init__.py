@@ -109,13 +109,25 @@ def _normalize_path(pathname: str | None) -> str:
     return trimmed if trimmed else "/"
 
 
-def _build_page_payload(definition: dict) -> dict:
+def _build_page_payload(definition: dict, *, local_mode: bool = False) -> dict:
     masthead_builder = definition.get("masthead")
-    masthead_children = [masthead_builder()] if masthead_builder else []
+    is_home = definition["path"] == "/"
+    masthead_children = (
+        [masthead_builder(local_mode=local_mode)]
+        if masthead_builder and is_home
+        else [masthead_builder()]
+        if masthead_builder
+        else []
+    )
+    content = (
+        definition["content"](local_mode=local_mode)
+        if is_home
+        else definition["content"]()
+    )
     return {
         "label": definition["label"],
         "path": definition["path"],
-        "content": definition["content"](),
+        "content": content,
         "masthead": masthead_children,
         "nav": definition.get("nav", False),
         "nav_class": definition.get("nav_class", "govuk-service-navigation"),
@@ -123,12 +135,12 @@ def _build_page_payload(definition: dict) -> dict:
     }
 
 
-def get_page_by_path(pathname: str | None) -> dict:
+def get_page_by_path(pathname: str | None, *, local_mode: bool = False) -> dict:
     normalized = _normalize_path(pathname)
     for definition in _DEFINITIONS:
         if definition["path"] == normalized:
-            return _build_page_payload(definition)
-    return _build_page_payload(_DEFINITIONS[0])
+            return _build_page_payload(definition, local_mode=local_mode)
+    return _build_page_payload(_DEFINITIONS[0], local_mode=local_mode)
 
 
 def get_navigation_pages() -> list[dict]:

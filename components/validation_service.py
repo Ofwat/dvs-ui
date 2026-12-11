@@ -14,7 +14,6 @@ from .choices import build_govuk_choice_markup
 from .footer import FooterLink, build_footer
 
 SOURCE_CODE_URL = "https://github.com/Ofwat/dvs-ui"
-SOFTWARE_LICENSE_URL = "https://github.com/Ofwat/dvs-ui/blob/main/LICENSE"
 
 def _described_by(*ids: str | None) -> str | None:
     value = " ".join(item for item in ids if item)
@@ -1029,7 +1028,6 @@ def build_service_footer(
                 "Source code on GitHub",
                 SOURCE_CODE_URL,
             ),
-            ("Software licence (GPL-3.0-only) on GitHub", SOFTWARE_LICENSE_URL),
         ],
         version=version,
     )

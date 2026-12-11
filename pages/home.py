@@ -2,7 +2,9 @@ from dash import dcc, html
 
 from components.button_start import build_start_button
 from components.validation_service import build_page_section
-def build_home_masthead():
+
+
+def build_home_masthead(*, local_mode: bool = False):
     """Use the GOV.UK Design System homepage's masthead treatment."""
     return html.Div(
         className="app-masthead",
@@ -23,7 +25,11 @@ def build_home_masthead():
                         ),
                         build_start_button(
                             "Start now",
-                            address="/public-flow/new-submission",
+                            address=(
+                                "/basic-validation"
+                                if local_mode
+                                else "/public-flow/new-submission"
+                            ),
                             inverse=True,
                         ),
                     ],
@@ -33,7 +39,7 @@ def build_home_masthead():
     )
 
 
-def build_home_content():
+def build_home_content(*, local_mode: bool = False):
     """Provide entry points for validation and the design previews."""
     return html.Div(
         [
@@ -41,24 +47,39 @@ def build_home_content():
                 className="govuk-section-break govuk-section-break--visible govuk-section-break--xl"
             ),
             build_page_section(
-                "Basic validation",
+                "Managed validation service",
                 [
                     html.P(
-                        "Upload a final Excel workbook and its template, then choose the checks to run.",
+                        "Validate a workbook against a configured submission, or manage submissions and company access.",
                         className="govuk-body",
                     ),
-                    dcc.Link(
-                        "Open basic validation",
-                        href="/basic-validation",
-                        className="govuk-link",
+                    html.Ul(
+                        [
+                            html.Li(
+                                dcc.Link(
+                                    "Start validation",
+                                    href="/public-flow/new-submission",
+                                    className="govuk-link",
+                                )
+                            ),
+                            html.Li(
+                                dcc.Link(
+                                    "Manage validation",
+                                    href="/admin/submissions",
+                                    className="govuk-link",
+                                )
+                            ),
+                        ],
+                        className="govuk-list",
                     ),
                 ],
             ),
             build_page_section(
-                "Component preview",
+                "Developer",
                 [
+                    html.H3("Component preview", className="govuk-heading-m"),
                     html.P(
-                        "Review the reusable GOV.UK components and their interactions.",
+                        "Review reusable GOV.UK components and their interactions.",
                         className="govuk-body",
                     ),
                     dcc.Link(
@@ -66,11 +87,7 @@ def build_home_content():
                         href="/component-preview",
                         className="govuk-link",
                     ),
-                ],
-            ),
-            build_page_section(
-                "Flow",
-                [
+                    html.H3("Flow", className="govuk-heading-m"),
                     html.P(
                         "Browse the Validation Service screens from start to finish.",
                         className="govuk-body",
@@ -78,20 +95,6 @@ def build_home_content():
                     dcc.Link(
                         "Open flow preview",
                         href="/flow-preview",
-                        className="govuk-link",
-                    ),
-                ],
-            ),
-            build_page_section(
-                "Administration",
-                [
-                    html.P(
-                        "Create and manage submissions, company access and templates. Administrator access is required.",
-                        className="govuk-body",
-                    ),
-                    dcc.Link(
-                        "Manage submissions",
-                        href="/admin/submissions",
                         className="govuk-link",
                     ),
                 ],
