@@ -304,6 +304,17 @@ def build_public_flow_page(
             [
                 *([back_link] if back_link else []),
                 build_page_heading("Checking your workbook", hint="We are running the validation checks for this submission."),
+                *(
+                    [
+                        build_notification_banner(
+                            "We are having trouble checking progress",
+                            context.error,
+                            kind="failure",
+                        )
+                    ]
+                    if context.error
+                    else []
+                ),
                 build_progress_region(
                     "Checking your workbook",
                     value=None,

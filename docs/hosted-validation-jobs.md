@@ -2,7 +2,7 @@
 
 ## Runtime selection
 
-`APP_ENV=local` selects `LocalBasicValidationJobs`. Local Conda and the default Docker Compose stack do not read the hosted SQL, queue or Blob settings and do not import the hosted Azure SDK clients. Local jobs use isolated per-job temporary directories, are limited to two outstanding jobs, and are cleaned when validation ends.
+`APP_ENV=local` selects `LocalBasicValidationJobs`. Local Conda and the default Docker Compose stack do not read the hosted SQL, queue or Blob settings and do not import the hosted Azure SDK clients. Local jobs use isolated per-job temporary directories, are limited to two outstanding jobs, and have a 30-minute worker deadline. A background reaper enforces deadlines and the ten-minute result retention even after the user closes the page. A timed-out worker is terminated before its files and capacity are released. The local adapter retries process termination safely, cleans temporary folders owned by a stopped app on startup, and removes folders again when completed job records expire. The in-memory registry means a local app restart ends active jobs; users must upload again.
 
 Any non-local `APP_ENV` selects `AzureBasicValidationJobs` and fails startup if its hosted settings are missing. This prevents a hosted web instance from silently accepting process-local jobs that another instance cannot see.
 

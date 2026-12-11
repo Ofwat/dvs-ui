@@ -30,14 +30,17 @@ MAX_PACKAGE_ENTRIES = 10_000
 MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
 MAX_PART_BYTES = 128 * 1024 * 1024
 MAX_WORKBOOK_XML_BYTES = 16 * 1024 * 1024
-MAX_CELLS_SCANNED = 10_000_000
+MAX_PACKAGE_METADATA_BYTES = 16 * 1024 * 1024
 MAX_IN_MEMORY_CELLS_PER_WORKBOOK = 400_000
+# Keep pathological but valid spreadsheets inside a predictable worker budget.
+MAX_CELLS_SCANNED = 400_000
 SPARSE_DIMENSION_MIN_AREA = 250_000
 SPARSE_DIMENSION_RATIO = 10
 EXCEL_ERROR_TOKENS = ["#DIV/0!", "#N/A", "#NAME?", "#REF!", "#VALUE!", "#NUM!", "#NULL!"]
 _SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PACKAGE_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_XML_DECLARATION_MARKERS = (b"<!DOCTYPE", b"<!ENTITY")
 
 CHECK_LABELS = {
     "formula_difference": "Formula difference",
@@ -82,7 +85,29 @@ def _decode_upload(
     return workbook_bytes
 
 
-def _validate_xlsx_container(workbook_bytes: bytes, label: str, field: str) -> None:
+def _contains_unsafe_xml_declaration(package: ZipFile, entry_name: str) -> bool:
+    """Scan XML in bounded chunks so entity declarations cannot amplify parsing memory."""
+    carry = b""
+    marker_size = max(map(len, _XML_DECLARATION_MARKERS))
+    with package.open(entry_name) as stream:
+        while True:
+            chunk = stream.read(64 * 1024)
+            if not chunk:
+                return False
+            searchable = carry + chunk
+            uppercase = searchable.upper()
+            if any(marker in uppercase for marker in _XML_DECLARATION_MARKERS):
+                return True
+            carry = searchable[-(marker_size - 1):]
+
+
+def _validate_xlsx_container(
+    workbook_bytes: bytes,
+    label: str,
+    field: str,
+    *,
+    scan_all_xml: bool = True,
+) -> None:
     """Reject files with an .xlsx name that are not readable XLSX packages."""
     try:
         with ZipFile(BytesIO(workbook_bytes)) as package:
@@ -110,11 +135,39 @@ def _validate_xlsx_container(workbook_bytes: bytes, label: str, field: str) -> N
                         f"The {label} is too large to process safely.", field
                     )
             for required_part in ("[Content_Types].xml", "xl/workbook.xml", "xl/_rels/workbook.xml.rels"):
-                package.getinfo(required_part)
+                part_info = package.getinfo(required_part)
+                if part_info.file_size > MAX_PACKAGE_METADATA_BYTES:
+                    raise BasicValidationInputError(
+                        f"The {label} package metadata is too large to process safely.", field
+                    )
             if package.getinfo("xl/workbook.xml").file_size > MAX_WORKBOOK_XML_BYTES:
                 raise BasicValidationInputError(
                     f"The {label} workbook structure is too large to process safely.", field
                 )
+            xml_parts = [
+                entry.filename
+                for entry in entries
+                if entry.filename.casefold().endswith((".xml", ".rels", ".vml"))
+            ]
+            parts_to_scan = (
+                xml_parts
+                if scan_all_xml
+                else [
+                    part
+                    for part in (
+                        "[Content_Types].xml",
+                        "xl/workbook.xml",
+                        "xl/_rels/workbook.xml.rels",
+                    )
+                    if part in names
+                ]
+            )
+            for part in parts_to_scan:
+                if _contains_unsafe_xml_declaration(package, part):
+                    raise BasicValidationInputError(
+                        f"The {label} contains unsupported XML declarations and cannot be processed safely.",
+                        field,
+                    )
             ET.fromstring(package.read("xl/workbook.xml"))
             ET.fromstring(package.read("xl/_rels/workbook.xml.rels"))
     except (BadZipFile, KeyError, ET.ParseError, OSError, RuntimeError, EOFError, zlib.error):
@@ -286,7 +339,7 @@ def _shape_change_description(actual: dict[str, int], expected: dict[str, int]) 
 
 
 def _workbook_scan_profile(workbook_bytes: bytes) -> tuple[int, bool]:
-    """Return the largest stored-cell count and whether an inflated sparse range exists."""
+    """Return total stored cells and whether any sheet has an inflated sparse range."""
     main = f"{{{_SHEET_NS}}}"
     with ZipFile(BytesIO(workbook_bytes)) as package:
         workbook = ET.fromstring(package.read("xl/workbook.xml"))
@@ -300,7 +353,7 @@ def _workbook_scan_profile(workbook_bytes: bytes) -> tuple[int, bool]:
         if sheets is None:
             raise ValueError("The workbook has no worksheets.")
 
-        largest_cell_count = 0
+        total_cell_count = 0
         has_inflated_sparse_range = False
         for sheet in sheets:
             target = targets.get(sheet.get(f"{{{_REL_NS}}}id"))
@@ -322,6 +375,8 @@ def _workbook_scan_profile(workbook_bytes: bytes) -> tuple[int, bool]:
                     elif element.tag == f"{main}c":
                         stored_cell_count += 1
                         element.clear()
+                        if total_cell_count + stored_cell_count > MAX_CELLS_SCANNED:
+                            return MAX_CELLS_SCANNED + 1, has_inflated_sparse_range
 
             min_column, min_row, max_column, max_row = range_boundaries(dimension_ref)
             dimension_area = (max_column - min_column + 1) * (max_row - min_row + 1)
@@ -330,8 +385,8 @@ def _workbook_scan_profile(workbook_bytes: bytes) -> tuple[int, bool]:
                 and dimension_area >= max(1, stored_cell_count) * SPARSE_DIMENSION_RATIO
             ):
                 has_inflated_sparse_range = True
-            largest_cell_count = max(largest_cell_count, stored_cell_count)
-        return largest_cell_count, has_inflated_sparse_range
+            total_cell_count += stored_cell_count
+        return total_cell_count, has_inflated_sparse_range
 
 
 def _should_use_in_memory_mode(candidate_bytes: bytes, template_bytes: bytes) -> bool:
@@ -345,6 +400,17 @@ def _should_use_in_memory_mode(candidate_bytes: bytes, template_bytes: bytes) ->
         _workbook_scan_profile(candidate_bytes),
         _workbook_scan_profile(template_bytes),
     )
+    for profile, label, field in zip(
+        profiles,
+        ("final Excel workbook", "Excel template"),
+        ("candidate_upload", "template_upload"),
+    ):
+        if profile[0] > MAX_CELLS_SCANNED:
+            raise BasicValidationInputError(
+                f"The {label} contains too many populated cells to process safely. "
+                f"Each workbook must have no more than {MAX_CELLS_SCANNED:,} populated cells.",
+                field,
+            )
     return all(
         cell_count <= MAX_IN_MEMORY_CELLS_PER_WORKBOOK
         for cell_count, _is_sparse in profiles
@@ -577,12 +643,16 @@ def validate_basic_workbooks(
 
 def validate_basic_request(request: BasicValidationRequest) -> None:
     """Validate fields and upload encodings before the web adapter clears them."""
-    _, candidate, template = _validate_basic_request_inputs(request)
+    # The worker repeats the full scan before invoking any workbook parser.
+    # Keep the request-thread preflight bounded to package metadata.
+    _, candidate, template = _validate_basic_request_inputs(request, scan_all_xml=False)
     del candidate, template
 
 
 def _validate_basic_request_inputs(
     request: BasicValidationRequest,
+    *,
+    scan_all_xml: bool = True,
 ) -> tuple[set[str], bytes, bytes]:
     if not isinstance(request, BasicValidationRequest):
         raise BasicValidationInputError("The validation request could not be read. Try uploading the files again.")
@@ -622,7 +692,12 @@ def _validate_basic_request_inputs(
         errors.extend(exc.errors)
     if candidate is not None:
         try:
-            _validate_xlsx_container(candidate, "final Excel workbook", "candidate_upload")
+            _validate_xlsx_container(
+                candidate,
+                "final Excel workbook",
+                "candidate_upload",
+                scan_all_xml=scan_all_xml,
+            )
         except BasicValidationInputError as exc:
             errors.extend(exc.errors)
 
@@ -638,7 +713,12 @@ def _validate_basic_request_inputs(
         errors.extend(exc.errors)
     if template is not None:
         try:
-            _validate_xlsx_container(template, "Excel template", "template_upload")
+            _validate_xlsx_container(
+                template,
+                "Excel template",
+                "template_upload",
+                scan_all_xml=scan_all_xml,
+            )
         except BasicValidationInputError as exc:
             errors.extend(exc.errors)
 

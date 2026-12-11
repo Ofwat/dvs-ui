@@ -4,6 +4,7 @@ import base64
 from io import BytesIO
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
@@ -18,6 +19,7 @@ from web.basic_validation import (
     _form_field_errors,
     _input_error_field_id,
     _result_view_for_fragment,
+    _poll_failure_state,
     _restore_validation_display,
     _should_preserve_result_view,
     _client_job_id,
@@ -33,8 +35,11 @@ from application.basic_validation_models import (
 )
 from services.basic_validation import (
     _template_input_colours,
+    MAX_CELLS_SCANNED,
     MAX_IN_MEMORY_CELLS_PER_WORKBOOK,
+    _validation_config,
     _should_use_in_memory_mode,
+    _workbook_scan_profile,
     validate_basic_request,
     validate_basic_workbooks,
 )
@@ -72,6 +77,15 @@ class BasicValidationTests(unittest.TestCase):
         self.assertNotIn("govuk-heading-xl", str(summary))
         self.assertIn("govuk-heading-xl", str(detail))
         self.assertIn("final.xlsx has 1 finding for this check.", str(detail))
+
+    def test_terminal_workbook_input_error_uses_shared_feedback_component(self):
+        page = _result_view_for_fragment(
+            {"status": "input_error", "message": "The workbook exceeds the cell limit."},
+            None,
+        )
+
+        self.assertIn("Workbook could not be processed", str(page))
+        self.assertIn("exceeds the cell limit", str(page))
 
     def test_pagination_anchor_keeps_the_current_check_detail_mounted(self):
         self.assertTrue(
@@ -209,6 +223,33 @@ class BasicValidationTests(unittest.TestCase):
         self.assertEqual(restored[5], result.to_dict())
         self.assertFalse(restored[6])
 
+    def test_reentering_page_keeps_retrying_when_status_api_is_temporarily_unavailable(self):
+        class UnavailableApi:
+            def poll(self, owner_id, job_id):
+                raise RuntimeError("temporary outage")
+
+        restored = _restore_validation_display(
+            UnavailableApi(), "browser:alice", {"job_id": "job-1"}
+        )
+
+        self.assertFalse(restored[0])
+        self.assertIn("keep trying", restored[2])
+        self.assertFalse(restored[3])
+        self.assertIsNotNone(restored[4])
+        self.assertIsNone(restored[5])
+        self.assertTrue(restored[6])
+
+    def test_repeated_poll_failures_are_bounded_and_keep_the_job_id(self):
+        job = {"job_id": "job-1", "poll_failures": 0}
+
+        for _ in range(3):
+            job, label = _poll_failure_state(job)
+
+        self.assertEqual(job["job_id"], "job-1")
+        self.assertEqual(job["poll_failures"], 3)
+        self.assertIn("cancel validation", label)
+        self.assertEqual(_poll_failure_state({"job_id": "job-1", "poll_failures": 10})[0]["poll_failures"], 3)
+
     def test_client_reported_upload_type_error_is_not_rendered_twice(self):
         errors = (
             BasicValidationInputError(
@@ -235,6 +276,31 @@ class BasicValidationTests(unittest.TestCase):
             ["formula_difference", "sheet_structure", "formula_error", "unexpected_formula"],
         )
 
+    def test_dataprepkit_scan_limit_is_bounded_for_large_workbooks(self):
+        config = _validation_config(
+            {"formula_difference"}, [], read_only=True
+        )
+
+        self.assertEqual(config["runtime"]["max_cells_scanned"], MAX_CELLS_SCANNED)
+        self.assertEqual(MAX_CELLS_SCANNED, MAX_IN_MEMORY_CELLS_PER_WORKBOOK)
+
+    def test_large_candidate_or_template_is_rejected_before_check_engine_runs(self):
+        with patch(
+            "services.basic_validation._workbook_scan_profile",
+            side_effect=[(MAX_CELLS_SCANNED + 1, False), (1, False)],
+        ):
+            with self.assertRaises(BasicValidationInputError) as candidate_error:
+                _should_use_in_memory_mode(b"candidate", b"template")
+        self.assertEqual(candidate_error.exception.field, "candidate_upload")
+
+        with patch(
+            "services.basic_validation._workbook_scan_profile",
+            side_effect=[(1, False), (MAX_CELLS_SCANNED + 1, False)],
+        ):
+            with self.assertRaises(BasicValidationInputError) as template_error:
+                _should_use_in_memory_mode(b"candidate", b"template")
+        self.assertEqual(template_error.exception.field, "template_upload")
+
     def test_page_uses_shared_progress_region(self):
         def find_by_id(node, element_id):
             if getattr(node, "id", None) == element_id:
@@ -258,6 +324,7 @@ class BasicValidationTests(unittest.TestCase):
         self.assertEqual(job.storage_type, "session")
         self.assertEqual(region.children[0].children[1].id, "basic-validation-progress-progress")
         self.assertEqual(region.children[1].id, "basic-validation-progress-tick")
+        self.assertEqual(region.children[1].interval, 1000)
         self.assertEqual(cancel_action.children[0].id, "basic-validation-cancel")
 
     def test_results_workbook_has_summary_and_check_tabs_with_formula_values_as_text(self):
@@ -406,6 +473,39 @@ class BasicValidationTests(unittest.TestCase):
 
         self.assertEqual([item.field for item in error.exception.errors], ["candidate_upload", "template_upload"])
         self.assertTrue(all("too large to process safely" in item.message for item in error.exception.errors))
+
+    def test_worker_rejects_xml_entity_declarations_before_workbook_parser(self):
+        valid_upload = _upload(Workbook())
+        original_bytes = base64.b64decode(valid_upload.partition(",")[2])
+        source = BytesIO(original_bytes)
+        with ZipFile(source) as package:
+            entries = [(name, package.read(name)) for name in package.namelist()]
+
+        malicious_package = BytesIO()
+        with ZipFile(malicious_package, "w") as package:
+            for name, contents in entries:
+                if name == "xl/worksheets/sheet1.xml":
+                    contents = (
+                        b'<!DOCTYPE worksheet [<!ENTITY expand "x">]>' + contents
+                    )
+                package.writestr(name, contents)
+        malicious_upload = (
+            "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,"
+            + base64.b64encode(malicious_package.getvalue()).decode("ascii")
+        )
+        request = BasicValidationRequest(
+            candidate_contents=malicious_upload,
+            candidate_filename="candidate.xlsx",
+            template_contents=valid_upload,
+            template_filename="template.xlsx",
+            selected_checks=("formula_difference",),
+        )
+
+        validate_basic_request(request)
+        with self.assertRaises(BasicValidationInputError) as error:
+            validate_basic_workbooks(request)
+
+        self.assertIn("XML declarations", str(error.exception))
 
     def test_checkboxes_are_available_but_not_preselected(self):
         def find_by_id(node, element_id):
@@ -641,15 +741,25 @@ class BasicValidationTests(unittest.TestCase):
 
         self.assertTrue(_should_use_in_memory_mode(contents, contents))
 
-    def test_workbook_over_memory_cell_limit_uses_read_only_mode(self):
+    def test_cell_budget_counts_populated_cells_across_all_sheets(self):
+        workbook = Workbook()
+        workbook.active["A1"] = "first"
+        second_sheet = workbook.create_sheet("Second")
+        second_sheet["B2"] = "second"
+        contents = base64.b64decode(_upload(workbook).partition(",")[2])
+
+        self.assertEqual(_workbook_scan_profile(contents)[0], 2)
+
+    def test_workbook_over_scan_limit_is_rejected_before_check_engine(self):
         with patch(
             "services.basic_validation._workbook_scan_profile",
             side_effect=[
-                (MAX_IN_MEMORY_CELLS_PER_WORKBOOK + 1, False),
+                (MAX_CELLS_SCANNED + 1, False),
                 (1, False),
             ],
         ):
-            self.assertFalse(_should_use_in_memory_mode(b"candidate", b"template"))
+            with self.assertRaises(BasicValidationInputError):
+                _should_use_in_memory_mode(b"candidate", b"template")
 
 
 if __name__ == "__main__":

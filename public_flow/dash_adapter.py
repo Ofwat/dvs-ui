@@ -247,10 +247,18 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         context = require_flow_access(context)
         if not n_clicks or not context.validation_job_id:
             raise PreventUpdate
-        result = flow.get_validation_result(owner_id_provider(), context.validation_job_id)
-        if result is None:
-            raise PreventUpdate
-        return build_public_results_download(result)
+        try:
+            result = flow.get_validation_result(owner_id_provider(), context.validation_job_id)
+            if result is None:
+                raise PreventUpdate
+            return build_public_results_download(result)
+        except PreventUpdate:
+            raise
+        except Exception as exc:
+            current_app.logger.warning(
+                "Managed workbook report could not be generated (%s)", type(exc).__name__
+            )
+            raise PreventUpdate from None
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),

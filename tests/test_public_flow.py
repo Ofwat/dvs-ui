@@ -283,7 +283,9 @@ class PublicFlowTests(unittest.TestCase):
 
         retained = flow.start(running, self.owner_id)
 
-        self.assertEqual(retained, running)
+        self.assertEqual(retained.state, FlowState.VALIDATING)
+        self.assertEqual(retained.validation_job_id, "job-123")
+        self.assertIn("keep trying", retained.error)
 
     def test_poll_transport_failure_preserves_job_for_retry(self):
         class TemporarilyUnavailableJobs(InlineValidationJobs):
@@ -325,7 +327,9 @@ class PublicFlowTests(unittest.TestCase):
         jobs.unavailable = False
         after_recovery = flow.poll_validation(after_outage, self.owner_id)
 
-        self.assertEqual(after_outage, running)
+        self.assertEqual(after_outage.state, FlowState.VALIDATING)
+        self.assertEqual(after_outage.validation_job_id, "job-123")
+        self.assertIn("keep trying", after_outage.error)
         self.assertEqual(after_recovery.state, FlowState.SUCCEEDED)
         self.assertEqual(after_recovery.validation_job_id, "job-123")
 
@@ -603,6 +607,19 @@ class PublicFlowTests(unittest.TestCase):
 
         self.assertEqual(page.children[0].className, "govuk-back-link")
         self.assertEqual(page.children[0].href, "/public-flow/upload-workbook")
+
+    def test_checking_workbook_shows_retry_guidance_without_dropping_progress(self):
+        context = FlowContext(
+            state=FlowState.VALIDATING,
+            submission=SampleSubmissionRepository.SAMPLE,
+            validation_job_id="job-123",
+            error="We are having trouble checking validation progress. We will keep trying.",
+        )
+
+        page = build_public_flow_page("checking-workbook", context)
+
+        self.assertIn("We are having trouble checking progress", str(page))
+        self.assertIn("public-validation-progress-region", str(page))
 
     def test_results_page_has_back_link_to_upload(self):
         context = FlowContext(

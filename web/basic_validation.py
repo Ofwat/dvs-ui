@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import wraps
 from urllib.parse import unquote
 
-from dash import Input, Output, State, ctx, dcc, no_update
+from dash import Input, Output, State, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 from flask import current_app
 
@@ -15,6 +15,7 @@ from application.basic_validation_models import (
     BasicValidationBusyError,
     BasicValidationInputError,
     BasicValidationRequest,
+    BasicValidationResult,
 )
 from components.validation_service import (
     build_error_summary,
@@ -28,6 +29,13 @@ from pages.basic_validation import (
     build_basic_validation_summary,
 )
 from services.identity.web import current_principal
+
+
+_POLL_FAILURE_LIMIT = 3
+_POLL_RETRY_MESSAGE = (
+    "We are having trouble checking progress. We will keep trying. "
+    "You can cancel validation if needed."
+)
 
 
 def require_local_authenticated_user(callback):
@@ -84,6 +92,21 @@ def _client_job_id(job: object) -> str | None:
     return job_id
 
 
+def _client_poll_failure_count(job: object) -> int:
+    failures = job.get("poll_failures", 0) if isinstance(job, dict) else 0
+    if isinstance(failures, bool) or not isinstance(failures, int) or failures < 0:
+        return 0
+    return min(failures, _POLL_FAILURE_LIMIT)
+
+
+def _poll_failure_state(job: object) -> tuple[dict[str, object], str]:
+    """Track bounded display feedback while retaining the opaque active job ID."""
+    job_id = _client_job_id(job)
+    failures = min(_client_poll_failure_count(job) + 1, _POLL_FAILURE_LIMIT)
+    label = _POLL_RETRY_MESSAGE if failures >= _POLL_FAILURE_LIMIT else "Checking your workbooks"
+    return {"job_id": job_id or "", "poll_failures": failures}, label
+
+
 def _restore_validation_display(validation_api, owner_id, job):
     """Rebuild the page view from an owner-scoped job after page re-entry."""
     job_id = _client_job_id(job)
@@ -93,12 +116,8 @@ def _restore_validation_display(validation_api, owner_id, job):
         poll_result = validation_api.poll(owner_id, job_id)
     except Exception:
         return (
-            True, None, "", True, None,
-            {
-                "status": "service_error",
-                "message": "We could not restore this validation. Upload your workbooks again and try again.",
-            },
-            False,
+            False, None, _POLL_RETRY_MESSAGE, False,
+            build_progress_cancel_action("basic-validation-cancel"), None, True,
         )
     if not poll_result.complete:
         return (
@@ -123,9 +142,11 @@ def _result_view_for_fragment(result: dict | None, fragment: str | None):
             result.get("message") or "Validation was cancelled. Upload your workbook again to start a new validation.",
             inset=True,
         )
-    if result["status"] == "service_error":
+    if result["status"] in {"service_error", "input_error"}:
         return build_feedback_message(
-            "Validation could not be completed",
+            "Validation could not be completed"
+            if result["status"] == "service_error"
+            else "Workbook could not be processed",
             result["message"],
             inset=True,
         )
@@ -338,7 +359,26 @@ def register_basic_validation_callbacks(
         job_id = _client_job_id(job)
         if not job_id:
             return no_update, True, None, "", True, None, no_update, False, no_update, no_update, no_update, no_update, no_update, no_update, no_update
-        poll_result = validation_api.poll(owner_scope(), job_id)
+        try:
+            poll_result = validation_api.poll(owner_scope(), job_id)
+        except Exception as exc:
+            previous_failures = _client_poll_failure_count(job)
+            updated_job, retry_label = _poll_failure_state(job)
+            log_poll_error = (
+                app.server.logger.warning
+                if updated_job["poll_failures"] == _POLL_FAILURE_LIMIT
+                and previous_failures < _POLL_FAILURE_LIMIT
+                else app.server.logger.debug
+            )
+            log_poll_error(
+                "Basic workbook validation status poll failed (%s)", type(exc).__name__
+            )
+            return (
+                updated_job, False, None, retry_label, False,
+                build_progress_cancel_action("basic-validation-cancel"),
+                no_update, True, no_update, no_update, no_update, no_update,
+                no_update, no_update, no_update,
+            )
         if poll_result.complete:
             result = (
                 poll_result.result.to_dict()
@@ -358,7 +398,12 @@ def register_basic_validation_callbacks(
             if (tick or 0) < 40
             else "This may take a few minutes for large workbooks. Keep this page open."
         )
-        return no_update, False, None, label, False, build_progress_cancel_action("basic-validation-cancel"), no_update, True, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+        updated_job = (
+            {"job_id": job_id, "poll_failures": 0}
+            if _client_poll_failure_count(job)
+            else no_update
+        )
+        return updated_job, False, None, label, False, build_progress_cancel_action("basic-validation-cancel"), no_update, True, no_update, no_update, no_update, no_update, no_update, no_update, no_update
 
     @app.callback(
         Output("basic-validation-progress-region", "hidden", allow_duplicate=True),
@@ -420,8 +465,25 @@ def register_basic_validation_callbacks(
             cancelled = validation_api.cancel(owner_scope(), job_id)
         except Exception as exc:
             app.server.logger.warning("Basic workbook validation could not be cancelled (%s)", type(exc).__name__)
-            raise PreventUpdate from None
+            return (
+                job, False, None, _POLL_RETRY_MESSAGE, False,
+                build_progress_cancel_action("basic-validation-cancel"),
+                no_update, True, no_update, no_update, no_update, no_update,
+                no_update, no_update, no_update,
+            )
         if not cancelled:
+            try:
+                validation_api.poll(owner_scope(), job_id)
+            except Exception as exc:
+                app.server.logger.warning(
+                    "Basic workbook validation could not be stopped (%s)", type(exc).__name__
+                )
+                return (
+                    job, False, None, _POLL_RETRY_MESSAGE, False,
+                    build_progress_cancel_action("basic-validation-cancel"),
+                    no_update, True, no_update, no_update, no_update, no_update,
+                    no_update, no_update, no_update,
+                )
             raise PreventUpdate
         return (
             None, True, None, "", True, None,
@@ -434,24 +496,70 @@ def register_basic_validation_callbacks(
 
     @app.callback(
         Output("basic-validation-download", "data"),
+        Output("basic-validation-results", "children", allow_duplicate=True),
         Input("basic-validation-download-button", "n_clicks"),
         State("basic-validation-job", "data"),
+        State("basic-validation-result-store", "data"),
         prevent_initial_call=True,
     )
     @require_local_authenticated_user
-    def download_results(n_clicks: int | None, job: dict | None):
+    def download_results(
+        n_clicks: int | None,
+        job: dict | None,
+        current_result: dict | None,
+    ):
         job_id = _client_job_id(job)
         if not n_clicks or not job_id:
             raise PreventUpdate
-        poll_result = validation_api.poll(owner_scope(), job_id)
+        try:
+            poll_result = validation_api.poll(owner_scope(), job_id)
+        except Exception as exc:
+            app.server.logger.warning(
+                "Basic workbook results could not be loaded (%s)", type(exc).__name__
+            )
+            summary = None
+            if isinstance(current_result, dict):
+                try:
+                    summary = build_basic_validation_summary(
+                        BasicValidationResult.from_dict(current_result).to_dict()
+                    )
+                except (KeyError, TypeError, ValueError):
+                    summary = None
+            return no_update, html.Div(
+                [
+                    *([summary] if summary is not None else []),
+                    build_feedback_message(
+                        "Results could not be downloaded",
+                        "We could not retrieve the results. Try again in a moment.",
+                        inset=True,
+                    ),
+                ]
+            )
         if not poll_result.complete or poll_result.result is None:
             raise PreventUpdate
         validation_result = poll_result.result
-        return dcc.send_bytes(
-            build_results_xlsx(validation_result),
-            filename=build_results_filename(validation_result.candidate_filename),
-            type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
+        summary = build_basic_validation_summary(validation_result.to_dict())
+        try:
+            download = dcc.send_bytes(
+                build_results_xlsx(validation_result),
+                filename=build_results_filename(validation_result.candidate_filename),
+                type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        except Exception as exc:
+            app.server.logger.warning(
+                "Basic workbook report could not be generated (%s)", type(exc).__name__
+            )
+            return no_update, html.Div(
+                [
+                    summary,
+                    build_feedback_message(
+                        "Results could not be downloaded",
+                        "We could not create the Excel report. Try again in a moment.",
+                        inset=True,
+                    ),
+                ]
+            )
+        return download, summary
 
     @app.callback(
         Output("basic-validation-results", "children", allow_duplicate=True),

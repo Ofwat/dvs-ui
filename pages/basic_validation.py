@@ -114,6 +114,7 @@ def build_basic_validation_content():
                 "Preparing validation",
                 value=0,
                 element_id="basic-validation-progress",
+                interval_ms=1000,
                 interval_enabled=True,
                 hidden=True,
                 cancel_button_id="basic-validation-cancel",

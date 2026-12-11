@@ -1,6 +1,6 @@
 from pathlib import Path
 from threading import Barrier, Event
-from time import monotonic
+from time import monotonic, sleep
 from concurrent.futures import ThreadPoolExecutor
 import os
 import tempfile
@@ -11,11 +11,12 @@ from application.basic_validation import BasicValidationApplication
 from application.basic_validation_models import (
     BasicValidationBusyError,
     BasicValidationInputError,
+    BasicValidationJobError,
     BasicValidationPoll,
     BasicValidationRequest,
     BasicValidationResult,
 )
-from services.local_basic_validation_jobs import LocalBasicValidationJobs
+from services.local_basic_validation_jobs import LocalBasicValidationJobs, _stop_process
 
 
 class FakePipe:
@@ -122,6 +123,29 @@ class LocalBasicValidationJobTests(unittest.TestCase):
 
     def wait_for_start(self, adapter, job_id):
         self.assertTrue(adapter._jobs[job_id].start_event.wait(timeout=2))
+
+    def test_worker_shutdown_falls_back_to_kill_when_terminate_races(self):
+        class TerminateRaceProcess:
+            alive = True
+            killed = False
+
+            def is_alive(self):
+                return self.alive
+
+            def terminate(self):
+                raise OSError("worker exited during terminate")
+
+            def kill(self):
+                self.killed = True
+                self.alive = False
+
+            def join(self, timeout=None):
+                return None
+
+        process = TerminateRaceProcess()
+
+        self.assertTrue(_stop_process(process))
+        self.assertTrue(process.killed)
 
     def test_application_cancel_delegates_to_job_api(self):
         class JobsSpy:
@@ -247,6 +271,54 @@ class LocalBasicValidationJobTests(unittest.TestCase):
             self.assertTrue(live_directory.exists())
             jobs.shutdown()
 
+    def test_pipe_creation_failure_removes_allocated_upload_directory(self):
+        class BrokenPipeContext:
+            def Pipe(self, duplex=False):
+                raise OSError("pipe resource unavailable")
+
+        with tempfile.TemporaryDirectory() as root:
+            with patch("services.local_basic_validation_jobs.tempfile.gettempdir", return_value=root):
+                jobs = self.create_jobs(BrokenPipeContext())
+                with self.assertRaises(OSError):
+                    jobs.submit("browser:alice", BasicValidationRequest(None, None, None, None, ()))
+
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_worker_factory_failure_becomes_terminal_service_error_and_cleans_uploads(self):
+        class BrokenProcessContext(FakeProcessContext):
+            def Process(self, *, target, args, daemon):
+                raise OSError("worker process unavailable")
+
+        jobs = self.create_jobs(BrokenProcessContext())
+        job_id = jobs.submit("browser:alice", BasicValidationRequest(None, None, None, None, ()))
+        self.wait_for_start(jobs, job_id)
+
+        poll = jobs.poll("browser:alice", job_id)
+
+        self.assertTrue(poll.complete)
+        self.assertEqual(poll.error.code, "service_error")
+        self.assertIsNone(jobs._jobs[job_id].working_directory)
+
+    def test_broken_result_pipe_stops_worker_before_releasing_job_capacity(self):
+        context = FakeProcessContext()
+        jobs = self.create_jobs(context)
+        job_id = jobs.submit(
+            "browser:alice", BasicValidationRequest(None, None, None, None, ())
+        )
+        self.wait_for_start(jobs, job_id)
+
+        def fail_pipe_poll():
+            raise OSError("pipe failed")
+
+        jobs._jobs[job_id].connection.poll = fail_pipe_poll
+
+        poll = jobs.poll("browser:alice", job_id)
+
+        self.assertTrue(poll.complete)
+        self.assertEqual(poll.error.code, "service_error")
+        self.assertTrue(context.processes[0].terminated)
+        self.assertIsNone(jobs._jobs[job_id].working_directory)
+
     def test_worker_timeout_terminates_process_cleans_files_and_releases_capacity(self):
         context = FakeProcessContext()
         jobs = LocalBasicValidationJobs(process_context=context, timeout_seconds=1)
@@ -268,6 +340,75 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         self.assertFalse(workdir.exists())
         replacement = jobs.submit("browser:alice", request)
         self.assertNotEqual(replacement, job_id)
+
+    def test_housekeeper_stops_and_cleans_a_worker_without_browser_polling(self):
+        context = FakeProcessContext()
+        jobs = LocalBasicValidationJobs(process_context=context, timeout_seconds=0.01)
+        self.adapters.append(jobs)
+        job_id = jobs.submit(
+            "browser:alice", BasicValidationRequest(None, None, None, None, ())
+        )
+        self.wait_for_start(jobs, job_id)
+        job = jobs._jobs[job_id]
+        workdir = Path(job.working_directory)
+        (workdir / "candidate.xlsx").write_bytes(b"temporary upload")
+        job.submitted_at = monotonic() - 1
+
+        deadline = monotonic() + 3
+        while job.result is None and monotonic() < deadline:
+            sleep(0.01)
+
+        self.assertIsNotNone(job.result)
+        self.assertEqual(job.result.code, "service_error")
+        self.assertTrue(context.processes[0].terminated)
+        self.assertFalse(workdir.exists())
+
+    def test_housekeeper_expires_completed_results_without_browser_polling(self):
+        jobs = self.create_jobs(FakeProcessContext())
+        job_id = jobs.submit(
+            "browser:alice", BasicValidationRequest(None, None, None, None, ())
+        )
+        self.wait_for_start(jobs, job_id)
+        self.assertTrue(jobs.cancel("browser:alice", job_id))
+        job = jobs._jobs[job_id]
+        self.assertIsNone(job.working_directory)
+        job.expires_at = monotonic() - 1
+
+        deadline = monotonic() + 3
+        while job_id in jobs._jobs and monotonic() < deadline:
+            sleep(0.01)
+
+        self.assertNotIn(job_id, jobs._jobs)
+
+    def test_unstoppable_timed_out_worker_surfaces_retryable_error_and_keeps_capacity(self):
+        class UnstoppableProcess(FakeProcess):
+            def terminate(self):
+                return None
+
+            def kill(self):
+                return None
+
+        class UnstoppableContext(FakeProcessContext):
+            def Process(self, *, target, args, daemon):
+                process = UnstoppableProcess(target=target, args=args, daemon=daemon)
+                process.alive = True
+                self.processes.append(process)
+                return process
+
+        context = UnstoppableContext()
+        jobs = LocalBasicValidationJobs(process_context=context, timeout_seconds=1)
+        self.adapters.append(jobs)
+        request = BasicValidationRequest(None, None, None, None, ())
+        job_id = jobs.submit("browser:alice", request)
+        self.wait_for_start(jobs, job_id)
+        jobs._jobs[job_id].submitted_at = monotonic() - 2
+
+        with self.assertRaisesRegex(RuntimeError, "could not be stopped safely"):
+            jobs.poll("browser:alice", job_id)
+
+        self.assertFalse(jobs.cancel("browser:alice", job_id))
+        self.assertIsNone(jobs._jobs[job_id].result)
+        self.assertEqual(len(jobs._jobs), 1)
 
     def test_cancel_terminates_only_that_job_and_removes_its_files(self):
         context = FakeProcessContext()

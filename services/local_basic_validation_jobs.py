@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import multiprocessing
 import logging
+import multiprocessing
 import os
 from dataclasses import dataclass, field
 from multiprocessing.connection import Connection
 from pathlib import Path
 import shutil
 import tempfile
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, current_thread
 from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
@@ -30,6 +30,7 @@ from services.basic_validation import validate_basic_request, validate_basic_wor
 _RESULT_TTL_SECONDS = 600
 _MAX_OUTSTANDING_JOBS = 2
 _LOCAL_JOB_TIMEOUT_SECONDS = 30 * 60
+_HOUSEKEEPING_INTERVAL_SECONDS = 1
 _SERVICE_ERROR = BasicValidationJobError(
     "service_error",
     "We could not complete validation. Try again. Your uploaded workbooks were removed.",
@@ -53,6 +54,7 @@ class _LocalJob:
     working_directory: str | None = None
     result: BasicValidationResult | BasicValidationJobError | None = None
     expires_at: float | None = None
+    timeout_stop_failed: bool = False
 
 
 def _remove_working_directory(path: str | Path | None) -> bool:
@@ -101,6 +103,33 @@ def _process_is_alive(pid: int) -> bool:
         return True
 
 
+def _stop_process(process: Any, *, timeout: float = 2) -> bool:
+    """Stop a worker despite process-exit races; return whether it is confirmed stopped."""
+    if process is None:
+        return True
+    for action in ("terminate", "kill"):
+        try:
+            if not process.is_alive():
+                process.join(timeout=0)
+                return True
+            getattr(process, action)()
+            process.join(timeout=timeout)
+        except (AssertionError, OSError, ValueError):
+            # Process objects can become invalid between is_alive and terminate.
+            _LOGGER.debug("Validation worker %s raced with process shutdown", action)
+        except Exception:
+            _LOGGER.debug("Could not %s local validation worker", action, exc_info=True)
+        try:
+            if not process.is_alive():
+                return True
+        except (AssertionError, OSError, ValueError):
+            # A closed process handle means the worker has already been reaped.
+            return True
+        except Exception:
+            _LOGGER.debug("Could not inspect local validation worker after %s", action, exc_info=True)
+    return False
+
+
 def _cleanup_orphaned_workdirs(root: str | Path | None = None) -> None:
     """Remove job folders left by a stopped local app, without touching live instances."""
     work_root = Path(root or tempfile.gettempdir())
@@ -146,8 +175,13 @@ def _run_validation_process(
         _remove_working_directory(working_directory)
     try:
         result_sender.send(result)
+    except (BrokenPipeError, EOFError, OSError):
+        _LOGGER.debug("Validation result receiver closed before the worker finished")
     finally:
-        result_sender.close()
+        try:
+            result_sender.close()
+        except (OSError, ValueError):
+            pass
 
 
 class LocalBasicValidationJobs(BasicValidationJobs):
@@ -161,35 +195,68 @@ class LocalBasicValidationJobs(BasicValidationJobs):
         self._timeout_seconds = timeout_seconds
         self._jobs: dict[str, _LocalJob] = {}
         self._lock = Lock()
+        self._housekeeping_stop = Event()
+        self._housekeeping_thread: Thread | None = Thread(
+            target=self._housekeeping_loop,
+            name="dvs-validation-housekeeping",
+            daemon=True,
+        )
+        try:
+            self._housekeeping_thread.start()
+        except RuntimeError:
+            self._housekeeping_thread = None
+            _LOGGER.exception("Could not start local validation housekeeping")
+
+    def _housekeeping_loop(self) -> None:
+        while not self._housekeeping_stop.wait(_HOUSEKEEPING_INTERVAL_SECONDS):
+            try:
+                with self._lock:
+                    self._purge_expired(monotonic())
+            except Exception:
+                _LOGGER.exception("Local validation housekeeping failed")
 
     def _close_job_resources(self, job: _LocalJob) -> None:
         connection = job.connection
         if connection is not None:
-            connection.close()
+            try:
+                connection.close()
+            except Exception:
+                _LOGGER.debug("Validation result connection was already closed")
             job.connection = None
         process = job.process
-        if process is not None and not process.is_alive():
-            process.join(timeout=0)
-            process.close()
-            job.process = None
+        if process is not None:
+            try:
+                stopped = not process.is_alive()
+            except Exception:
+                _LOGGER.debug("Could not inspect validation worker process handle", exc_info=True)
+                stopped = False
+            if stopped:
+                try:
+                    process.join(timeout=0)
+                    process.close()
+                except Exception:
+                    _LOGGER.debug("Validation worker process handle was already closed")
+                finally:
+                    job.process = None
 
     def validate_request(self, request: BasicValidationRequest) -> None:
         """Validate uploaded content before the web adapter clears its controls."""
         validate_basic_request(request)
 
-    def _purge_expired(self, now: float) -> None:
-        for job in self._jobs.values():
+    def _purge_expired(self, now: float) -> set[str]:
+        timeout_stop_failures: set[str] = set()
+        for job_id, job in self._jobs.items():
             if (
                 job.result is None
                 and now - job.submitted_at >= self._timeout_seconds
             ):
                 process = job.process
-                if process is not None and process.is_alive():
-                    process.terminate()
-                    process.join(timeout=2)
-                    if process.is_alive():
-                        process.kill()
-                        process.join(timeout=2)
+                if process is not None and not _stop_process(process):
+                    if not job.timeout_stop_failed:
+                        _LOGGER.error("Timed-out validation worker could not be stopped")
+                        job.timeout_stop_failed = True
+                    timeout_stop_failures.add(job_id)
+                    continue
                 self._remove_job_directory(job)
                 self._close_job_resources(job)
                 job.result = _TIMEOUT_ERROR
@@ -201,9 +268,17 @@ class LocalBasicValidationJobs(BasicValidationJobs):
             if job.expires_at is not None and job.expires_at <= now
         ]
         for job_id in expired:
-            job = self._jobs.pop(job_id)
+            job = self._jobs[job_id]
+            if job.process is not None and not _stop_process(job.process):
+                if not job.timeout_stop_failed:
+                    _LOGGER.error("Expired validation worker could not be stopped")
+                    job.timeout_stop_failed = True
+                timeout_stop_failures.add(job_id)
+                continue
+            self._jobs.pop(job_id)
             self._remove_job_directory(job)
             self._close_job_resources(job)
+        return timeout_stop_failures
 
     def _remove_job_directory(self, job: _LocalJob) -> None:
         working_directory = job.working_directory
@@ -216,8 +291,12 @@ class LocalBasicValidationJobs(BasicValidationJobs):
         result: BasicValidationResult | BasicValidationJobError,
     ) -> None:
         process = job.process
-        if process is not None and process.is_alive():
-            process.join(timeout=2)
+        if process is not None:
+            try:
+                if process.is_alive():
+                    process.join(timeout=2)
+            except Exception:
+                _LOGGER.debug("Validation worker could not be joined after returning a result", exc_info=True)
         self._remove_job_directory(job)
         job.result = result
         job.expires_at = monotonic() + _RESULT_TTL_SECONDS
@@ -226,10 +305,19 @@ class LocalBasicValidationJobs(BasicValidationJobs):
     def _collect_result(self, job: _LocalJob) -> bool:
         connection = job.connection
         process = job.process
-        if connection is not None and connection.poll():
+        try:
+            result_available = connection is not None and connection.poll()
+        except Exception:
+            if process is not None and not _stop_process(process):
+                raise RuntimeError("A failed validation worker could not be stopped safely.")
+            self._retain_result(job, _SERVICE_ERROR)
+            return True
+        if result_available:
             try:
                 result = connection.recv()
-            except (EOFError, OSError):
+            except Exception:
+                if process is not None and not _stop_process(process):
+                    raise RuntimeError("A failed validation worker could not be stopped safely.")
                 result = _SERVICE_ERROR
             self._retain_result(
                 job,
@@ -237,8 +325,18 @@ class LocalBasicValidationJobs(BasicValidationJobs):
             )
             return True
 
-        if process is not None and not process.is_alive():
-            process.join()
+        try:
+            process_stopped = process is not None and not process.is_alive()
+        except Exception:
+            process_stopped = process is not None and _stop_process(process)
+            _LOGGER.warning("Could not inspect local validation worker; reporting a service error")
+            if not process_stopped:
+                raise RuntimeError("A failed validation worker could not be stopped safely.")
+        if process_stopped:
+            try:
+                process.join()
+            except Exception:
+                _LOGGER.debug("Validation worker could not be joined", exc_info=True)
             self._retain_result(job, _SERVICE_ERROR)
             return True
         return False
@@ -250,16 +348,19 @@ class LocalBasicValidationJobs(BasicValidationJobs):
         working_directory: str,
         result_sender: Connection,
     ) -> None:
-        process = self._context.Process(
-            target=_run_validation_process,
-            args=(request, working_directory, result_sender),
-            daemon=True,
-        )
         try:
+            process = self._context.Process(
+                target=_run_validation_process,
+                args=(request, working_directory, result_sender),
+                daemon=True,
+            )
             process.start()
         except Exception:
-            result_sender.close()
-            _LOGGER.exception("Could not start local validation worker")
+            try:
+                result_sender.close()
+            except Exception:
+                pass
+            _LOGGER.warning("Could not start local validation worker")
             with self._lock:
                 job = self._jobs.get(job_id)
                 if job is not None:
@@ -274,7 +375,10 @@ class LocalBasicValidationJobs(BasicValidationJobs):
                     _remove_working_directory(working_directory)
             return
 
-        result_sender.close()
+        try:
+            result_sender.close()
+        except (OSError, ValueError):
+            _LOGGER.debug("Validation result sender was already closed")
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
@@ -290,15 +394,12 @@ class LocalBasicValidationJobs(BasicValidationJobs):
                 completed = job.result is not None
 
         if job is None or cancelled or completed:
-            if process.is_alive():
-                process.terminate()
-            process.join(timeout=2)
-            if process.is_alive():
-                process.kill()
-                process.join(timeout=2)
-            _remove_working_directory(working_directory)
-            if not process.is_alive():
-                process.close()
+            if _stop_process(process):
+                _remove_working_directory(working_directory)
+                try:
+                    process.close()
+                except (AssertionError, OSError, ValueError):
+                    _LOGGER.debug("Cancelled validation worker handle was already closed")
 
     def submit(self, owner_id: str, request: BasicValidationRequest) -> str:
         with self._lock:
@@ -322,7 +423,11 @@ class LocalBasicValidationJobs(BasicValidationJobs):
             except OSError:
                 _remove_working_directory(working_directory)
                 raise
-            result_receiver, result_sender = self._context.Pipe(duplex=False)
+            try:
+                result_receiver, result_sender = self._context.Pipe(duplex=False)
+            except Exception:
+                _remove_working_directory(working_directory)
+                raise
             job = _LocalJob(
                 owner_id=owner_id,
                 connection=result_receiver,
@@ -349,7 +454,7 @@ class LocalBasicValidationJobs(BasicValidationJobs):
     def poll(self, owner_id: str, job_id: str) -> BasicValidationPoll:
         with self._lock:
             now = monotonic()
-            self._purge_expired(now)
+            timeout_stop_failures = self._purge_expired(now)
             job = self._jobs.get(job_id)
             if job is None or job.owner_id != owner_id:
                 return BasicValidationPoll(
@@ -359,6 +464,8 @@ class LocalBasicValidationJobs(BasicValidationJobs):
                         "We could not find this validation. Upload your workbooks and try again.",
                     ),
                 )
+            if job_id in timeout_stop_failures:
+                raise RuntimeError("A timed-out validation worker could not be stopped safely.")
             if job.result is not None:
                 result = job.result
                 if isinstance(result, BasicValidationJobError):
@@ -388,12 +495,8 @@ class LocalBasicValidationJobs(BasicValidationJobs):
                 return False
 
             process = job.process
-            if process is not None and process.is_alive():
-                process.terminate()
-                process.join(timeout=2)
-                if process.is_alive():
-                    process.kill()
-                    process.join(timeout=2)
+            if process is not None and not _stop_process(process):
+                return False
             self._remove_job_directory(job)
             self._close_job_resources(job)
             job.result = BasicValidationJobError(
@@ -405,6 +508,10 @@ class LocalBasicValidationJobs(BasicValidationJobs):
 
     def shutdown(self) -> None:
         """Stop local validation workers and clean their scratch directories."""
+        self._housekeeping_stop.set()
+        housekeeping_thread = self._housekeeping_thread
+        if housekeeping_thread is not None and housekeeping_thread is not current_thread():
+            housekeeping_thread.join(timeout=2)
         starters = []
         with self._lock:
             for job in self._jobs.values():
@@ -412,12 +519,8 @@ class LocalBasicValidationJobs(BasicValidationJobs):
                 if starter is not None:
                     starters.append(starter)
                 process = job.process
-                if job.result is None and process is not None and process.is_alive():
-                    process.terminate()
-                    process.join(timeout=2)
-                    if process.is_alive():
-                        process.kill()
-                        process.join(timeout=2)
+                if process is not None:
+                    _stop_process(process)
                 elif job.result is None:
                     job.result = BasicValidationJobError(
                         "cancelled",

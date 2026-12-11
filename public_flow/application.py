@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -17,6 +18,13 @@ from application.basic_validation_models import (
 )
 from .demo_template import build_demo_template
 from .state_machine import FlowContext, FlowState, Submission, TransitionEvent, transition
+
+
+_LOGGER = logging.getLogger(__name__)
+_POLL_RETRY_MESSAGE = (
+    "We are having trouble checking validation progress. We will keep trying. "
+    "You can cancel the validation if needed."
+)
 
 
 class SubmissionRepository(Protocol):
@@ -279,18 +287,20 @@ class ManagedPublicFlow:
             return context
         try:
             poll = self.validation.poll(owner_id, context.validation_job_id)
-        except Exception:
+        except Exception as exc:
             # A transport failure is not authoritative job completion. Keep the
             # job identity so the next scheduled poll can recover without
             # orphaning the worker or allowing a duplicate validation.
-            return context
+            log_poll_error = _LOGGER.warning if context.error != _POLL_RETRY_MESSAGE else _LOGGER.debug
+            log_poll_error("Managed validation status poll failed (%s)", type(exc).__name__)
+            return replace(context, error=_POLL_RETRY_MESSAGE)
         return self._context_for_poll(context, poll)
 
     @staticmethod
     def _context_for_poll(context: FlowContext, poll: BasicValidationPoll) -> FlowContext:
         """Apply one authoritative job poll to the flow state."""
         if not poll.complete:
-            return context
+            return replace(context, error="") if context.error else context
         if poll.error is not None:
             if poll.error.code == "cancelled":
                 return transition(context, TransitionEvent.CANCEL_VALIDATION)
@@ -318,13 +328,15 @@ class ManagedPublicFlow:
             return context
         try:
             cancelled = self.validation.cancel(owner_id, context.validation_job_id)
-        except Exception:
-            return context
+        except Exception as exc:
+            _LOGGER.warning("Managed validation cancellation failed (%s)", type(exc).__name__)
+            return replace(context, error=_POLL_RETRY_MESSAGE)
         if not cancelled:
             try:
                 poll = self.validation.poll(owner_id, context.validation_job_id)
-            except Exception:
-                return context
+            except Exception as exc:
+                _LOGGER.warning("Managed validation status poll failed (%s)", type(exc).__name__)
+                return replace(context, error=_POLL_RETRY_MESSAGE)
             return self._context_for_poll(context, poll)
         return transition(context, TransitionEvent.CANCEL_VALIDATION)
 
