@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import multiprocessing
 import logging
+import os
 from dataclasses import dataclass, field
 from multiprocessing.connection import Connection
 from pathlib import Path
@@ -28,16 +29,23 @@ from services.basic_validation import validate_basic_request, validate_basic_wor
 
 _RESULT_TTL_SECONDS = 600
 _MAX_OUTSTANDING_JOBS = 2
+_LOCAL_JOB_TIMEOUT_SECONDS = 30 * 60
 _SERVICE_ERROR = BasicValidationJobError(
     "service_error",
     "We could not complete validation. Try again. Your uploaded workbooks were removed.",
 )
+_TIMEOUT_ERROR = BasicValidationJobError(
+    "service_error",
+    "The validation took too long and was stopped. Your uploaded workbooks were removed. Try again.",
+)
 _LOGGER = logging.getLogger(__name__)
+_OWNER_PID_FILENAME = ".dvs-owner-pid"
 
 
 @dataclass
 class _LocalJob:
     owner_id: str
+    submitted_at: float = field(default_factory=monotonic)
     process: Any | None = None
     starter: Thread | None = None
     start_event: Event = field(default_factory=Event)
@@ -62,6 +70,55 @@ def _remove_working_directory(path: str | Path | None) -> bool:
                 return False
             sleep(0.05 * (attempt + 1))
     return False
+
+
+def _process_is_alive(pid: int) -> bool:
+    if os.name == "nt":
+        import ctypes
+
+        if pid > 0xFFFFFFFF:
+            return False
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if handle:
+                kernel32.CloseHandle(handle)
+                return True
+            return ctypes.get_last_error() == 5  # Access denied still means the process exists.
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+
+
+def _cleanup_orphaned_workdirs(root: str | Path | None = None) -> None:
+    """Remove job folders left by a stopped local app, without touching live instances."""
+    work_root = Path(root or tempfile.gettempdir())
+    try:
+        candidates = work_root.glob("dvs-validation-*")
+        for path in candidates:
+            if path.is_symlink() or not path.is_dir():
+                continue
+            try:
+                owner_pid = int((path / _OWNER_PID_FILENAME).read_text(encoding="ascii").strip())
+            except (OSError, UnicodeError, ValueError):
+                continue
+            if owner_pid < 1:
+                continue
+            if not _process_is_alive(owner_pid):
+                _remove_working_directory(path)
+    except OSError:
+        _LOGGER.warning("Could not scan local validation temporary folders")
 
 
 def _run_validation(request: BasicValidationRequest, working_directory: str) -> BasicValidationResult:
@@ -96,8 +153,12 @@ def _run_validation_process(
 class LocalBasicValidationJobs(BasicValidationJobs):
     """Local process adapter; each bounded job has an independently cancellable worker."""
 
-    def __init__(self, *, process_context=None) -> None:
+    def __init__(self, *, process_context=None, timeout_seconds: float = _LOCAL_JOB_TIMEOUT_SECONDS) -> None:
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
+        _cleanup_orphaned_workdirs()
         self._context = process_context or multiprocessing.get_context("spawn")
+        self._timeout_seconds = timeout_seconds
         self._jobs: dict[str, _LocalJob] = {}
         self._lock = Lock()
 
@@ -117,6 +178,23 @@ class LocalBasicValidationJobs(BasicValidationJobs):
         validate_basic_request(request)
 
     def _purge_expired(self, now: float) -> None:
+        for job in self._jobs.values():
+            if (
+                job.result is None
+                and now - job.submitted_at >= self._timeout_seconds
+            ):
+                process = job.process
+                if process is not None and process.is_alive():
+                    process.terminate()
+                    process.join(timeout=2)
+                    if process.is_alive():
+                        process.kill()
+                        process.join(timeout=2)
+                self._remove_job_directory(job)
+                self._close_job_resources(job)
+                job.result = _TIMEOUT_ERROR
+                job.expires_at = now + _RESULT_TTL_SECONDS
+
         expired = [
             job_id
             for job_id, job in self._jobs.items()
@@ -237,6 +315,13 @@ class LocalBasicValidationJobs(BasicValidationJobs):
 
             job_id = uuid4().hex
             working_directory = tempfile.mkdtemp(prefix=f"dvs-validation-{job_id[:8]}-")
+            try:
+                (Path(working_directory) / _OWNER_PID_FILENAME).write_text(
+                    str(os.getpid()), encoding="ascii"
+                )
+            except OSError:
+                _remove_working_directory(working_directory)
+                raise
             result_receiver, result_sender = self._context.Pipe(duplex=False)
             job = _LocalJob(
                 owner_id=owner_id,

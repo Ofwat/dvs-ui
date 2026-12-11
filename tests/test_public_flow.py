@@ -12,6 +12,7 @@ from application.basic_validation_models import (
     BasicValidationJobError,
     BasicValidationPoll,
     BasicValidationRequest,
+    BasicValidationResult,
 )
 from public_flow import (
     FlowContext,
@@ -230,6 +231,103 @@ class PublicFlowTests(unittest.TestCase):
 
         self.assertEqual(restarted.state, FlowState.ENTER_SUBMISSION_ID)
         self.assertEqual(restarted.validation_job_id, "")
+
+    def test_starting_a_new_journey_cancels_the_owner_active_validation(self):
+        self.jobs.owner_id = self.owner_id
+        running = FlowContext(
+            state=FlowState.VALIDATING,
+            submission_id="aaaa-bbbb-cccc-1234",
+            submission=SampleSubmissionRepository.SAMPLE,
+            workbook_filename="candidate.xlsx",
+            validation_job_id="job-123",
+        )
+
+        restarted = self.flow.start(running, self.owner_id)
+
+        self.assertEqual(restarted.state, FlowState.ENTER_SUBMISSION_ID)
+        self.assertEqual(self.jobs.cancelled_job_ids, ["job-123"])
+
+    def test_start_does_not_discard_active_job_without_owner_scope(self):
+        running = FlowContext(
+            state=FlowState.VALIDATING,
+            submission_id="aaaa-bbbb-cccc-1234",
+            submission=SampleSubmissionRepository.SAMPLE,
+            validation_job_id="job-123",
+        )
+
+        unchanged = self.flow.start(running)
+
+        self.assertEqual(unchanged, running)
+        self.assertEqual(self.jobs.cancelled_job_ids, [])
+
+    def test_start_preserves_validation_when_cancellation_and_poll_are_unavailable(self):
+        class UnavailableJobs(InlineValidationJobs):
+            def poll(self, owner_id, job_id):
+                raise RuntimeError("temporary queue outage")
+
+            def cancel(self, owner_id, job_id):
+                raise RuntimeError("temporary queue outage")
+
+        unavailable = UnavailableJobs()
+        flow = ManagedPublicFlow(
+            SampleSubmissionRepository(),
+            SampleTemplateRepository(),
+            BasicValidationApplication(unavailable),
+        )
+        running = FlowContext(
+            state=FlowState.VALIDATING,
+            submission_id="aaaa-bbbb-cccc-1234",
+            submission=SampleSubmissionRepository.SAMPLE,
+            validation_job_id="job-123",
+        )
+
+        retained = flow.start(running, self.owner_id)
+
+        self.assertEqual(retained, running)
+
+    def test_poll_transport_failure_preserves_job_for_retry(self):
+        class TemporarilyUnavailableJobs(InlineValidationJobs):
+            unavailable = True
+
+            def poll(self, owner_id, job_id):
+                if self.unavailable:
+                    raise RuntimeError("temporary queue outage")
+                return BasicValidationPoll(
+                    complete=True,
+                    result=BasicValidationResult(
+                        status="passed",
+                        candidate_filename="candidate.xlsx",
+                        template_filename="template.xlsx",
+                        selected_count=1,
+                        error_count=0,
+                        warning_count=0,
+                        complete=True,
+                        outcomes=(),
+                        events=(),
+                        fill_colour_count=0,
+                    ),
+                )
+
+        jobs = TemporarilyUnavailableJobs()
+        flow = ManagedPublicFlow(
+            SampleSubmissionRepository(),
+            SampleTemplateRepository(),
+            BasicValidationApplication(jobs),
+        )
+        running = FlowContext(
+            state=FlowState.VALIDATING,
+            submission_id="aaaa-bbbb-cccc-1234",
+            submission=SampleSubmissionRepository.SAMPLE,
+            validation_job_id="job-123",
+        )
+
+        after_outage = flow.poll_validation(running, self.owner_id)
+        jobs.unavailable = False
+        after_recovery = flow.poll_validation(after_outage, self.owner_id)
+
+        self.assertEqual(after_outage, running)
+        self.assertEqual(after_recovery.state, FlowState.SUCCEEDED)
+        self.assertEqual(after_recovery.validation_job_id, "job-123")
 
     def test_start_now_resets_a_stale_upload_error_and_submission(self):
         stale_context = FlowContext(

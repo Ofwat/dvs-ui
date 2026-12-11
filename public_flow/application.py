@@ -11,6 +11,7 @@ from application.basic_validation_models import (
     DEFAULT_BASIC_CHECKS,
     BasicValidationBusyError,
     BasicValidationInputError,
+    BasicValidationPoll,
     BasicValidationResult,
     BasicValidationRequest,
 )
@@ -79,8 +80,18 @@ class ManagedPublicFlow:
     templates: TemplateRepository
     validation: BasicValidationApplication
 
-    def start(self, context: FlowContext | None = None) -> FlowContext:
+    def start(
+        self,
+        context: FlowContext | None = None,
+        owner_id: str | None = None,
+    ) -> FlowContext:
         context = context or FlowContext()
+        if context.state is FlowState.VALIDATING:
+            if not owner_id:
+                return context
+            context = self.cancel_validation(context, owner_id)
+            if context.state is FlowState.VALIDATING:
+                return context
         if context.state is not FlowState.START:
             context = FlowContext()
         return transition(context, TransitionEvent.START_NOW)
@@ -269,7 +280,15 @@ class ManagedPublicFlow:
         try:
             poll = self.validation.poll(owner_id, context.validation_job_id)
         except Exception:
-            return transition(context, TransitionEvent.VALIDATION_FAILED)
+            # A transport failure is not authoritative job completion. Keep the
+            # job identity so the next scheduled poll can recover without
+            # orphaning the worker or allowing a duplicate validation.
+            return context
+        return self._context_for_poll(context, poll)
+
+    @staticmethod
+    def _context_for_poll(context: FlowContext, poll: BasicValidationPoll) -> FlowContext:
+        """Apply one authoritative job poll to the flow state."""
         if not poll.complete:
             return context
         if poll.error is not None:
@@ -300,9 +319,13 @@ class ManagedPublicFlow:
         try:
             cancelled = self.validation.cancel(owner_id, context.validation_job_id)
         except Exception:
-            return self.poll_validation(context, owner_id)
+            return context
         if not cancelled:
-            return self.poll_validation(context, owner_id)
+            try:
+                poll = self.validation.poll(owner_id, context.validation_job_id)
+            except Exception:
+                return context
+            return self._context_for_poll(context, poll)
         return transition(context, TransitionEvent.CANCEL_VALIDATION)
 
     def get_validation_result(self, owner_id: str, job_id: str) -> BasicValidationResult | None:

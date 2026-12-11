@@ -82,7 +82,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
     def navigate_public_flow(pathname, raw_context):
         context = FlowContext.from_dict(raw_context)
         if pathname == PUBLIC_FLOW_NEW_SUBMISSION_PATH:
-            return flow.start(context).to_dict()
+            return flow.start(context, owner_id_provider()).to_dict()
         context = require_flow_access(context)
         if context.admin_test and context.state is FlowState.SUBMISSION_FOUND and is_back_navigation(context, pathname):
             return pathname, FlowContext().to_dict()
@@ -107,7 +107,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
             raise PreventUpdate
         context = FlowContext.from_dict(raw_context)
         # Every ID submission starts a fresh public journey, clearing stale tab state.
-        context = flow.start(context)
+        context = flow.start(context, owner_id_provider())
         context = require_flow_access(context)
         principal = current_principal()
         context = flow.find_submission(
@@ -277,11 +277,12 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         Output("url", "pathname", allow_duplicate=True),
         Output("public-flow-context", "data", allow_duplicate=True),
         Input("reset-public-flow", "n_clicks", allow_optional=True),
+        State("public-flow-context", "data"),
         prevent_initial_call=True,
     )
     @authenticated_action
-    def reset_public_flow(n_clicks):
+    def reset_public_flow(n_clicks, raw_context):
         if not n_clicks:
             raise PreventUpdate
-        context = transition(FlowContext(), TransitionEvent.RESET)
-        return PUBLIC_FLOW_START_PATH, context.to_dict()
+        context = flow.start(FlowContext.from_dict(raw_context), owner_id_provider())
+        return path_for_context(context), context.to_dict()

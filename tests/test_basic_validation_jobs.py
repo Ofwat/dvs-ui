@@ -1,7 +1,11 @@
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event
 from time import monotonic
+from concurrent.futures import ThreadPoolExecutor
+import os
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from application.basic_validation import BasicValidationApplication
 from application.basic_validation_models import (
@@ -190,6 +194,80 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         jobs.submit("browser:bob", request)
         with self.assertRaises(BasicValidationBusyError):
             jobs.submit("browser:carol", request)
+
+    def test_simultaneous_same_owner_submissions_create_only_one_job(self):
+        jobs = self.create_jobs(FakeProcessContext())
+        request = BasicValidationRequest(None, None, None, None, ())
+        barrier = Barrier(2)
+
+        def submit_once():
+            barrier.wait(timeout=2)
+            try:
+                return jobs.submit("browser:alice", request)
+            except BasicValidationBusyError:
+                return "busy"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(lambda _index: submit_once(), range(2)))
+
+        self.assertEqual(sum(value != "busy" for value in outcomes), 1)
+        self.assertEqual(sum(job.owner_id == "browser:alice" for job in jobs._jobs.values()), 1)
+
+    def test_simultaneous_distinct_users_respect_global_job_limit(self):
+        jobs = self.create_jobs(FakeProcessContext())
+        request = BasicValidationRequest(None, None, None, None, ())
+        barrier = Barrier(3)
+
+        def submit_as(owner):
+            barrier.wait(timeout=2)
+            try:
+                return jobs.submit(owner, request)
+            except BasicValidationBusyError:
+                return "busy"
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            outcomes = list(pool.map(submit_as, ("browser:alice", "browser:bob", "browser:carol")))
+
+        self.assertEqual(sum(value != "busy" for value in outcomes), 2)
+        self.assertEqual(len(jobs._jobs), 2)
+
+    def test_startup_removes_crash_leftovers_but_keeps_live_instance_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            stale_directory = Path(root, "dvs-validation-stale")
+            stale_directory.mkdir()
+            (stale_directory / ".dvs-owner-pid").write_text("2147483647", encoding="ascii")
+            live_directory = Path(root, "dvs-validation-live")
+            live_directory.mkdir()
+            (live_directory / ".dvs-owner-pid").write_text(str(os.getpid()), encoding="ascii")
+
+            with patch("services.local_basic_validation_jobs.tempfile.gettempdir", return_value=root):
+                jobs = self.create_jobs(FakeProcessContext())
+
+            self.assertFalse(stale_directory.exists())
+            self.assertTrue(live_directory.exists())
+            jobs.shutdown()
+
+    def test_worker_timeout_terminates_process_cleans_files_and_releases_capacity(self):
+        context = FakeProcessContext()
+        jobs = LocalBasicValidationJobs(process_context=context, timeout_seconds=1)
+        self.adapters.append(jobs)
+        request = BasicValidationRequest(None, None, None, None, ())
+        job_id = jobs.submit("browser:alice", request)
+        self.wait_for_start(jobs, job_id)
+        job = jobs._jobs[job_id]
+        workdir = Path(job.working_directory)
+        (workdir / "candidate.xlsx").write_bytes(b"temporary upload")
+        job.submitted_at = monotonic() - 2
+
+        poll = jobs.poll("browser:alice", job_id)
+
+        self.assertTrue(poll.complete)
+        self.assertEqual(poll.error.code, "service_error")
+        self.assertIn("took too long", poll.error.message)
+        self.assertTrue(context.processes[0].terminated)
+        self.assertFalse(workdir.exists())
+        replacement = jobs.submit("browser:alice", request)
+        self.assertNotEqual(replacement, job_id)
 
     def test_cancel_terminates_only_that_job_and_removes_its_files(self):
         context = FakeProcessContext()
