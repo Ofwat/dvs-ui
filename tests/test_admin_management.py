@@ -44,7 +44,7 @@ class AdminManagementTests(unittest.TestCase):
         self.application = AdminManagementApplication(self.repository, AdminConfigurationFileValidator())
         self.draft = self.application.start_draft(ADMIN)
         self.draft = self.application.save_details(ADMIN, self.draft.draft_id, self.draft.version, "Annual Returns", "2026 to 2027")
-        self.draft = self.application.save_rules(ADMIN, self.draft.draft_id, self.draft.version, "rules.yaml", b"checks:\n  - formula_difference\n")
+        self.draft = self.application.complete_rules_step(ADMIN, self.draft.draft_id, self.draft.version, "rules.yaml", b"checks:\n  - formula_difference\n")
         self.draft = self.application.save_checks(ADMIN, self.draft.draft_id, self.draft.version, ("formula_difference", "sheet_structure"))
         self.template_a = xlsx_bytes("a")
         self.template_b = xlsx_bytes("b")
@@ -371,12 +371,33 @@ class AdminManagementTests(unittest.TestCase):
         with self.assertRaises(AdminValidationError):
             self.application.remove_company(ADMIN, remaining.submission_id, remaining.companies[0].company_id, remaining.version)
 
-    def test_create_requires_rules_checks_and_a_company_and_rejects_invalid_yaml(self):
+    def test_create_allows_no_yaml_when_checks_and_company_are_configured(self):
+        draft = self.application.start_draft(ADMIN)
+        draft = self.application.save_details(ADMIN, draft.draft_id, draft.version, "Annual Returns", "2026 to 2027")
+        draft = self.application.complete_rules_step(ADMIN, draft.draft_id, draft.version)
+        draft = self.application.save_checks(ADMIN, draft.draft_id, draft.version, (
+            "formula_difference", "sheet_structure", "formula_error", "unexpected_formula",
+        ))
+        draft = self.application.add_company(ADMIN, draft.draft_id, draft.version, "Anglian Water", "*@anglianwater.co.uk", "anglian.xlsx", self.template_a)
+        submission = self.application.create_submission(ADMIN, draft.draft_id, draft.version, "create-without-yaml")
+        self.assertEqual(submission.selected_checks, ("formula_difference", "sheet_structure", "formula_error", "unexpected_formula"))
+        self.assertEqual(submission.rules_filename, "")
+        with self.assertRaises(AdminNotFound):
+            self.application.get_rules_file(ADMIN, submission.submission_id)
+
+    def test_create_requires_checks_and_a_company_and_rejects_invalid_yaml(self):
         draft = self.application.start_draft(ADMIN)
         with self.assertRaises(AdminValidationError):
             self.application.create_submission(ADMIN, draft.draft_id, draft.version, "incomplete")
         with self.assertRaises(AdminValidationError):
-            self.application.save_rules(ADMIN, draft.draft_id, draft.version, "bad.yaml", b"key: [")
+            self.application.complete_rules_step(ADMIN, draft.draft_id, draft.version, "bad.yaml", b"key: [")
+
+    def test_completing_rules_step_without_upload_preserves_existing_yaml(self):
+        draft = self.application.start_draft(ADMIN)
+        uploaded = self.application.complete_rules_step(ADMIN, draft.draft_id, draft.version, "custom.yaml", b"checks: []\n")
+        completed = self.application.complete_rules_step(ADMIN, draft.draft_id, uploaded.version)
+        self.assertEqual(completed.rules_filename, "custom.yaml")
+        self.assertTrue(completed.has_rules)
 
     def test_create_retry_returns_the_same_submission_after_draft_is_deleted(self):
         replay = self.application.create_submission(ADMIN, self.draft.draft_id, self.draft.version, "create-test")

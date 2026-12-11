@@ -194,10 +194,13 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         if not clicks:
             raise PreventUpdate
         route = _route_part(path)
-        _require_transition(route, AdminEvent.RULES_SAVED)
+        _require_transition(route, AdminEvent.RULES_STEP_COMPLETED)
         draft_id = route.split("/")[4] if len(route.split("/")) > 4 else ""
         try:
-            administration.save_rules(current_principal(), draft_id, _expected_version(version), filename or "", _decode_upload(contents, 10 * 1024 * 1024, "rules"))
+            if contents is None and filename is None:
+                administration.complete_rules_step(current_principal(), draft_id, _expected_version(version))
+            else:
+                administration.complete_rules_step(current_principal(), draft_id, _expected_version(version), filename or "", _decode_upload(contents, 10 * 1024 * 1024, "rules"))
         except AdminValidationError as exc:
             return _failure_path(route, exc.errors)
         except AdminFlowError as exc:

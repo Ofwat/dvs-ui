@@ -163,12 +163,20 @@ class SQLiteAdminConfigurationRepository:
             self._audit(owner_id, "draft.details_saved", draft_id)
             return self._draft(draft_id)
 
-    def save_draft_rules(self, owner_id: str, draft_id: str, version: int, filename: str, contents: bytes):
+    def save_draft_rules(self, owner_id: str, draft_id: str, version: int, filename: str | None, contents: bytes | None):
         with self._lock, self._connection:
             self._update_draft_versioned(owner_id, draft_id, version,
                 "UPDATE drafts SET rules_filename=?,rules_contents=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?",
-                (filename, sqlite3.Binary(contents)))
+                (filename or "", sqlite3.Binary(contents) if contents else None))
             self._audit(owner_id, "draft.rules_staged", draft_id)
+            return self._draft(draft_id)
+
+    def complete_draft_rules_step(self, owner_id: str, draft_id: str, version: int):
+        with self._lock, self._connection:
+            self._update_draft_versioned(owner_id, draft_id, version,
+                "UPDATE drafts SET created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?",
+                ())
+            self._audit(owner_id, "draft.rules_step_completed", draft_id)
             return self._draft(draft_id)
 
     def save_draft_checks(self, owner_id: str, draft_id: str, version: int, checks: tuple[str, ...]):
@@ -204,10 +212,10 @@ class SQLiteAdminConfigurationRepository:
             self._draft_row(owner_id, draft_id, version)
             draft = self._connection.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
             companies = self._connection.execute("SELECT * FROM draft_companies WHERE draft_id=?", (draft_id,)).fetchall()
-            if not draft["process_name"] or not draft["period"] or not draft["rules_contents"] or not json.loads(draft["selected_checks"]) or not companies:
+            if not draft["process_name"] or not draft["period"] or not json.loads(draft["selected_checks"]) or not companies:
                 raise ValueError("The draft is incomplete.")
             submission_id = str(uuid4())
-            self._connection.execute("INSERT INTO submissions(id,process_name,period,status,rules_filename,rules_contents,selected_checks,version) VALUES(?,?,?,?,?,?,?,1)", (submission_id, draft["process_name"], draft["period"], "open", draft["rules_filename"], draft["rules_contents"], draft["selected_checks"]))
+            self._connection.execute("INSERT INTO submissions(id,process_name,period,status,rules_filename,rules_contents,selected_checks,version) VALUES(?,?,?,?,?,?,?,1)", (submission_id, draft["process_name"], draft["period"], "open", draft["rules_filename"] or "", draft["rules_contents"] or sqlite3.Binary(b""), draft["selected_checks"]))
             for company in companies:
                 self._connection.execute("INSERT INTO companies(id,submission_id,name,email_pattern,template_filename,template_contents) VALUES(?,?,?,?,?,?)", (company["id"], submission_id, company["name"], company["email_pattern"], company["template_filename"], company["template_contents"]))
             self._connection.execute("INSERT INTO create_requests(idempotency_key,submission_id,owner_id,draft_id) VALUES(?,?,?,?)", (idempotency_key, submission_id, owner_id, draft_id))
@@ -291,7 +299,7 @@ class SQLiteAdminConfigurationRepository:
     def get_rules_file(self, submission_id: str):
         with self._lock:
             row = self._connection.execute("SELECT rules_filename,rules_contents FROM submissions WHERE id=?", (submission_id,)).fetchone()
-            if not row:
+            if not row or not row["rules_filename"] or not row["rules_contents"]:
                 raise KeyError("Submission not found")
             return row["rules_filename"], bytes(row["rules_contents"])
 

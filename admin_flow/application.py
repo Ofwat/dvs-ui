@@ -64,7 +64,8 @@ class AdminConfigurationRepository(Protocol):
     def create_draft(self, owner_id: str) -> SubmissionDraft: ...
     def get_draft(self, owner_id: str, draft_id: str) -> SubmissionDraft | None: ...
     def update_draft_details(self, owner_id: str, draft_id: str, version: int, process_name: str, period: str) -> SubmissionDraft: ...
-    def save_draft_rules(self, owner_id: str, draft_id: str, version: int, filename: str, contents: bytes) -> SubmissionDraft: ...
+    def complete_draft_rules_step(self, owner_id: str, draft_id: str, version: int) -> SubmissionDraft: ...
+    def save_draft_rules(self, owner_id: str, draft_id: str, version: int, filename: str | None, contents: bytes | None) -> SubmissionDraft: ...
     def save_draft_checks(self, owner_id: str, draft_id: str, version: int, checks: tuple[str, ...]) -> SubmissionDraft: ...
     def add_draft_company(self, owner_id: str, draft_id: str, version: int, name: str, email_pattern: str, filename: str, contents: bytes) -> SubmissionDraft: ...
     def create_submission(self, owner_id: str, draft_id: str, version: int, idempotency_key: str) -> SubmissionConfig: ...
@@ -231,8 +232,13 @@ class AdminManagementApplication:
         except KeyError as exc:
             raise AdminNotFound("The draft could not be found or has expired.") from exc
 
-    def save_rules(self, actor: Principal, draft_id: str, version: int, filename: str, contents: bytes) -> SubmissionDraft:
+    def complete_rules_step(self, actor: Principal, draft_id: str, version: int, filename: str | None = None, contents: bytes | None = None) -> SubmissionDraft:
         owner_id = self._authorize(actor)
+        if filename is None and contents is None:
+            try:
+                return self.repository.complete_draft_rules_step(owner_id, draft_id, version)
+            except KeyError as exc:
+                raise AdminNotFound("The draft could not be found or has expired.") from exc
         filename = self._filename(filename, "rules", (".yaml", ".yml"))
         contents = self._file_contents(contents, "rules", 10 * 1024 * 1024, "YAML file")
         try:
@@ -289,8 +295,8 @@ class AdminManagementApplication:
         if draft is not None:
             if not draft.process_name or not draft.period:
                 raise AdminValidationError({"details": "Enter the process name and submission period."})
-            if not draft.has_rules or not draft.selected_checks or not draft.companies:
-                raise AdminValidationError({"configuration": "Upload rules, select checks and add at least one company."})
+            if not draft.selected_checks or not draft.companies:
+                raise AdminValidationError({"configuration": "Select at least one validation check and add at least one company."})
         try:
             return self.repository.create_submission(owner_id, draft_id, version, key)
         except KeyError as exc:

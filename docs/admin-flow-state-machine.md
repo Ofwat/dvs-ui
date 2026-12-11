@@ -60,8 +60,8 @@ stateDiagram-v2
 | --- | --- | --- |
 | `SubmissionList` | Admin's authorized list of configured submissions. | List view model and pagination/filter values. |
 | `CreateDetails` | Enter free-text process name and submission period. | Server-owned draft ID, draft version, values and field errors. |
-| `UploadRules` | Upload the YAML rules file for the new submission. | Draft ID/version and opaque staged rules-file reference. |
-| `SelectChecks` | Choose checks available from the uploaded rules and ask the service to validate the combination. | Draft ID/version, selected check IDs and validation errors. |
+| `UploadRules` | Optionally upload a YAML file to store with the submission. The four built-in checks are selected by default; uploaded YAML does not currently alter the checks executed. | Draft ID/version and optional staged YAML-file reference. |
+| `SelectChecks` | Review the four built-in checks, selected by default, and choose which checks to run. | Draft ID/version, selected check IDs and validation errors. |
 | `ConfigureCompanies` | Review companies configured for this draft; add another company or create the submission. | Draft ID/version and safe company summaries. |
 | `AddCompany` | Enter company name and email/domain pattern, and upload its XLSX template. | Draft ID/version, form values, opaque staged template reference and field errors. |
 | `CreatingSubmission` | Persist a complete new submission and its first immutable configuration version. | Draft ID/version and idempotency key. |

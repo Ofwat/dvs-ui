@@ -22,7 +22,7 @@ class AdminState(str, Enum):
 class AdminEvent(str, Enum):
     ADD_SUBMISSION = "add_submission"
     DETAILS_SAVED = "details_saved"
-    RULES_SAVED = "rules_saved"
+    RULES_STEP_COMPLETED = "rules_step_completed"
     CHECKS_SAVED = "checks_saved"
     ADD_COMPANY = "add_company"
     COMPANY_SAVED = "company_saved"
@@ -46,7 +46,7 @@ _TRANSITIONS = {
     (AdminState.SUBMISSION_LIST, AdminEvent.ADD_SUBMISSION): AdminState.CREATE_DETAILS,
     (AdminState.CREATE_DETAILS, AdminEvent.DETAILS_SAVED): AdminState.UPLOAD_RULES,
     (AdminState.CREATE_DETAILS, AdminEvent.BACK): AdminState.SUBMISSION_LIST,
-    (AdminState.UPLOAD_RULES, AdminEvent.RULES_SAVED): AdminState.SELECT_CHECKS,
+    (AdminState.UPLOAD_RULES, AdminEvent.RULES_STEP_COMPLETED): AdminState.SELECT_CHECKS,
     (AdminState.UPLOAD_RULES, AdminEvent.BACK): AdminState.CREATE_DETAILS,
     (AdminState.SELECT_CHECKS, AdminEvent.CHECKS_SAVED): AdminState.CONFIGURE_COMPANIES,
     (AdminState.SELECT_CHECKS, AdminEvent.BACK): AdminState.UPLOAD_RULES,
