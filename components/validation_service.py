@@ -469,6 +469,7 @@ def build_checkbox_group(
                 data=value or [],
                 storage_type="memory",
             ),
+            dcc.Store(id=f"{checkbox_id}-yaml", storage_type="memory"),
         ],
         className="govuk-form-group" + (" govuk-form-group--error" if error else ""),
     )

@@ -25,7 +25,6 @@ from components import (
     build_status_tag,
 )
 
-from .application import AVAILABLE_CHECKS
 from .models import CompanyConfig, SubmissionConfig, SubmissionDraft
 from .application import AdminManagementApplication
 from .models import AdminFlowError, AdminNotFound
@@ -126,7 +125,7 @@ def submission_created_page(submission: SubmissionConfig):
 def details_page(draft: SubmissionDraft, errors: dict[str, str] | None = None):
     return html.Div([
         build_back_link("Back", href="/admin/submissions"),
-        build_page_heading("Add new submission", intro="Step 1 of 4"),
+        build_page_heading("Add new submission", intro="Step 1 of 3"),
         _errors(errors),
         build_text_input("admin-process-name", "Process name", value=draft.process_name, error=(errors or {}).get("process_name"), required=True),
         build_text_input("admin-period", "Submission period", value=draft.period, error=(errors or {}).get("period"), required=True),
@@ -135,35 +134,37 @@ def details_page(draft: SubmissionDraft, errors: dict[str, str] | None = None):
     ])
 
 
-def rules_page(draft: SubmissionDraft, errors: dict[str, str] | None = None):
+def validation_configuration_page(draft: SubmissionDraft, errors: dict[str, str] | None = None):
     return html.Div([
         build_back_link("Back", href=f"/admin/submissions/new/{draft.draft_id}/details"),
-        build_page_heading("Add new submission", intro="Step 2 of 4"),
-        _errors(errors, {"rules": "admin-rules-upload-label-input"}),
-        html.P("The four standard validation checks are selected by default. You can upload a custom YAML file to store with this submission.", className="govuk-body"),
-        html.P("The uploaded YAML file is available to administrators to download. It does not currently change which validation checks run.", className="govuk-body"),
-        build_file_upload("Custom YAML file (.yaml or .yml) (optional)", "admin-rules-upload", accept=".yaml,.yml", current_filename=draft.rules_filename or None, hint="Leave this empty to use the four standard checks."),
+        build_page_heading("Add new submission", intro="Step 2 of 3"),
+        _errors(errors, {"rules": "admin-rules-upload-label-input", "checks": "admin-checks-option-0"}),
+        html.P("Upload a YAML file to select checks automatically, or choose the checks below.", className="govuk-body"),
+        build_file_upload(
+            "YAML file (optional)",
+            "admin-rules-upload",
+            accept=".yaml,.yml",
+            current_filename=draft.rules_filename or None,
+            hint="Checks marked as enabled in the file are selected below. You can change the selection.",
+        ),
+        html.Div(id="admin-rules-preview-feedback"),
+        build_checkbox_group(
+            "Checks to run",
+            "admin-checks",
+            CHECK_OPTIONS,
+            value=list(draft.selected_checks),
+            hint="Select at least one check.",
+        ),
         dcc.Store(id="admin-draft-version", data=draft.version),
-        _actions(build_primary_button("Continue", element_id="admin-save-rules"), build_secondary_button("Cancel setup", element_id="admin-cancel-draft")),
-    ])
-
-
-def checks_page(draft: SubmissionDraft, errors: dict[str, str] | None = None):
-    return html.Div([
-        build_back_link("Back", href=f"/admin/submissions/new/{draft.draft_id}/rules"),
-        build_page_heading("Add new submission", intro="Step 3 of 4"),
-        _errors(errors, {"checks": "admin-checks"}),
-        build_checkbox_group("Validation checks", "admin-checks", CHECK_OPTIONS, value=list(draft.selected_checks or AVAILABLE_CHECKS), hint="Choose the checks to run for each workbook."),
-        dcc.Store(id="admin-draft-version", data=draft.version),
-        _actions(build_primary_button("Continue", element_id="admin-save-checks"), build_secondary_button("Cancel setup", element_id="admin-cancel-draft")),
+        _actions(build_primary_button("Continue", element_id="admin-save-validation-configuration"), build_secondary_button("Cancel setup", element_id="admin-cancel-draft")),
     ])
 
 
 def companies_page(draft: SubmissionDraft, errors: dict[str, str] | None = None):
     rows = [[company.name, company.email_pattern, company.template_filename] for company in draft.companies]
     return html.Div([
-        build_back_link("Back", href=f"/admin/submissions/new/{draft.draft_id}/checks"),
-        build_page_heading("Configure companies", intro="Step 4 of 4"),
+        build_back_link("Back", href=f"/admin/submissions/new/{draft.draft_id}/rules"),
+        build_page_heading("Configure companies", intro="Step 3 of 3"),
         _errors(errors, {"configuration": "admin-add-company-link"}),
         html.P("Add each company that can use this submission. Each company has its own email pattern and workbook template.", className="govuk-body"),
         build_data_table(["Company", "Email or domain", "Template"], rows, caption="Companies configured for this submission") if rows else html.P("Add at least one company before creating the submission.", className="govuk-body"),
@@ -216,14 +217,15 @@ def edit_submission_page(submission: SubmissionConfig, feedback: str = "", error
     if feedback:
         children.append(build_notification_banner("Changes saved", feedback, kind="success"))
     children.extend([
-        _errors(errors, {"process_name": "admin-edit-process-name", "period": "admin-edit-period", "rules": "admin-edit-rules-upload-label-input", "checks": "admin-edit-checks", "status": "admin-status"}),
+        _errors(errors, {"process_name": "admin-edit-process-name", "period": "admin-edit-period", "rules": "admin-edit-rules-upload-label-input", "checks": "admin-edit-checks-option-0", "status": "admin-status"}),
         build_text_input("admin-edit-process-name", "Process name", value=submission.process_name, error=(errors or {}).get("process_name"), required=True),
         build_text_input("admin-edit-period", "Submission period", value=submission.period, error=(errors or {}).get("period"), required=True),
         build_select("admin-status", "Status", [{"label": "Open", "value": "open"}, {"label": "Closed", "value": "closed"}], value=submission.status, hint="Open allows submissions. Closed prevents new submissions.", store_id="admin-status-store"),
         html.H2("Validation rules", className="govuk-heading-m"),
         html.P(f"Current custom YAML file: {submission.rules_filename}" if submission.rules_filename else "No custom YAML file uploaded.", className="govuk-body"),
         *( [build_download_button("Download configured YAML file", f"/admin/submissions/{submission.submission_id}/rules/download", filename=submission.rules_filename, secondary=True)] if submission.rules_filename else [] ),
-        build_file_upload("Upload custom YAML file (.yaml or .yml)" if not submission.rules_filename else "Replace custom YAML file", "admin-edit-rules-upload", accept=".yaml,.yml", current_filename=submission.rules_filename or None),
+        build_file_upload("Upload custom YAML file (.yaml or .yml)" if not submission.rules_filename else "Replace custom YAML file", "admin-edit-rules-upload", accept=".yaml,.yml", current_filename=submission.rules_filename or None, hint="Uploading YAML selects its enabled checks below."),
+        html.Div(id="admin-edit-rules-preview-feedback"),
         build_checkbox_group("Validation checks", "admin-edit-checks", CHECK_OPTIONS, value=list(submission.selected_checks)),
         html.H2("Companies", className="govuk-heading-m"),
         build_data_table(["Company", "Email or domain", "Template", "Last login", "Modified", "Action"], company_rows, caption="Companies for this submission"),
@@ -311,10 +313,8 @@ def render_admin_page(application: AdminManagementApplication, actor, pathname: 
             page = parts[4]
             if page == "details":
                 return details_page(draft, errors)
-            if page == "rules":
-                return rules_page(draft, errors)
-            if page == "checks":
-                return checks_page(draft, errors)
+            if page in {"rules", "checks"}:
+                return validation_configuration_page(draft, errors)
             if page == "companies":
                 return companies_page(draft, errors)
             if page == "company":

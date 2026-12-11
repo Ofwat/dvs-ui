@@ -324,7 +324,7 @@ def build_manage_submissions_page():
 def build_add_submission_page(*, populated: bool = False):
     return html.Div(
         [
-            build_page_heading("Add new submission", intro="Step 1 of 4"),
+            build_page_heading("Add new submission", intro="Step 1 of 3"),
             build_text_input("new-process-name", "Process name", value="Annual Performance Review" if populated else None),
             build_text_input("new-submission-period", "Submission period", value="2026 to 2027" if populated else None),
             _actions(
@@ -335,34 +335,25 @@ def build_add_submission_page(*, populated: bool = False):
     )
 
 
-def build_upload_rules_page():
-    return html.Div(
-        [
-            build_page_heading("Add new submission", intro="Step 2 of 4"),
-            build_page_section(
-                "Upload the rules YAML file",
-                [
-                    html.P("Upload a .yaml or .yml rules file for this process. The service will check it before you continue.", className="govuk-body"),
-                    build_file_upload("Rules YAML file", "new-rules-file", accept=".yaml,.yml"),
-                ],
-            ),
-            _actions(build_primary_button("Continue"), build_back_link("Back", href=f"{FLOW_PREVIEW_PATH}/add-submission")),
-        ]
-    )
-
-
-def build_select_checks_page():
+def build_validation_configuration_page():
     options = [
-        {"label": "Formula Difference", "value": "formula-difference"},
-        {"label": "Formula Error", "value": "formula-error"},
-        {"label": "Shape Difference", "value": "shape-difference"},
-        {"label": "Unexpected Formula", "value": "unexpected-formula"},
+        {"label": "Formula difference", "value": "formula_difference"},
+        {"label": "Workbook structure difference", "value": "sheet_structure"},
+        {"label": "Formula errors", "value": "formula_error"},
+        {"label": "Unexpected formulas", "value": "unexpected_formula"},
     ]
     return html.Div(
         [
-            build_page_heading("Add new submission", intro="Step 3 of 4"),
-            build_checkbox_group("Select validation checks", "new-submission-checks", options, value=[item["value"] for item in options], hint="Select all checks that should run."),
-            _actions(build_primary_button("Check rules and continue"), build_back_link("Back", href=f"{FLOW_PREVIEW_PATH}/upload-rules")),
+            build_page_heading("Add new submission", intro="Step 2 of 3"),
+            html.P("Upload a YAML file to select checks automatically, or choose the checks below.", className="govuk-body"),
+            build_file_upload(
+                "YAML file (optional)",
+                "new-rules-file",
+                accept=".yaml,.yml",
+                hint="Checks marked as enabled in the file are selected below. You can change the selection.",
+            ),
+            build_checkbox_group("Checks to run", "new-submission-checks", options, value=[], hint="Select at least one check."),
+            _actions(build_primary_button("Continue"), build_back_link("Back", href=f"{FLOW_PREVIEW_PATH}/add-submission")),
         ]
     )
 
@@ -393,13 +384,13 @@ def build_configure_companies_page(*, configured: bool = False):
         [
             _actions(
                 build_primary_button("Create submission") if configured else build_primary_button("Add company"),
-                dcc.Link("Add another company", href=f"{FLOW_PREVIEW_PATH}/add-company", className="govuk-link") if configured else build_back_link("Back", href=f"{FLOW_PREVIEW_PATH}/select-checks"),
+                dcc.Link("Add another company", href=f"{FLOW_PREVIEW_PATH}/add-company", className="govuk-link") if configured else build_back_link("Back", href=f"{FLOW_PREVIEW_PATH}/configure-validation"),
             ),
         ]
     )
     return html.Div(
         [
-            build_page_heading("Configure companies", intro="Step 4 of 4 · Annual Performance Review for 2026 to 2027, using apr.yaml"),
+            build_page_heading("Configure companies", intro="Step 3 of 3 · Annual Performance Review for 2026 to 2027"),
             build_page_section("Company details", children),
         ]
     )
@@ -408,7 +399,7 @@ def build_configure_companies_page(*, configured: bool = False):
 def build_add_company_page():
     return html.Div(
         [
-            build_page_heading("Add a company", intro="Step 4 of 4 · Annual Performance Review for 2026 to 2027, using apr.yaml", hint="Add the company details and upload the Excel workbook template they must use."),
+            build_page_heading("Add a company", intro="Step 3 of 3 · Annual Performance Review for 2026 to 2027", hint="Add the company details and upload the Excel workbook template they must use."),
             build_text_input("new-company-name", "Company name", hint="For example, Anglian Water."),
             build_text_input("new-company-email", "Email address or domain", hint="For example, submissions@company.co.uk."),
             build_file_upload("Excel template (.xlsx)", "new-company-template", accept=".xlsx"),
@@ -534,8 +525,7 @@ SCREEN_GROUPS = [
             ("manage-submissions", "Manage submissions", build_manage_submissions_page, "admin"),
             ("add-submission", "Add submission: process and period", build_add_submission_page, "admin-add"),
             ("add-submission-filled", "Add submission: example values", lambda: build_add_submission_page(populated=True), "admin-add"),
-            ("upload-rules", "Add submission: upload rules", build_upload_rules_page, "admin-add"),
-            ("select-checks", "Add submission: select checks", build_select_checks_page, "admin-add"),
+            ("configure-validation", "Add submission: YAML and checks", build_validation_configuration_page, "admin-add"),
             ("configure-companies", "Configure companies: empty", build_configure_companies_page, "admin-add"),
             ("add-company", "Add a company", build_add_company_page, "admin-add"),
             ("configure-companies-complete", "Configure companies: ready to create", lambda: build_configure_companies_page(configured=True), "admin-add"),
@@ -597,7 +587,7 @@ def get_mockup_audience(slug: str) -> str | None:
 
 
 def get_admin_navigation_path(slug: str) -> str:
-    if slug in {"add-submission", "add-submission-filled", "upload-rules", "select-checks", "configure-companies", "add-company", "configure-companies-complete"}:
+    if slug in {"add-submission", "add-submission-filled", "configure-validation", "configure-companies", "add-company", "configure-companies-complete"}:
         return f"{FLOW_PREVIEW_PATH}/add-submission"
     return f"{FLOW_PREVIEW_PATH}/manage-submissions"
 

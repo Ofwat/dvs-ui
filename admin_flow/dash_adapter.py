@@ -6,10 +6,13 @@ import base64
 import json
 from io import BytesIO
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from dash import Input, Output, State, no_update
 from dash.exceptions import PreventUpdate
 from flask import abort, current_app, send_file
+from components.choices import register_choice_group_sync_callbacks
+from components.validation_service import build_error_summary
 
 from services.identity.web import current_principal
 from public_flow.application import ManagedPublicFlow
@@ -65,8 +68,8 @@ def _state_for_route(path: str | None) -> AdminState:
     if len(parts) == 5 and parts[:3] == ["admin", "submissions", "new"]:
         state = {
             "details": AdminState.CREATE_DETAILS,
-            "rules": AdminState.UPLOAD_RULES,
-            "checks": AdminState.SELECT_CHECKS,
+            "rules": AdminState.CONFIGURE_VALIDATION,
+            "checks": AdminState.CONFIGURE_VALIDATION,
             "companies": AdminState.CONFIGURE_COMPANIES,
             "company": AdminState.ADD_COMPANY,
         }.get(parts[4])
@@ -94,6 +97,8 @@ def _require_transition(path: str | None, event: AdminEvent) -> AdminState:
 
 
 def register_admin_callbacks(app, administration: AdminManagementApplication, public_flow: ManagedPublicFlow):
+    register_choice_group_sync_callbacks(app, ["admin-checks", "admin-edit-checks"])
+
     @app.server.get("/admin/submissions/<submission_id>/rules/download")
     def download_admin_rules(submission_id: str):
         principal = current_principal()
@@ -184,43 +189,51 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         return f"/admin/submissions/new/{draft_id}/rules"
 
     @app.callback(
-        Output("url", "pathname", allow_duplicate=True),
-        Input("admin-save-rules", "n_clicks", allow_optional=True),
-        State("url", "pathname"), State("admin-draft-version", "data", allow_optional=True),
-        State("admin-rules-upload", "contents", allow_optional=True), State("admin-rules-upload", "filename", allow_optional=True),
+        Output("admin-checks-yaml", "data"),
+        Output("admin-rules-preview-feedback", "children"),
+        Input("admin-rules-upload", "contents", allow_optional=True),
+        State("admin-rules-upload", "filename", allow_optional=True),
         prevent_initial_call=True,
     )
-    def save_admin_rules(clicks, path, version, contents, filename):
-        if not clicks:
+    def preview_admin_rules(contents, filename):
+        if not contents:
             raise PreventUpdate
-        route = _route_part(path)
-        _require_transition(route, AdminEvent.RULES_STEP_COMPLETED)
-        draft_id = route.split("/")[4] if len(route.split("/")) > 4 else ""
         try:
-            if contents is None and filename is None:
-                administration.complete_rules_step(current_principal(), draft_id, _expected_version(version))
-            else:
-                administration.complete_rules_step(current_principal(), draft_id, _expected_version(version), filename or "", _decode_upload(contents, 10 * 1024 * 1024, "rules"))
+            checks = administration.preview_validation_checks(
+                current_principal(), filename, _decode_upload(contents, 10 * 1024 * 1024, "rules")
+            )
         except AdminValidationError as exc:
-            return _failure_path(route, exc.errors)
+            return no_update, build_error_summary(
+                "There is a problem",
+                [{"message": exc.errors.get("rules", "Check the YAML file and try again."), "field_id": "admin-rules-upload-label-input"}],
+            )
         except AdminFlowError as exc:
-            return _failure_path(route, "configuration", str(exc))
-        return f"/admin/submissions/new/{draft_id}/checks"
+            return no_update, build_error_summary(
+                "There is a problem",
+                [{"message": str(exc), "field_id": "admin-rules-upload-label-input"}],
+            )
+        return {"values": list(checks), "revision": uuid4().hex}, []
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
-        Input("admin-save-checks", "n_clicks", allow_optional=True),
-        State("url", "pathname"), State("admin-draft-version", "data", allow_optional=True), State("admin-checks", "data", allow_optional=True),
+        Input("admin-save-validation-configuration", "n_clicks", allow_optional=True),
+        State("url", "pathname"), State("admin-draft-version", "data", allow_optional=True),
+        State("admin-rules-upload", "contents", allow_optional=True), State("admin-rules-upload", "filename", allow_optional=True),
+        State("admin-checks", "data", allow_optional=True),
         prevent_initial_call=True,
     )
-    def save_admin_checks(clicks, path, version, checks):
+    def save_admin_validation_configuration(clicks, path, version, contents, filename, checks):
         if not clicks:
             raise PreventUpdate
         route = _route_part(path)
-        _require_transition(route, AdminEvent.CHECKS_SAVED)
+        _require_transition(route, AdminEvent.VALIDATION_CONFIGURED)
         draft_id = route.split("/")[4] if len(route.split("/")) > 4 else ""
         try:
-            administration.save_checks(current_principal(), draft_id, _expected_version(version), checks)
+            rules_contents = _decode_upload(contents, 10 * 1024 * 1024, "rules") if contents is not None else None
+            administration.configure_draft_validation(
+                current_principal(), draft_id, _expected_version(version), checks,
+                filename if contents is not None else None, rules_contents,
+            )
         except AdminValidationError as exc:
             return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
@@ -291,6 +304,32 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
         return f"/admin/submissions/{submission.submission_id}/created"
+
+    @app.callback(
+        Output("admin-edit-checks-yaml", "data"),
+        Output("admin-edit-rules-preview-feedback", "children"),
+        Input("admin-edit-rules-upload", "contents", allow_optional=True),
+        State("admin-edit-rules-upload", "filename", allow_optional=True),
+        prevent_initial_call=True,
+    )
+    def preview_admin_submission_rules(contents, filename):
+        if not contents:
+            raise PreventUpdate
+        try:
+            checks = administration.preview_validation_checks(
+                current_principal(), filename, _decode_upload(contents, 10 * 1024 * 1024, "rules")
+            )
+        except AdminValidationError as exc:
+            return no_update, build_error_summary(
+                "There is a problem",
+                [{"message": exc.errors.get("rules", "Check the YAML file and try again."), "field_id": "admin-edit-rules-upload-label-input"}],
+            )
+        except AdminFlowError as exc:
+            return no_update, build_error_summary(
+                "There is a problem",
+                [{"message": str(exc), "field_id": "admin-edit-rules-upload-label-input"}],
+            )
+        return {"values": list(checks), "revision": uuid4().hex}, []
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),

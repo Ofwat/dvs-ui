@@ -8,6 +8,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 from services.identity.models import Principal
 
+from .checks import AVAILABLE_CHECKS
 from .models import (
     AdminAccessDenied,
     AdminConflict,
@@ -16,14 +17,6 @@ from .models import (
     CompanyConfig,
     SubmissionConfig,
     SubmissionDraft,
-)
-
-
-AVAILABLE_CHECKS = (
-    "formula_difference",
-    "sheet_structure",
-    "formula_error",
-    "unexpected_formula",
 )
 
 
@@ -64,9 +57,7 @@ class AdminConfigurationRepository(Protocol):
     def create_draft(self, owner_id: str) -> SubmissionDraft: ...
     def get_draft(self, owner_id: str, draft_id: str) -> SubmissionDraft | None: ...
     def update_draft_details(self, owner_id: str, draft_id: str, version: int, process_name: str, period: str) -> SubmissionDraft: ...
-    def complete_draft_rules_step(self, owner_id: str, draft_id: str, version: int) -> SubmissionDraft: ...
-    def save_draft_rules(self, owner_id: str, draft_id: str, version: int, filename: str | None, contents: bytes | None) -> SubmissionDraft: ...
-    def save_draft_checks(self, owner_id: str, draft_id: str, version: int, checks: tuple[str, ...]) -> SubmissionDraft: ...
+    def configure_draft_validation(self, owner_id: str, draft_id: str, version: int, checks: tuple[str, ...], rules: tuple[str, bytes] | None) -> SubmissionDraft: ...
     def add_draft_company(self, owner_id: str, draft_id: str, version: int, name: str, email_pattern: str, filename: str, contents: bytes) -> SubmissionDraft: ...
     def create_submission(self, owner_id: str, draft_id: str, version: int, idempotency_key: str) -> SubmissionConfig: ...
     def update_submission(self, actor_id: str, submission_id: str, version: int, *, process_name: str, period: str, status: str, checks: tuple[str, ...], rules: tuple[str, bytes] | None) -> SubmissionConfig: ...
@@ -81,6 +72,7 @@ class AdminConfigurationRepository(Protocol):
 
 class AdminConfigurationFileValidationPort(Protocol):
     def validate_rules(self, contents: bytes) -> None: ...
+    def enabled_checks(self, contents: bytes) -> tuple[str, ...]: ...
     def validate_template(self, contents: bytes) -> None: ...
 
 
@@ -232,27 +224,37 @@ class AdminManagementApplication:
         except KeyError as exc:
             raise AdminNotFound("The draft could not be found or has expired.") from exc
 
-    def complete_rules_step(self, actor: Principal, draft_id: str, version: int, filename: str | None = None, contents: bytes | None = None) -> SubmissionDraft:
-        owner_id = self._authorize(actor)
-        if filename is None and contents is None:
-            try:
-                return self.repository.complete_draft_rules_step(owner_id, draft_id, version)
-            except KeyError as exc:
-                raise AdminNotFound("The draft could not be found or has expired.") from exc
-        filename = self._filename(filename, "rules", (".yaml", ".yml"))
+    def preview_validation_checks(self, actor: Principal, filename: str | None, contents: bytes) -> tuple[str, ...]:
+        self._authorize(actor)
+        self._filename(filename, "rules", (".yaml", ".yml"))
         contents = self._file_contents(contents, "rules", 10 * 1024 * 1024, "YAML file")
         try:
-            self.file_validator.validate_rules(contents)
+            return self.file_validator.enabled_checks(contents)
         except ValueError as exc:
             raise AdminValidationError({"rules": str(exc)}) from exc
-        try:
-            return self.repository.save_draft_rules(owner_id, draft_id, version, filename, contents)
-        except KeyError as exc:
-            raise AdminNotFound("The draft could not be found or has expired.") from exc
 
-    def save_checks(self, actor: Principal, draft_id: str, version: int, checks: tuple[str, ...]) -> SubmissionDraft:
+    def configure_draft_validation(
+        self,
+        actor: Principal,
+        draft_id: str,
+        version: int,
+        checks: tuple[str, ...],
+        filename: str | None = None,
+        contents: bytes | None = None,
+    ) -> SubmissionDraft:
+        owner_id = self._authorize(actor)
+        clean_checks = self._checks(checks)
+        rules = None
+        if filename is not None or contents is not None:
+            filename = self._filename(filename, "rules", (".yaml", ".yml"))
+            contents = self._file_contents(contents, "rules", 10 * 1024 * 1024, "YAML file")
+            try:
+                self.file_validator.enabled_checks(contents)
+            except ValueError as exc:
+                raise AdminValidationError({"rules": str(exc)}) from exc
+            rules = (filename, contents)
         try:
-            return self.repository.save_draft_checks(self._authorize(actor), draft_id, version, self._checks(checks))
+            return self.repository.configure_draft_validation(owner_id, draft_id, version, clean_checks, rules)
         except KeyError as exc:
             raise AdminNotFound("The draft could not be found or has expired.") from exc
 
@@ -314,7 +316,7 @@ class AdminManagementApplication:
             rules_filename = self._filename(rules_filename, "rules", (".yaml", ".yml"))
             rules_contents = self._file_contents(rules_contents, "rules", 10 * 1024 * 1024, "YAML file")
             try:
-                self.file_validator.validate_rules(rules_contents)
+                self.file_validator.enabled_checks(rules_contents)
             except ValueError as exc:
                 raise AdminValidationError({"rules": str(exc)}) from exc
             rules = (rules_filename, rules_contents)

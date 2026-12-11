@@ -163,28 +163,16 @@ class SQLiteAdminConfigurationRepository:
             self._audit(owner_id, "draft.details_saved", draft_id)
             return self._draft(draft_id)
 
-    def save_draft_rules(self, owner_id: str, draft_id: str, version: int, filename: str | None, contents: bytes | None):
+    def configure_draft_validation(self, owner_id: str, draft_id: str, version: int, checks: tuple[str, ...], rules: tuple[str, bytes] | None):
         with self._lock, self._connection:
-            self._update_draft_versioned(owner_id, draft_id, version,
-                "UPDATE drafts SET rules_filename=?,rules_contents=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?",
-                (filename or "", sqlite3.Binary(contents) if contents else None))
-            self._audit(owner_id, "draft.rules_staged", draft_id)
-            return self._draft(draft_id)
-
-    def complete_draft_rules_step(self, owner_id: str, draft_id: str, version: int):
-        with self._lock, self._connection:
-            self._update_draft_versioned(owner_id, draft_id, version,
-                "UPDATE drafts SET created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?",
-                ())
-            self._audit(owner_id, "draft.rules_step_completed", draft_id)
-            return self._draft(draft_id)
-
-    def save_draft_checks(self, owner_id: str, draft_id: str, version: int, checks: tuple[str, ...]):
-        with self._lock, self._connection:
-            self._update_draft_versioned(owner_id, draft_id, version,
-                "UPDATE drafts SET selected_checks=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?",
-                (json.dumps(checks),))
-            self._audit(owner_id, "draft.checks_saved", draft_id)
+            if rules is None:
+                statement = "UPDATE drafts SET selected_checks=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?"
+                values = (json.dumps(checks),)
+            else:
+                statement = "UPDATE drafts SET selected_checks=?,rules_filename=?,rules_contents=?,created_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=? AND owner_id=? AND version=?"
+                values = (json.dumps(checks), rules[0], sqlite3.Binary(rules[1]))
+            self._update_draft_versioned(owner_id, draft_id, version, statement, values)
+            self._audit(owner_id, "draft.validation_configured", draft_id, ",".join(checks))
             return self._draft(draft_id)
 
     def add_draft_company(self, owner_id: str, draft_id: str, version: int, name: str, email_pattern: str, filename: str, contents: bytes):

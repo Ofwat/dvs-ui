@@ -16,7 +16,7 @@ from admin_flow.public_adapter import ConfiguredSubmissionRepository, Configured
 from admin_flow.dash_adapter import _decode_upload, _expected_version, register_admin_callbacks
 from admin_flow.sqlite_repository import SQLiteAdminConfigurationRepository
 from admin_flow.state_machine import AdminEvent, AdminState, transition
-from admin_flow.views import details_page, edit_submission_page, render_admin_page
+from admin_flow.views import details_page, edit_submission_page, render_admin_page, validation_configuration_page
 from public_flow.application import ManagedPublicFlow, SampleSubmissionRepository, SampleTemplateRepository
 from public_flow.authorization import can_access_context, context_requires_admin
 from public_flow.dash_adapter import register_public_flow_callbacks
@@ -44,8 +44,11 @@ class AdminManagementTests(unittest.TestCase):
         self.application = AdminManagementApplication(self.repository, AdminConfigurationFileValidator())
         self.draft = self.application.start_draft(ADMIN)
         self.draft = self.application.save_details(ADMIN, self.draft.draft_id, self.draft.version, "Annual Returns", "2026 to 2027")
-        self.draft = self.application.complete_rules_step(ADMIN, self.draft.draft_id, self.draft.version, "rules.yaml", b"checks:\n  - formula_difference\n")
-        self.draft = self.application.save_checks(ADMIN, self.draft.draft_id, self.draft.version, ("formula_difference", "sheet_structure"))
+        self.draft = self.application.configure_draft_validation(
+            ADMIN, self.draft.draft_id, self.draft.version,
+            ("formula_difference", "sheet_structure"), "rules.yaml",
+            b"checks:\n  - formula_difference\n  - sheet_structure\n",
+        )
         self.template_a = xlsx_bytes("a")
         self.template_b = xlsx_bytes("b")
         self.draft = self.application.add_company(ADMIN, self.draft.draft_id, self.draft.version, "Anglian Water", "*@anglianwater.co.uk", "anglian.xlsx", self.template_a)
@@ -374,8 +377,7 @@ class AdminManagementTests(unittest.TestCase):
     def test_create_allows_no_yaml_when_checks_and_company_are_configured(self):
         draft = self.application.start_draft(ADMIN)
         draft = self.application.save_details(ADMIN, draft.draft_id, draft.version, "Annual Returns", "2026 to 2027")
-        draft = self.application.complete_rules_step(ADMIN, draft.draft_id, draft.version)
-        draft = self.application.save_checks(ADMIN, draft.draft_id, draft.version, (
+        draft = self.application.configure_draft_validation(ADMIN, draft.draft_id, draft.version, (
             "formula_difference", "sheet_structure", "formula_error", "unexpected_formula",
         ))
         draft = self.application.add_company(ADMIN, draft.draft_id, draft.version, "Anglian Water", "*@anglianwater.co.uk", "anglian.xlsx", self.template_a)
@@ -385,17 +387,38 @@ class AdminManagementTests(unittest.TestCase):
         with self.assertRaises(AdminNotFound):
             self.application.get_rules_file(ADMIN, submission.submission_id)
 
+    def test_new_submission_has_yaml_and_check_choices_on_the_same_screen(self):
+        draft = self.application.start_draft(ADMIN)
+        page = validation_configuration_page(draft)
+        checkbox_group = page.children[6]
+        self.assertEqual(checkbox_group.children[1].data, [])
+        self.assertIn("YAML file (optional)", str(page))
+        self.assertIn("Checks marked as enabled in the file are selected below", str(page))
+        self.assertIn("/admin/submissions/new/", str(page))
+        self.assertNotIn("admin-save-checks", str(page))
+
+    def test_dataprepkit_yaml_updates_the_available_check_selection(self):
+        contents = b"""workbook_checks:\n  - rule_code: formula_difference\n    enabled: true\n  - rule_code: extra_sheet\n    enabled: true\n  - rule_code: formula_error\n    enabled: false\n  - rule_code: unexpected_formula\n    enabled: true\n"""
+        checks = self.application.preview_validation_checks(ADMIN, "validation.yaml", contents)
+        self.assertEqual(checks, ("formula_difference", "sheet_structure", "unexpected_formula"))
+
+    def test_simple_yaml_checks_list_is_supported_and_unknown_checks_are_rejected(self):
+        checks = self.application.preview_validation_checks(ADMIN, "validation.yml", b"checks:\n  - formula_error\n")
+        self.assertEqual(checks, ("formula_error",))
+        with self.assertRaises(AdminValidationError):
+            self.application.preview_validation_checks(ADMIN, "validation.yml", b"checks:\n  - unknown_check\n")
+
     def test_create_requires_checks_and_a_company_and_rejects_invalid_yaml(self):
         draft = self.application.start_draft(ADMIN)
         with self.assertRaises(AdminValidationError):
             self.application.create_submission(ADMIN, draft.draft_id, draft.version, "incomplete")
         with self.assertRaises(AdminValidationError):
-            self.application.complete_rules_step(ADMIN, draft.draft_id, draft.version, "bad.yaml", b"key: [")
+            self.application.configure_draft_validation(ADMIN, draft.draft_id, draft.version, ("formula_error",), "bad.yaml", b"key: [")
 
     def test_completing_rules_step_without_upload_preserves_existing_yaml(self):
         draft = self.application.start_draft(ADMIN)
-        uploaded = self.application.complete_rules_step(ADMIN, draft.draft_id, draft.version, "custom.yaml", b"checks: []\n")
-        completed = self.application.complete_rules_step(ADMIN, draft.draft_id, uploaded.version)
+        uploaded = self.application.configure_draft_validation(ADMIN, draft.draft_id, draft.version, ("formula_error",), "custom.yaml", b"checks: []\n")
+        completed = self.application.configure_draft_validation(ADMIN, draft.draft_id, uploaded.version, ("formula_error",))
         self.assertEqual(completed.rules_filename, "custom.yaml")
         self.assertTrue(completed.has_rules)
 
@@ -420,7 +443,7 @@ class AdminManagementTests(unittest.TestCase):
         draft = self.application.start_draft(ADMIN)
         for invalid_checks in (None, "formula_difference", (None,), ("unknown",)):
             with self.subTest(invalid_checks=invalid_checks), self.assertRaises(AdminValidationError):
-                self.application.save_checks(ADMIN, draft.draft_id, draft.version, invalid_checks)
+                self.application.configure_draft_validation(ADMIN, draft.draft_id, draft.version, invalid_checks)
         with self.assertRaises(AdminValidationError):
             self.application.add_submission_company(ADMIN, self.submission.submission_id, self.submission.version, "South Water", "south.example", "..\\payload.xlsx", self.template_a)
 

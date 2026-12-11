@@ -1,3 +1,18 @@
+window.govukChoiceComponents = window.govukChoiceComponents || {};
+window.govukChoiceComponents.syncChoiceInputs = function (stateId, selectedValues) {
+  const choices = Array.from(document.querySelectorAll("[data-govuk-choice-state-id]"))
+    .find((element) => element.dataset.govukChoiceStateId === stateId);
+  if (!choices) return;
+
+  const selected = new Set(
+    Array.isArray(selectedValues)
+      ? selectedValues.map(String)
+      : selectedValues == null ? [] : [String(selectedValues)],
+  );
+  choices.querySelectorAll(".govuk-checkboxes__input, .govuk-radios__input")
+    .forEach((input) => { input.checked = selected.has(input.value); });
+};
+
 function initialiseGovukFrontend() {
   document.body.classList.add("govuk-template__body", "js-enabled", "govuk-frontend-supported");
   if (!document.documentElement.dataset.govukChoiceStateInitialised) {
@@ -215,6 +230,8 @@ function initialiseGovukFrontend() {
             ...(node.matches?.("[data-module]") ? [node] : []),
             ...node.querySelectorAll("[data-module]"),
           ];
+          const moduleAncestor = node.closest?.("[data-module]");
+          if (moduleAncestor) moduleElements.push(moduleAncestor);
           const uploadWrapper = node.closest?.('.govuk-file-upload-wrapper[data-module="govuk-file-upload"]');
           if (uploadWrapper) moduleElements.push(uploadWrapper);
 
@@ -225,6 +242,14 @@ function initialiseGovukFrontend() {
             const moduleName = moduleElement.dataset?.module;
             const Module = moduleConstructors[moduleName];
             if (!Module) return;
+            if (
+              moduleName === "govuk-checkboxes" &&
+              !moduleElement.querySelector('input[type="checkbox"]')
+            ) return;
+            if (
+              moduleName === "govuk-radios" &&
+              !moduleElement.querySelector('input[type="radio"]')
+            ) return;
             try {
               const instance = new Module(moduleElement);
               moduleInstances.set(moduleElement, instance);

@@ -6,8 +6,7 @@ from enum import Enum
 class AdminState(str, Enum):
     SUBMISSION_LIST = "submission_list"
     CREATE_DETAILS = "create_details"
-    UPLOAD_RULES = "upload_rules"
-    SELECT_CHECKS = "select_checks"
+    CONFIGURE_VALIDATION = "configure_validation"
     CONFIGURE_COMPANIES = "configure_companies"
     ADD_COMPANY = "add_company"
     ADD_EXISTING_COMPANY = "add_existing_company"
@@ -22,8 +21,7 @@ class AdminState(str, Enum):
 class AdminEvent(str, Enum):
     ADD_SUBMISSION = "add_submission"
     DETAILS_SAVED = "details_saved"
-    RULES_STEP_COMPLETED = "rules_step_completed"
-    CHECKS_SAVED = "checks_saved"
+    VALIDATION_CONFIGURED = "validation_configured"
     ADD_COMPANY = "add_company"
     COMPANY_SAVED = "company_saved"
     EXISTING_COMPANY_SAVED = "existing_company_saved"
@@ -44,20 +42,17 @@ class AdminEvent(str, Enum):
 
 _TRANSITIONS = {
     (AdminState.SUBMISSION_LIST, AdminEvent.ADD_SUBMISSION): AdminState.CREATE_DETAILS,
-    (AdminState.CREATE_DETAILS, AdminEvent.DETAILS_SAVED): AdminState.UPLOAD_RULES,
+    (AdminState.CREATE_DETAILS, AdminEvent.DETAILS_SAVED): AdminState.CONFIGURE_VALIDATION,
     (AdminState.CREATE_DETAILS, AdminEvent.BACK): AdminState.SUBMISSION_LIST,
-    (AdminState.UPLOAD_RULES, AdminEvent.RULES_STEP_COMPLETED): AdminState.SELECT_CHECKS,
-    (AdminState.UPLOAD_RULES, AdminEvent.BACK): AdminState.CREATE_DETAILS,
-    (AdminState.SELECT_CHECKS, AdminEvent.CHECKS_SAVED): AdminState.CONFIGURE_COMPANIES,
-    (AdminState.SELECT_CHECKS, AdminEvent.BACK): AdminState.UPLOAD_RULES,
+    (AdminState.CONFIGURE_VALIDATION, AdminEvent.VALIDATION_CONFIGURED): AdminState.CONFIGURE_COMPANIES,
+    (AdminState.CONFIGURE_VALIDATION, AdminEvent.BACK): AdminState.CREATE_DETAILS,
     (AdminState.CONFIGURE_COMPANIES, AdminEvent.ADD_COMPANY): AdminState.ADD_COMPANY,
-    (AdminState.CONFIGURE_COMPANIES, AdminEvent.BACK): AdminState.SELECT_CHECKS,
+    (AdminState.CONFIGURE_COMPANIES, AdminEvent.BACK): AdminState.CONFIGURE_VALIDATION,
     (AdminState.ADD_COMPANY, AdminEvent.COMPANY_SAVED): AdminState.CONFIGURE_COMPANIES,
     (AdminState.ADD_COMPANY, AdminEvent.BACK): AdminState.CONFIGURE_COMPANIES,
     (AdminState.ADD_COMPANY, AdminEvent.CANCEL_DRAFT): AdminState.SUBMISSION_LIST,
     (AdminState.CONFIGURE_COMPANIES, AdminEvent.CANCEL_DRAFT): AdminState.SUBMISSION_LIST,
-    (AdminState.SELECT_CHECKS, AdminEvent.CANCEL_DRAFT): AdminState.SUBMISSION_LIST,
-    (AdminState.UPLOAD_RULES, AdminEvent.CANCEL_DRAFT): AdminState.SUBMISSION_LIST,
+    (AdminState.CONFIGURE_VALIDATION, AdminEvent.CANCEL_DRAFT): AdminState.SUBMISSION_LIST,
     (AdminState.CREATE_DETAILS, AdminEvent.CANCEL_DRAFT): AdminState.SUBMISSION_LIST,
     (AdminState.SUBMISSION_LIST, AdminEvent.MANAGE): AdminState.EDIT_SUBMISSION,
     (AdminState.CONFIGURE_COMPANIES, AdminEvent.CREATE_SUBMISSION): AdminState.SUBMISSION_CREATED,

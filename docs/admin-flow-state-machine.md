@@ -4,7 +4,7 @@
 
 This document defines the proposed behavior for creating and managing validation submissions. It is separate from the [public submission flow state machine](public-user-flow-state-machine.md). It describes behavior and internal handovers, not Dash pages or persistence implementation.
 
-The flow follows the administration screens in `pages/mockup_flow_preview.py`: manage submissions, create a submission through a four-step setup, edit submission details and rules, edit a company's details and template, and confirm company or submission removal.
+The flow covers managing submissions, creating a submission through a three-step setup, editing submission details and rules, editing a company's details and template, and confirming company or submission removal.
 
 ## Access boundary
 
@@ -16,12 +16,10 @@ The admin flow begins only after the web adapter has resolved an authenticated a
 stateDiagram-v2
     [*] --> SubmissionList: Admin session authorised
     SubmissionList --> CreateDetails: Add submission
-    CreateDetails --> UploadRules: Details valid / Continue
+    CreateDetails --> ConfigureValidation: Details valid / Continue
     CreateDetails --> SubmissionList: Back
-    UploadRules --> SelectChecks: YAML accepted / Continue
-    UploadRules --> CreateDetails: Back
-    SelectChecks --> ConfigureCompanies: Rules and checks valid
-    SelectChecks --> UploadRules: Back
+    ConfigureValidation --> ConfigureCompanies: YAML and checks valid / Continue
+    ConfigureValidation --> CreateDetails: Back
     ConfigureCompanies --> AddCompany: Add company
     AddCompany --> ConfigureCompanies: Company valid / Add company
     AddCompany --> ConfigureCompanies: Back
@@ -60,8 +58,7 @@ stateDiagram-v2
 | --- | --- | --- |
 | `SubmissionList` | Admin's authorized list of configured submissions. | List view model and pagination/filter values. |
 | `CreateDetails` | Enter free-text process name and submission period. | Server-owned draft ID, draft version, values and field errors. |
-| `UploadRules` | Optionally upload a YAML file to store with the submission. The four built-in checks are selected by default; uploaded YAML does not currently alter the checks executed. | Draft ID/version and optional staged YAML-file reference. |
-| `SelectChecks` | Review the four built-in checks, selected by default, and choose which checks to run. | Draft ID/version, selected check IDs and validation errors. |
+| `ConfigureValidation` | Optionally upload YAML to select enabled checks, or select checks manually. At least one check is required. | Draft ID/version, optional YAML file, selected check IDs and validation errors. |
 | `ConfigureCompanies` | Review companies configured for this draft; add another company or create the submission. | Draft ID/version and safe company summaries. |
 | `AddCompany` | Enter company name and email/domain pattern, and upload its XLSX template. | Draft ID/version, form values, opaque staged template reference and field errors. |
 | `CreatingSubmission` | Persist a complete new submission and its first immutable configuration version. | Draft ID/version and idempotency key. |
@@ -82,13 +79,13 @@ Do not put uploaded bytes, trusted identity/role, authoritative configuration, o
 | Current state | Event | Guard or outcome | Next state |
 | --- | --- | --- | --- |
 | `SubmissionList` | Add submission | Admin authorized; create a server-owned draft. | `CreateDetails` |
-| `CreateDetails` | Continue | Process name and period satisfy required-field and length rules. Otherwise preserve values and show field errors. | `UploadRules` or remain `CreateDetails` |
-| `UploadRules` | Continue | File is `.yaml`/`.yml`, parses under the supported schema, and passes rule validation. Otherwise show an accessible field or summary error. | `SelectChecks` or remain `UploadRules` |
-| `SelectChecks` | Check rules and continue | At least one valid check is selected and every selected check is defined by the validated rules. Validation errors keep the selections and return actionable messages. | `ConfigureCompanies` or remain `SelectChecks` |
+| `CreateDetails` | Continue | Process name and period satisfy required-field and length rules. Otherwise preserve values and show field errors. | `ConfigureValidation` or remain `CreateDetails` |
+| `ConfigureValidation` | Upload YAML | Parse a `workbook_checks` or `checks` list and select its enabled supported checks. Keep the options editable. Invalid or unsupported YAML shows an accessible error and preserves the current selection. | Remain `ConfigureValidation` |
+| `ConfigureValidation` | Continue | At least one supported check is selected; any uploaded YAML is valid and saved in the same versioned draft update. Otherwise keep the form and show actionable errors. | `ConfigureCompanies` or remain `ConfigureValidation` |
 | `ConfigureCompanies` | Add company | Draft is still editable. | `AddCompany` |
 | `AddCompany` | Add company | Company name, email/domain pattern and XLSX template are valid; reject duplicate/conflicting company access patterns. | `ConfigureCompanies` with updated draft or remain `AddCompany` with errors |
 | `AddCompany` | Back | Discard only this unsaved company form; retain the rest of the draft. Delete any staged template no longer referenced. | `ConfigureCompanies` |
-| `ConfigureCompanies` | Create submission | Draft has at least one company, valid rules/checks and valid templates; submitted draft version is current. | `CreatingSubmission` |
+| `ConfigureCompanies` | Create submission | Draft has at least one company, at least one selected check and valid templates; submitted draft version is current. | `CreatingSubmission` |
 | `CreatingSubmission` | Create succeeds | Persist the submission and initial immutable config version atomically; record one audit event. | `SubmissionCreated` |
 | `CreatingSubmission` | Validation or persistence fails | No partial submission is published; retain a safe draft and return actionable errors. | `ConfigureCompanies` |
 | `SubmissionCreated` | Return to submissions | Submission ID and committed version remain authoritative in storage. | `SubmissionList` |
@@ -132,8 +129,8 @@ The application API should expose focused commands/queries, for example:
 list_submissions(actor, query) -> SubmissionListView
 start_submission_draft(actor) -> DraftId
 save_submission_details(actor, draft_id, expected_version, details) -> DraftView
-stage_rules_file(actor, draft_id, expected_version, upload) -> DraftView
-validate_selected_checks(actor, draft_id, expected_version, check_ids) -> DraftView
+preview_validation_checks(actor, yaml_upload) -> CheckIds
+configure_draft_validation(actor, draft_id, expected_version, check_ids, optional_yaml_upload) -> DraftView
 add_draft_company(actor, draft_id, expected_version, company, template_upload) -> DraftView
 create_submission(actor, draft_id, expected_version, idempotency_key) -> CreatedSubmission
 get_submission_for_edit(actor, submission_id) -> SubmissionEditView
@@ -151,8 +148,7 @@ Use typed request/result models and stable error codes rather than Dash componen
 | --- | --- |
 | `SubmissionList` | `/flow-preview/manage-submissions` |
 | `CreateDetails` | `/flow-preview/add-submission` |
-| `UploadRules` | `/flow-preview/upload-rules` |
-| `SelectChecks` | `/flow-preview/select-checks` |
+| `ConfigureValidation` | `/flow-preview/configure-validation` |
 | `ConfigureCompanies` | `/flow-preview/configure-companies` |
 | `AddCompany` | `/flow-preview/add-company` |
 | `SubmissionCreated` | `/flow-preview/submission-created` |
@@ -166,14 +162,14 @@ The `/flow-preview/...` routes remain static visual previews. The implemented lo
 
 The local dashboard now supports the management journey through shared GOV.UK components:
 
-- Create a submission using separate details, rules upload, check selection and company setup routes. Back keeps the draft; **Cancel setup** deletes it and its staged BLOBs.
+- Create a submission using details, a combined optional YAML and check selection step, and company setup. Back keeps the draft; **Cancel setup** deletes it and its staged BLOBs.
 - Save the submission with an open status and a generated submission ID. The created screen lists the configured companies.
 - Edit process name, submission period, status, replace the YAML file, change selected checks, add a company, test the submission, or permanently remove the submission after confirmation.
 - Edit a company's name, email/domain pattern and template; download configured YAML/template files; remove a company after confirmation.
 - Choose a configured company on **Test submission**. The managed journey then displays that company's name and template, and validation runs the selected checks for that submission.
 - Check admin role on every application API call. The local SQLite adapter stores configuration files as BLOBs under the ignored `instance/` directory by default; set `DVS_DATABASE_PATH` to choose another local path or mounted volume. Drafts are scoped to the initiating administrator. Configuration updates use optimistic version checks and write an audit row in the same SQLite transaction.
 
-The four selectable checks currently map to the service's existing DataPrepKit check IDs. Uploaded YAML is checked for valid YAML mapping syntax, saved and downloadable, but its rule definitions are not yet passed into the validator; the selected built-in checks still control execution. Company email/domain matching against signed-in submitters and real last-login attribution are also not implemented yet, so last-login values display as “Not recorded”. This local SQLite adapter is a replaceable implementation, not the Azure SQL/Blob production adapter.
+The four selectable checks map to built-in service check IDs. Uploading a YAML `workbook_checks` list (DataPrepKit format) or a simple `checks` list selects its enabled supported options; the admin can edit that selection before saving. Other YAML settings, such as severity and per-rule options, are stored and downloadable but do not currently change validator behavior. Company email/domain matching against signed-in submitters and real last-login attribution are also not implemented yet, so last-login values display as “Not recorded”. This local SQLite adapter is a replaceable implementation, not the Azure SQL/Blob production adapter.
 
 The implementation keeps a submission configured with at least one company. The application rejects removing the last company so the submission cannot become unusable without an explicit reconfiguration path.
 
@@ -181,6 +177,5 @@ The implementation keeps a submission configured with at least one company. The 
 
 - Should an existing submission be allowed to have zero configured companies? Creation currently requires at least one; the removal guard should follow one explicit policy.
 - Should an admin's staged draft survive sign-out/session expiry, and for how long? The default design discards drafts and staged uploads on cancel or expiry.
-- What schema/version policy should validation YAML follow, and may one check be selected only if its corresponding YAML rule is valid?
 - When a saved change conflicts with another admin's change, is reload-and-reapply sufficient, or is a field-level merge needed?
 - How long should prior template/rules versions remain downloadable to admins, given validation jobs pin versions and audit history retains change metadata?

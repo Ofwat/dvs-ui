@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape as escape_html
 
-from dash import dcc, html
+from dash import Input, Output, dcc, html
 
 
 def build_govuk_choice_markup(
@@ -55,3 +55,24 @@ def build_govuk_choice_markup(
             "data-govuk-choice-type": "checkbox" if component == "checkboxes" else "radio",
         },
     )
+
+
+def register_choice_group_sync_callbacks(app, state_ids: list[str]) -> None:
+    """Register client-side syncing for shared choice groups whose value changes externally."""
+    for state_id in state_ids:
+        app.clientside_callback(
+            """
+            function (selection) {
+              if (!selection || !Array.isArray(selection.values)) {
+                return window.dash_clientside.no_update;
+              }
+              if (window.govukChoiceComponents) {
+                window.govukChoiceComponents.syncChoiceInputs(STATE_ID, selection.values);
+              }
+              return selection.values;
+            }
+            """.replace("STATE_ID", repr(state_id)),
+            Output(state_id, "data"),
+            Input(f"{state_id}-yaml", "data", allow_optional=True),
+            prevent_initial_call=True,
+        )
