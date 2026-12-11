@@ -546,6 +546,7 @@ def build_select(
     hint: str | None = None,
     error: str | None = None,
     store_id: str | None = None,
+    name: str | None = None,
 ):
     hint_id = f"{element_id}-hint" if hint else None
     error_id = f"{element_id}-error" if error else None
@@ -571,6 +572,8 @@ def build_select(
         "aria-describedby": described_by,
         "aria-invalid": "true" if error else None,
     }
+    if name:
+        select_props["name"] = name
     if store_id:
         select_props["data-govuk-select-state-id"] = store_id
         children.append(dcc.Store(id=store_id, data=value, storage_type="memory"))

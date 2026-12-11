@@ -96,18 +96,59 @@ class AzureSqlAuditLogRepository:
             correlation_id=row["correlation_id"], user_agent=row["user_agent"],
         )
 
-    def list_page(self, page: int, page_size: int) -> AuditLogPage:
+    def list_page(
+        self,
+        page: int,
+        page_size: int,
+        start_at: str | None = None,
+        end_at: str | None = None,
+    ) -> AuditLogPage:
         with self._engine.begin() as connection:
             self._prune(connection)
-            total = int(connection.execute(text("SELECT COUNT(*) FROM dbo.audit_events")).scalar_one())
+            clauses = []
+            parameters = {}
+            if start_at is not None:
+                clauses.append("occurred_at >= :start_at")
+                parameters["start_at"] = start_at
+            if end_at is not None:
+                clauses.append("occurred_at <= :end_at")
+                parameters["end_at"] = end_at
+            where = " WHERE " + " AND ".join(clauses) if clauses else ""
+            total = int(connection.execute(text("SELECT COUNT(*) FROM dbo.audit_events" + where), parameters).scalar_one())
             page_count = max(1, (total + page_size - 1) // page_size)
             page = min(page, page_count)
             rows = connection.execute(text("""
                 SELECT * FROM dbo.audit_events
+                """ + where + """
                 ORDER BY occurred_at DESC, event_id DESC
                 OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY
-            """), {"offset": (page - 1) * page_size, "limit": page_size}).mappings().all()
+            """), {**parameters, "offset": (page - 1) * page_size, "limit": page_size}).mappings().all()
             return AuditLogPage(tuple(self._event(row) for row in rows), page, page_size, total)
+
+    def iter_range(self, start_at: str, end_at: str, batch_size: int = 500):
+        last_time = None
+        last_id = None
+        while True:
+            cursor_clause = ""
+            parameters = {"start_at": start_at, "end_at": end_at, "limit": batch_size}
+            if last_time is not None:
+                cursor_clause = " AND (occurred_at < :last_time OR (occurred_at = :last_time AND event_id < :last_id))"
+                parameters.update({"last_time": last_time, "last_id": last_id})
+            with self._engine.begin() as connection:
+                self._prune(connection)
+                rows = connection.execute(text("""
+                    SELECT * FROM dbo.audit_events
+                    WHERE occurred_at >= :start_at AND occurred_at <= :end_at
+                """ + cursor_clause + """
+                    ORDER BY occurred_at DESC, event_id DESC
+                    OFFSET 0 ROWS FETCH NEXT :limit ROWS ONLY
+                """), parameters).mappings().all()
+            events = tuple(self._event(row) for row in rows)
+            if not events:
+                return
+            yield from events
+            last_time = events[-1].occurred_at
+            last_id = events[-1].event_id
 
     def shutdown(self) -> None:
         self._engine.dispose()

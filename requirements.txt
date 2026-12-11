@@ -3,6 +3,7 @@ plotly
 gov-uk-dashboards
 dash_svg
 openpyxl
+pyarrow>=14,<27
 msal>=1.31,<2
 requests>=2.32,<3
 azure-identity>=1.18,<2

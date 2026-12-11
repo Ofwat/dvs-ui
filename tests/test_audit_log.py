@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from flask import Flask
+import pyarrow.parquet as parquet
 
 from application.audit_log import AuditEvent, AuditLogApplication
 from pages.audit_logs import build_audit_logs_page
@@ -82,6 +85,42 @@ class AuditLogTests(unittest.TestCase):
         self.assertEqual(len(page.events), 15)
         self.assertEqual(page.page_count, 2)
 
+    def test_log_queries_filter_by_preset_and_default_to_last_seven_days(self):
+        now = datetime.now(timezone.utc)
+        self.audit.record(AuditEvent(
+            event_type="page_view",
+            target_id="recent",
+            occurred_at=now.strftime("%Y-%m-%d %H:%M:%S.%f"),
+        ))
+        self.audit.record(AuditEvent(
+            event_type="page_view",
+            target_id="old",
+            occurred_at=(now - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S.%f"),
+        ))
+        self.audit.record(AuditEvent(
+            event_type="page_view",
+            target_id="very-old",
+            occurred_at=(now - timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S.%f"),
+        ))
+
+        default_page = self.audit.list_events(actor_role="admin")
+        daily_page = self.audit.list_events(actor_role="admin", range_key="24h")
+        invalid_range_page = self.audit.list_events(actor_role="admin", range_key="unknown")
+
+        self.assertEqual(default_page.range_key, "7d")
+        self.assertEqual({event.target_id for event in default_page.events}, {"recent", "old"})
+        self.assertEqual(daily_page.range_key, "24h")
+        self.assertEqual({event.target_id for event in daily_page.events}, {"recent"})
+        self.assertEqual(invalid_range_page.range_key, "7d")
+
+    def test_event_export_iterator_is_admin_only_and_streams_the_selected_range(self):
+        now = datetime.now(timezone.utc)
+        self.audit.record(AuditEvent(event_type="click", target_id="recent", occurred_at=now.strftime("%Y-%m-%d %H:%M:%S.%f")))
+        self.audit.record(AuditEvent(event_type="click", target_id="old", occurred_at=(now - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S.%f")))
+        self.assertEqual([event.target_id for event in self.audit.iter_events(actor_role="admin", range_key="24h")], ["recent"])
+        with self.assertRaises(PermissionError):
+            self.audit.iter_events(actor_role="user", range_key="24h")
+
     def test_non_admin_cannot_list_events(self):
         with self.assertRaises(PermissionError):
             self.audit.list_events(actor_role="user")
@@ -140,6 +179,31 @@ class AuditLogTests(unittest.TestCase):
         self.assertEqual(forged_event.status_code, 400)
         self.assertEqual(self.audit.list_events(actor_role="admin").total, 0)
 
+    def test_parquet_export_is_admin_only_and_contains_only_the_selected_period(self):
+        app = Flask(__name__)
+        app.secret_key = "test-only"
+        app.extensions["audit_log_api"] = self.audit
+        register_audit_routes(app)
+        client = app.test_client()
+        denied = client.get("/developer/logs/export?range=24h")
+        self.assertEqual(denied.status_code, 403)
+        with client.session_transaction() as session:
+            session["identity_principal"] = Principal(
+                "tenant", "admin", "admin@ofwat.gov.uk", "Admin", "Ofwat", "admin", "local"
+            ).to_session()
+        now = datetime.now(timezone.utc)
+        self.audit.record(AuditEvent(event_type="page_view", target_id="recent", occurred_at=now.strftime("%Y-%m-%d %H:%M:%S.%f")))
+        self.audit.record(AuditEvent(event_type="page_view", target_id="old", occurred_at=(now - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S.%f")))
+
+        response = client.get("/developer/logs/export?range=24h")
+        table = parquet.read_table(io.BytesIO(response.data))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("filename=validation-service-activity-logs-24h.parquet", response.headers["Content-Disposition"])
+        self.assertEqual(table.column("target_id").to_pylist(), ["recent"])
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        response.close()
+
     def test_logs_page_uses_shared_pagination_and_does_not_expose_workbook_contents(self):
         self.audit.record(AuditEvent(event_type="validation_completed", filename="final.xlsx", file_sha256="a" * 64))
         page = build_audit_logs_page(self.audit.list_events(actor_role="admin"))
@@ -155,6 +219,17 @@ class AuditLogTests(unittest.TestCase):
         serialized = json.dumps(page.to_plotly_json(), default=str)
         self.assertIn("govuk-pagination", serialized)
         self.assertIn("/developer/logs?page=2", serialized)
+
+    def test_logs_page_has_default_range_picker_and_parquet_download(self):
+        page = build_audit_logs_page(self.audit.list_events(actor_role="admin"))
+        serialized = json.dumps(page.to_plotly_json(), default=str)
+        self.assertIn("Time range", serialized)
+        self.assertIn("selected=True", serialized)
+        self.assertIn("7d", serialized)
+        self.assertIn("Last 24 hours", serialized)
+        self.assertIn("Last 30 days", serialized)
+        self.assertIn("Download logs as Parquet", serialized)
+        self.assertIn("/developer/logs/export?range=7d", serialized)
 
 
 if __name__ == "__main__":

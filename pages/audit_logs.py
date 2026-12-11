@@ -4,8 +4,17 @@ from __future__ import annotations
 
 from dash import dcc, html
 
-from application.audit_log import AuditLogPage
-from components.validation_service import build_data_table, build_page_grid, build_page_heading, build_pagination
+from application.audit_log import AuditLogPage, DEFAULT_TIME_RANGE
+from components.validation_service import (
+    build_action_group,
+    build_data_table,
+    build_download_button,
+    build_page_grid,
+    build_page_heading,
+    build_pagination,
+    build_primary_button,
+    build_select,
+)
 
 
 _RULE_LABELS = {
@@ -14,6 +23,12 @@ _RULE_LABELS = {
     "formula_error": "Formula error",
     "unexpected_formula": "Unexpected formula",
 }
+_RANGE_OPTIONS = [
+    {"label": "Last 24 hours", "value": "24h"},
+    {"label": "Last 7 days (default)", "value": "7d"},
+    {"label": "Last 30 days", "value": "30d"},
+]
+_RANGE_LABELS = {option["value"]: option["label"] for option in _RANGE_OPTIONS}
 
 
 def _size_label(size: int | None) -> str:
@@ -52,7 +67,7 @@ def _event_details(event) -> str:
     return "; ".join(details)
 
 
-def _page_window(page: int, page_count: int) -> list[dict]:
+def _page_window(page: int, page_count: int, range_key: str) -> list[dict]:
     if page_count <= 7:
         numbers = list(range(1, page_count + 1))
     elif page <= 4:
@@ -64,7 +79,7 @@ def _page_window(page: int, page_count: int) -> list[dict]:
     return [
         {"ellipsis": True} if number is None else {
             "number": number,
-            "href": f"/developer/logs?page={number}",
+            "href": f"/developer/logs?page={number}&range={range_key}",
             "current": number == page,
         }
         for number in numbers
@@ -86,11 +101,36 @@ def build_audit_logs_page(log_page: AuditLogPage):
         dcc.Link("Back to home", href="/", className="govuk-back-link"),
         build_page_heading(
             "Activity logs",
-            intro="Recent user and service activity, retained for 30 days.",
+            intro=f"Recent user and service activity for the selected period. Logs are retained for 30 days. Selected period: {_RANGE_LABELS.get(log_page.range_key, _RANGE_LABELS[DEFAULT_TIME_RANGE])}.",
             hint="Files are identified by name, size and SHA-256 hash. Workbook contents and field values are not recorded.",
         ),
+        html.Form(
+            [
+                build_select(
+                    "audit-log-time-range",
+                    "Time range",
+                    _RANGE_OPTIONS,
+                    value=log_page.range_key,
+                    hint="Choose a period to filter the table and the export.",
+                    name="range",
+                ),
+                build_action_group(
+                    [
+                        build_primary_button("Apply time range", type="submit"),
+                        build_download_button(
+                            "Download logs as Parquet",
+                            href=f"/developer/logs/export?range={log_page.range_key}",
+                            filename=f"validation-service-activity-logs-{log_page.range_key}.parquet",
+                            secondary=True,
+                        ),
+                    ]
+                ),
+            ],
+            action="/developer/logs",
+            method="get",
+        ),
         html.P(
-            f"Showing page {log_page.page} of {log_page.page_count} ({log_page.total:,} events).",
+            f"Showing {len(log_page.events):,} of {log_page.total:,} events. Page {log_page.page} of {log_page.page_count}.",
             className="govuk-body",
         ),
     ]
@@ -101,15 +141,15 @@ def build_audit_logs_page(log_page: AuditLogPage):
             caption="Validation Service activity log",
         ))
         pagination = build_pagination(
-            _page_window(log_page.page, log_page.page_count),
-            previous={"href": f"/developer/logs?page={log_page.page - 1}", "page": log_page.page - 1}
+            _page_window(log_page.page, log_page.page_count, log_page.range_key),
+            previous={"href": f"/developer/logs?page={log_page.page - 1}&range={log_page.range_key}", "page": log_page.page - 1}
             if log_page.page > 1 else None,
-            next={"href": f"/developer/logs?page={log_page.page + 1}", "page": log_page.page + 1}
+            next={"href": f"/developer/logs?page={log_page.page + 1}&range={log_page.range_key}", "page": log_page.page + 1}
             if log_page.page < log_page.page_count else None,
         )
         if pagination is not None:
             content.append(pagination)
     else:
         content.append(html.P("There are no activity events to show yet.", className="govuk-body"))
-    content.append(dcc.Link("Refresh logs", href=f"/developer/logs?page={log_page.page}", className="govuk-link"))
+    content.append(dcc.Link("Refresh logs", href=f"/developer/logs?page={log_page.page}&range={log_page.range_key}", className="govuk-link"))
     return build_page_grid(content)

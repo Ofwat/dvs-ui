@@ -580,7 +580,12 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 requested_page = int((query.get("page") or ["1"])[0])
             except (TypeError, ValueError):
                 requested_page = 1
-            log_page = audit_log_application.list_events(actor_role=principal.role, page=requested_page)
+            requested_range = (query.get("range") or ["7d"])[0]
+            log_page = audit_log_application.list_events(
+                actor_role=principal.role,
+                page=requested_page,
+                range_key=requested_range,
+            )
             content = build_audit_logs_page(log_page)
         return (
             "govuk-service-navigation",

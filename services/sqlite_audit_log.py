@@ -97,14 +97,52 @@ class SQLiteAuditLogRepository:
             correlation_id=row["correlation_id"], user_agent=row["user_agent"],
         )
 
-    def list_page(self, page: int, page_size: int) -> AuditLogPage:
+    def list_page(
+        self,
+        page: int,
+        page_size: int,
+        start_at: str | None = None,
+        end_at: str | None = None,
+    ) -> AuditLogPage:
         with self._lock, self._connection:
             self._prune()
-            total = int(self._connection.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0])
+            clauses = []
+            parameters = []
+            if start_at is not None:
+                clauses.append("occurred_at >= ?")
+                parameters.append(start_at)
+            if end_at is not None:
+                clauses.append("occurred_at <= ?")
+                parameters.append(end_at)
+            where = " WHERE " + " AND ".join(clauses) if clauses else ""
+            total = int(self._connection.execute("SELECT COUNT(*) FROM audit_events" + where, parameters).fetchone()[0])
             page_count = max(1, (total + page_size - 1) // page_size)
             page = min(page, page_count)
             rows = self._connection.execute(
-                "SELECT * FROM audit_events ORDER BY occurred_at DESC, event_id DESC LIMIT ? OFFSET ?",
-                (page_size, (page - 1) * page_size),
+                "SELECT * FROM audit_events" + where + " ORDER BY occurred_at DESC, event_id DESC LIMIT ? OFFSET ?",
+                (*parameters, page_size, (page - 1) * page_size),
             ).fetchall()
             return AuditLogPage(tuple(self._event(row) for row in rows), page, page_size, total)
+
+    def iter_range(self, start_at: str, end_at: str, batch_size: int = 500):
+        last_time = None
+        last_id = None
+        while True:
+            clauses = ["occurred_at >= ?", "occurred_at <= ?"]
+            parameters = [start_at, end_at]
+            if last_time is not None:
+                clauses.append("(occurred_at < ? OR (occurred_at = ? AND event_id < ?))")
+                parameters.extend((last_time, last_time, last_id))
+            with self._lock, self._connection:
+                self._prune()
+                rows = self._connection.execute(
+                    "SELECT * FROM audit_events WHERE " + " AND ".join(clauses)
+                    + " ORDER BY occurred_at DESC, event_id DESC LIMIT ?",
+                    (*parameters, batch_size),
+                ).fetchall()
+                events = tuple(self._event(row) for row in rows)
+            if not events:
+                return
+            yield from events
+            last_time = events[-1].occurred_at
+            last_id = events[-1].event_id

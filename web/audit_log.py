@@ -5,12 +5,15 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import json
+import os
+import tempfile
 from uuid import uuid4, uuid5, NAMESPACE_URL
 from urllib.parse import urlsplit
 
-from flask import Blueprint, current_app, has_app_context, has_request_context, jsonify, request, session
+from flask import Blueprint, abort, current_app, has_app_context, has_request_context, jsonify, request, send_file, session
 
-from application.audit_log import AuditEvent
+from application.audit_log import AuditEvent, DEFAULT_TIME_RANGE, TIME_RANGE_PRESETS
 from services.identity.web import current_principal
 
 
@@ -103,8 +106,95 @@ def upload_diagnostics(contents: str | None, filename: str | None) -> tuple[str,
 
 
 def register_audit_routes(server) -> None:
-    """Accept bounded same-origin click/change events without client identity fields."""
+    """Accept bounded browser events and provide admin-only activity exports."""
     blueprint = Blueprint("audit_log", __name__)
+
+    @blueprint.get("/developer/logs/export")
+    def export_logs():
+        principal = current_principal()
+        if principal is None or principal.role != "admin":
+            abort(403)
+        range_key = request.args.get("range", DEFAULT_TIME_RANGE)
+        if range_key not in TIME_RANGE_PRESETS:
+            range_key = DEFAULT_TIME_RANGE
+
+        try:
+            import pyarrow as pa
+            import pyarrow.parquet as parquet
+
+            schema = pa.schema([
+                ("event_id", pa.string()),
+                ("occurred_at_utc", pa.string()),
+                ("event_type", pa.string()),
+                ("actor_id", pa.string()),
+                ("actor_email", pa.string()),
+                ("session_id", pa.string()),
+                ("page_path", pa.string()),
+                ("target_id", pa.string()),
+                ("target_type", pa.string()),
+                ("filename", pa.string()),
+                ("file_size_bytes", pa.int64()),
+                ("file_sha256", pa.string()),
+                ("status", pa.string()),
+                ("checks_selected_json", pa.string()),
+                ("error_counts_json", pa.string()),
+                ("correlation_id", pa.string()),
+                ("user_agent", pa.string()),
+            ])
+            file_descriptor, file_path = tempfile.mkstemp(prefix="validation-service-logs-", suffix=".parquet")
+            os.close(file_descriptor)
+            try:
+                with pa.OSFile(file_path, "wb") as sink:
+                    with parquet.ParquetWriter(sink, schema, compression="zstd") as writer:
+                        batch = []
+                        for event in current_app.extensions["audit_log_api"].iter_events(
+                            actor_role=principal.role,
+                            range_key=range_key,
+                            batch_size=500,
+                        ):
+                            batch.append({
+                                "event_id": event.event_id,
+                                "occurred_at_utc": event.occurred_at,
+                                "event_type": event.event_type,
+                                "actor_id": event.actor_id,
+                                "actor_email": event.actor_email,
+                                "session_id": event.session_id,
+                                "page_path": event.page_path,
+                                "target_id": event.target_id,
+                                "target_type": event.target_type,
+                                "filename": event.filename,
+                                "file_size_bytes": event.file_size_bytes,
+                                "file_sha256": event.file_sha256,
+                                "status": event.status,
+                                "checks_selected_json": json.dumps(event.checks_selected, separators=(",", ":")),
+                                "error_counts_json": json.dumps(dict(event.error_counts), separators=(",", ":")),
+                                "correlation_id": event.correlation_id,
+                                "user_agent": event.user_agent,
+                            })
+                            if len(batch) >= 500:
+                                writer.write_table(pa.Table.from_pylist(batch, schema=schema))
+                                batch.clear()
+                        if batch:
+                            writer.write_table(pa.Table.from_pylist(batch, schema=schema))
+                response = send_file(
+                    file_path,
+                    mimetype="application/vnd.apache.parquet",
+                    as_attachment=True,
+                    download_name=f"validation-service-activity-logs-{range_key}.parquet",
+                    conditional=False,
+                    max_age=0,
+                )
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["X-Content-Type-Options"] = "nosniff"
+                response.call_on_close(lambda path=file_path: os.path.exists(path) and os.unlink(path))
+                return response
+            except Exception:
+                if os.path.exists(file_path):
+                    os.unlink(file_path)
+                raise
+        except Exception as exc:
+            current_app.logger.warning("Could not export activity logs (%s)", type(exc).__name__)
+            abort(500, description="The activity log export could not be created.")
 
     @blueprint.post("/audit/interaction")
     def record_interaction():

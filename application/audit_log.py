@@ -9,7 +9,14 @@ from uuid import uuid4
 
 
 MAX_PAGE_SIZE = 50
+DEFAULT_PAGE_SIZE = 20
 RETENTION_DAYS = 30
+DEFAULT_TIME_RANGE = "7d"
+TIME_RANGE_PRESETS = {
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "30d": timedelta(days=30),
+}
 _EVENT_TYPES = {
     "click", "control_change", "page_view", "login_succeeded", "login_failed",
     "signed_out", "admin_change", "validation_started", "validation_rejected",
@@ -45,6 +52,7 @@ class AuditLogPage:
     page: int
     page_size: int
     total: int
+    range_key: str = DEFAULT_TIME_RANGE
 
     @property
     def page_count(self) -> int:
@@ -53,7 +61,8 @@ class AuditLogPage:
 
 class AuditLogRepository(Protocol):
     def append(self, event: AuditEvent) -> None: ...
-    def list_page(self, page: int, page_size: int) -> AuditLogPage: ...
+    def list_page(self, page: int, page_size: int, start_at: str | None = None, end_at: str | None = None) -> AuditLogPage: ...
+    def iter_range(self, start_at: str, end_at: str, batch_size: int = 500): ...
 
 
 @dataclass(frozen=True)
@@ -67,15 +76,45 @@ class AuditLogApplication:
         self.repository.append(normalized)
         return normalized
 
-    def list_events(self, *, actor_role: str, page: int = 1, page_size: int = MAX_PAGE_SIZE) -> AuditLogPage:
+    def list_events(
+        self,
+        *,
+        actor_role: str,
+        page: int = 1,
+        page_size: int = DEFAULT_PAGE_SIZE,
+        range_key: str = DEFAULT_TIME_RANGE,
+    ) -> AuditLogPage:
         if actor_role != "admin":
             raise PermissionError("Administrator access is required to view audit logs.")
         if isinstance(page, bool) or not isinstance(page, int) or page < 1:
             page = 1
         if isinstance(page_size, bool) or not isinstance(page_size, int):
-            page_size = MAX_PAGE_SIZE
+            page_size = DEFAULT_PAGE_SIZE
         page_size = max(1, min(page_size, MAX_PAGE_SIZE))
-        return self.repository.list_page(page, page_size)
+        range_key, start_at, end_at = _time_range_bounds(range_key)
+        result = self.repository.list_page(page, page_size, start_at, end_at)
+        return AuditLogPage(result.events, result.page, result.page_size, result.total, range_key)
+
+    def iter_events(self, *, actor_role: str, range_key: str = DEFAULT_TIME_RANGE, batch_size: int = 500):
+        if actor_role != "admin":
+            raise PermissionError("Administrator access is required to export audit logs.")
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int):
+            batch_size = 500
+        batch_size = max(1, min(batch_size, 2_000))
+        _range_key, start_at, end_at = _time_range_bounds(range_key)
+        return self.repository.iter_range(start_at, end_at, batch_size)
+
+
+def _time_range_bounds(range_key: str) -> tuple[str, str, str]:
+    if not isinstance(range_key, str) or range_key not in TIME_RANGE_PRESETS:
+        range_key = DEFAULT_TIME_RANGE
+    end = datetime.now(timezone.utc)
+    start = end - TIME_RANGE_PRESETS[range_key]
+    return (
+        range_key,
+        start.strftime("%Y-%m-%d %H:%M:%S.%f"),
+        end.strftime("%Y-%m-%d %H:%M:%S.%f"),
+    )
 
 
 def _bounded_text(value: object, limit: int) -> str:

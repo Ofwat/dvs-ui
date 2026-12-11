@@ -184,10 +184,11 @@ The implemented audit boundary is `AuditLogApplication`, with the repository sel
 
 ```text
 record(AuditEvent) -> normalized AuditEvent
-list_events(actor_role, page, page_size) -> AuditLogPage  # administrator only
+list_events(actor_role, page, page_size, range_key) -> AuditLogPage  # administrator only
+iter_events(actor_role, range_key, batch_size) -> Iterator[AuditEvent]  # administrator only
 ```
 
-`AuditEvent` is an allowlisted, bounded record containing event type, trusted actor/session identity, route and control identifiers, timestamp, optional filename/size/SHA-256, selected check IDs, per-check error counts, status, user-agent and correlation ID. The browser interaction endpoint accepts only `click` and `control_change`; actor fields and file hashes are ignored if sent by a browser. Upload hashes are calculated server-side in chunks. It does not record input values, workbook bytes, cell values or query strings. The repository removes events older than 30 days and returns at most 50 rows per query. Only the administrator role may list events; the developer log page obtains that role from the trusted signed session.
+`AuditEvent` is an allowlisted, bounded record containing event type, trusted actor/session identity, route and control identifiers, timestamp, optional filename/size/SHA-256, selected check IDs, per-check error counts, status, user-agent and correlation ID. The browser interaction endpoint accepts only `click` and `control_change`; actor fields and file hashes are ignored if sent by a browser. Upload hashes are calculated server-side in chunks. It does not record input values, workbook bytes, cell values or query strings. The repository removes events older than 30 days, returns at most 50 rows per query and streams export batches with a bounded keyset cursor. Only the administrator role may list or export events; the developer log page obtains that role from the trusted signed session. The page defaults to 7 days, offers 24-hour, 7-day and 30-day presets, and paginates 20 events per page. Parquet export uses the selected range, writes in batches and deletes its temporary file after the response closes.
 
 ## Contract rules
 
