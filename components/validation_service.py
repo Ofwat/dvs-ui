@@ -1026,12 +1026,10 @@ def build_service_footer(
             ("Help using this service", help_href),
             ("Report a problem with this page", report_href),
             FooterLink(
-                "Source code on GitHub (opens in new tab)",
+                "Source code on GitHub",
                 SOURCE_CODE_URL,
-                target="_blank",
-                rel="noopener noreferrer",
             ),
-            ("Software licence (GPL-3.0-only)", SOFTWARE_LICENSE_URL),
+            ("Software licence (GPL-3.0-only) on GitHub", SOFTWARE_LICENSE_URL),
         ],
         version=version,
     )

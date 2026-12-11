@@ -562,12 +562,12 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertIn("Crown copyright", str(meta.children))
         self.assertEqual(service_links.children[0].children.children, "Help using this service")
         source_link = service_links.children[2].children
-        self.assertEqual(source_link.children, "Source code on GitHub (opens in new tab)")
+        self.assertEqual(source_link.children, "Source code on GitHub")
         self.assertEqual(source_link.href, "https://github.com/Ofwat/dvs-ui")
-        self.assertEqual(source_link.target, "_blank")
-        self.assertEqual(source_link.rel, "noopener noreferrer")
+        self.assertNotIn("target", source_link.to_plotly_json()["props"])
+        self.assertNotIn("rel", source_link.to_plotly_json()["props"])
         software_license_link = service_links.children[3].children
-        self.assertEqual(software_license_link.children, "Software licence (GPL-3.0-only)")
+        self.assertEqual(software_license_link.children, "Software licence (GPL-3.0-only) on GitHub")
         self.assertEqual(
             software_license_link.href,
             "https://github.com/Ofwat/dvs-ui/blob/main/LICENSE",
