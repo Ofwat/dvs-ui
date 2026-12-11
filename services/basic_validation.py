@@ -31,9 +31,12 @@ MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
 MAX_PART_BYTES = 128 * 1024 * 1024
 MAX_WORKBOOK_XML_BYTES = 16 * 1024 * 1024
 MAX_PACKAGE_METADATA_BYTES = 16 * 1024 * 1024
-MAX_IN_MEMORY_CELLS_PER_WORKBOOK = 100_000
+# DataPrepKit's read-only formula comparison reopens worksheets for individual
+# coordinates. Keep moderately sized workbooks in memory to avoid multiplying
+# that I/O cost across large worksheet ranges.
+MAX_IN_MEMORY_CELLS_PER_WORKBOOK = 350_000
 # Keep pathological but valid spreadsheets inside a predictable worker budget.
-MAX_CELLS_SCANNED = 100_000
+MAX_CELLS_SCANNED = 1_000_000
 SPARSE_DIMENSION_MIN_AREA = 250_000
 SPARSE_DIMENSION_RATIO = 10
 EXCEL_ERROR_TOKENS = ["#DIV/0!", "#N/A", "#NAME?", "#REF!", "#VALUE!", "#NUM!", "#NULL!"]

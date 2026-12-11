@@ -324,7 +324,15 @@ class BasicValidationTests(unittest.TestCase):
         )
 
         self.assertEqual(config["runtime"]["max_cells_scanned"], MAX_CELLS_SCANNED)
-        self.assertEqual(MAX_CELLS_SCANNED, MAX_IN_MEMORY_CELLS_PER_WORKBOOK)
+        self.assertEqual(MAX_CELLS_SCANNED, 1_000_000)
+        self.assertEqual(MAX_IN_MEMORY_CELLS_PER_WORKBOOK, 350_000)
+
+    def test_workbooks_between_memory_threshold_and_scan_limit_are_allowed_read_only(self):
+        with patch(
+            "services.basic_validation._workbook_scan_profile",
+            side_effect=[(MAX_CELLS_SCANNED, False), (1, False)],
+        ):
+            self.assertFalse(_should_use_in_memory_mode(b"candidate", b"template"))
 
     def test_large_candidate_or_template_is_rejected_before_check_engine_runs(self):
         with patch(
