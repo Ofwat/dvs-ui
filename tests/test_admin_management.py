@@ -563,6 +563,12 @@ class AdminManagementTests(unittest.TestCase):
         self.assertIn("Modified", edit_page)
         self.assertIn("admin-edit-process-name", edit_page)
         self.assertIn("admin-edit-period", edit_page)
+        self.assertIn("admin-add-another-company", edit_page)
+        self.assertIn("admin-test-submission", edit_page)
+        self.assertIn("Run validation using one of the configured companies.", edit_page)
+        self.assertIn("govuk-button govuk-button--secondary", edit_page)
+        self.assertIn("app-link--destructive", edit_page)
+        self.assertIn(f"/admin/submissions/{self.submission.submission_id}/remove", edit_page)
         self.assertIn("Remove this submission", edit_page)
         self.assertIn("govuk-tag govuk-tag--green", str(render_admin_page(self.application, ADMIN, "/admin/submissions")))
 

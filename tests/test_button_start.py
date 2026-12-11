@@ -50,6 +50,9 @@ class ButtonStartTests(unittest.TestCase):
         self.assertIn("/public-flow/new-submission", text)
         self.assertIn("Manage validation", text)
         self.assertIn("/admin/submissions", text)
+        self.assertIn("View activity logs", text)
+        self.assertIn("/developer/logs", text)
+        self.assertIn("govuk-button--secondary", text)
         self.assertNotIn("Open basic validation", text)
 
     def test_managed_validation_section_is_available_outside_local_mode(self):
@@ -70,6 +73,14 @@ class ButtonStartTests(unittest.TestCase):
         self.assertIn("Developer", markup)
         self.assertIn("Component preview", markup)
         self.assertIn("Flow", markup)
+
+    def test_home_hides_logs_by_default_outside_local_mode(self):
+        from pages.home import build_home_content
+
+        markup = str(build_home_content())
+
+        self.assertNotIn("Activity logs", markup)
+        self.assertNotIn("/developer/logs", markup)
 
 
 if __name__ == "__main__":

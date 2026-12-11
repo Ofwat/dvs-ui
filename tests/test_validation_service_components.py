@@ -16,6 +16,7 @@ from components.validation_service import (
     build_checkbox_group,
     build_error_summary,
     build_file_upload,
+    build_link_button,
     build_destructive_link,
     build_notification_banner,
     build_pagination,
@@ -120,6 +121,23 @@ class ValidationServiceComponentTests(unittest.TestCase):
 
         self.assertEqual(button.className, "govuk-button govuk-button--secondary")
         self.assertEqual(button.id, "download-results")
+
+    def test_navigation_link_can_use_shared_button_variants(self):
+        secondary = build_link_button(
+            "Test submission", "/admin/submissions/example/test", element_id="test-submission"
+        )
+        warning = build_link_button(
+            "Remove this submission", "/admin/submissions/example/remove", variant="warning"
+        )
+
+        self.assertEqual(secondary.className, "govuk-button govuk-button--secondary")
+        self.assertEqual(secondary.href, "/admin/submissions/example/test")
+        self.assertEqual(secondary.id, "test-submission")
+        self.assertEqual(warning.className, "govuk-button govuk-button--warning")
+        self.assertEqual(warning.href, "/admin/submissions/example/remove")
+
+        with self.assertRaises(ValueError):
+            build_link_button("Invalid", "/", variant="custom")
 
     def test_download_button_uses_the_official_button_treatment_and_download_semantics(self):
         button = build_download_button(

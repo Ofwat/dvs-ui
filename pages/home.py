@@ -1,7 +1,7 @@
-from dash import dcc, html
+from dash import html
 
 from components.button_start import build_start_button
-from components.validation_service import build_page_section
+from components import build_action_group, build_link_button, build_page_section
 
 
 def build_home_masthead(*, local_mode: bool = False):
@@ -39,8 +39,11 @@ def build_home_masthead(*, local_mode: bool = False):
     )
 
 
-def build_home_content(*, local_mode: bool = False, show_audit_logs: bool = False):
+def build_home_content(*, local_mode: bool = False, show_audit_logs: bool | None = None):
     """Provide entry points for validation and the design previews."""
+    if show_audit_logs is None:
+        show_audit_logs = local_mode
+
     return html.Div(
         [
             html.Hr(
@@ -53,24 +56,19 @@ def build_home_content(*, local_mode: bool = False, show_audit_logs: bool = Fals
                         "Validate a workbook against a configured submission, or manage submissions and company access.",
                         className="govuk-body",
                     ),
-                    html.Ul(
+                    build_action_group(
                         [
-                            html.Li(
-                                dcc.Link(
-                                    "Start validation",
-                                    href="/public-flow/new-submission",
-                                    className="govuk-link",
-                                )
+                            build_link_button(
+                                "Start validation",
+                                href="/public-flow/new-submission",
+                                variant="primary",
                             ),
-                            html.Li(
-                                dcc.Link(
-                                    "Manage validation",
-                                    href="/admin/submissions",
-                                    className="govuk-link",
-                                )
+                            build_link_button(
+                                "Manage validation",
+                                href="/admin/submissions",
+                                variant="secondary",
                             ),
-                        ],
-                        className="govuk-list",
+                        ]
                     ),
                 ],
             ),
@@ -82,20 +80,22 @@ def build_home_content(*, local_mode: bool = False, show_audit_logs: bool = Fals
                         "Review reusable GOV.UK components and their interactions.",
                         className="govuk-body",
                     ),
-                    dcc.Link(
-                        "Open component preview",
-                        href="/component-preview",
-                        className="govuk-link",
+                    build_action_group(
+                        [build_link_button(
+                            "Open component preview",
+                            href="/component-preview",
+                        )]
                     ),
                     html.H3("Flow", className="govuk-heading-m"),
                     html.P(
                         "Browse the Validation Service screens from start to finish.",
                         className="govuk-body",
                     ),
-                    dcc.Link(
-                        "Open flow preview",
-                        href="/flow-preview",
-                        className="govuk-link",
+                    build_action_group(
+                        [build_link_button(
+                            "Open flow preview",
+                            href="/flow-preview",
+                        )]
                     ),
                     *(
                         [
@@ -104,10 +104,11 @@ def build_home_content(*, local_mode: bool = False, show_audit_logs: bool = Fals
                                 "Review recent user activity and validation diagnostics.",
                                 className="govuk-body",
                             ),
-                            dcc.Link(
-                                "View activity logs",
-                                href="/developer/logs",
-                                className="govuk-link",
+                            build_action_group(
+                                [build_link_button(
+                                    "View activity logs",
+                                    href="/developer/logs",
+                                )]
                             ),
                         ]
                         if show_audit_logs

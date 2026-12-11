@@ -14,6 +14,7 @@ from components import (
     build_download_button,
     build_error_summary,
     build_file_upload,
+    build_link_button,
     build_notification_banner,
     build_page_heading,
     build_primary_button,
@@ -229,10 +230,30 @@ def edit_submission_page(submission: SubmissionConfig, feedback: str = "", error
         build_checkbox_group("Validation checks", "admin-edit-checks", CHECK_OPTIONS, value=list(submission.selected_checks)),
         html.H2("Companies", className="govuk-heading-m"),
         build_data_table(["Company", "Email or domain", "Template", "Last login", "Modified", "Action"], company_rows, caption="Companies for this submission"),
-        dcc.Link("Add another company", href=f"/admin/submissions/{submission.submission_id}/companies/add", className="govuk-link"),
+        _actions(
+            build_link_button(
+                "Add another company",
+                href=f"/admin/submissions/{submission.submission_id}/companies/add",
+                element_id="admin-add-another-company",
+            )
+        ),
         dcc.Store(id="admin-submission-version", data=submission.version),
-        _actions(build_primary_button("Save changes", element_id="admin-update-submission"), dcc.Link("Test submission", href=f"/admin/submissions/{submission.submission_id}/test", className="govuk-link")),
-        html.P(build_destructive_link("Remove this submission", href=f"/admin/submissions/{submission.submission_id}/remove"), className="govuk-body"),
+        html.P("Run validation using one of the configured companies.", className="govuk-body"),
+        _actions(
+            build_primary_button("Save changes", element_id="admin-update-submission"),
+            build_link_button(
+                "Test submission",
+                href=f"/admin/submissions/{submission.submission_id}/test",
+                element_id="admin-test-submission",
+            ),
+        ),
+        html.P(
+            build_destructive_link(
+                "Remove this submission",
+                href=f"/admin/submissions/{submission.submission_id}/remove",
+            ),
+            className="govuk-body",
+        ),
     ])
     return html.Div(children)
 

@@ -106,13 +106,18 @@ def upload_diagnostics(contents: str | None, filename: str | None) -> tuple[str,
 
 
 def register_audit_routes(server) -> None:
-    """Accept bounded browser events and provide admin-only activity exports."""
+    """Accept bounded browser events and provide local or admin activity exports."""
     blueprint = Blueprint("audit_log", __name__)
 
     @blueprint.get("/developer/logs/export")
     def export_logs():
         principal = current_principal()
-        if principal is None or principal.role != "admin":
+        actor_role = (
+            "admin"
+            if current_app.config.get("APP_ENV") == "local"
+            else principal.role if principal else None
+        )
+        if actor_role != "admin":
             abort(403)
         range_key = request.args.get("range", DEFAULT_TIME_RANGE)
         if range_key not in TIME_RANGE_PRESETS:
@@ -148,7 +153,7 @@ def register_audit_routes(server) -> None:
                     with parquet.ParquetWriter(sink, schema, compression="zstd") as writer:
                         batch = []
                         for event in current_app.extensions["audit_log_api"].iter_events(
-                            actor_role=principal.role,
+                            actor_role=actor_role,
                             range_key=range_key,
                             batch_size=500,
                         ):

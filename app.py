@@ -554,7 +554,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
 
     if pathname and pathname.rstrip("/") == "/developer/logs":
         principal = current_principal()
-        if principal is None:
+        if APP_ENV != "local" and principal is None:
             return (
                 "govuk-service-navigation",
                 build_service_navigation([], class_name="govuk-service-navigation"),
@@ -568,7 +568,8 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 ),
                 {},
             )
-        if principal.role != "admin":
+        actor_role = "admin" if APP_ENV == "local" else principal.role
+        if actor_role != "admin":
             content = html.Div([
                 html.H1("You cannot view activity logs", className="govuk-heading-xl"),
                 html.P("You need an administrator account to use this part of the service.", className="govuk-body"),
@@ -582,7 +583,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 requested_page = 1
             requested_range = (query.get("range") or ["7d"])[0]
             log_page = audit_log_application.list_events(
-                actor_role=principal.role,
+                actor_role=actor_role,
                 page=requested_page,
                 range_key=requested_range,
             )

@@ -823,6 +823,25 @@ def build_warning_button(label: str, *, element_id: str | None = None, type: str
     )
 
 
+def build_link_button(
+    label: str,
+    href: str,
+    *,
+    variant: str = "secondary",
+    element_id: str | None = None,
+):
+    """Render an internal navigation link with the GOV.UK button treatment."""
+    variants = {
+        "primary": "govuk-button",
+        "secondary": "govuk-button govuk-button--secondary",
+        "warning": "govuk-button govuk-button--warning",
+    }
+    if variant not in variants:
+        raise ValueError("variant must be primary, secondary or warning")
+    props = {"id": element_id} if element_id else {}
+    return dcc.Link(label, href=href, className=variants[variant], **props)
+
+
 def build_back_link(
     label: str = "Back",
     href: str = "#",

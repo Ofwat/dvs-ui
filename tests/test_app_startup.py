@@ -92,6 +92,32 @@ class AppStartupTests(unittest.TestCase):
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)
 
+    def test_local_home_and_activity_logs_do_not_require_sign_in(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            original_environment = module.APP_ENV
+            module.APP_ENV = "local"
+            with module.app.server.test_request_context("/"):
+                home = module.render_page("/", None, None)
+            with module.app.server.test_request_context("/developer/logs"):
+                logs = module.render_page("/developer/logs", None, None)
+
+            self.assertIn("View activity logs", str(home[4]))
+            self.assertIn("Activity logs", str(logs[4]))
+            self.assertNotIn("Sign in", str(logs[4]))
+
+            module.APP_ENV = "production"
+            with module.app.server.test_request_context("/developer/logs"):
+                hosted_logs = module.render_page("/developer/logs", None, None)
+            self.assertIn("Sign in", str(hosted_logs[4]))
+            module.APP_ENV = original_environment
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
     def test_basic_validation_uses_the_shared_service_footer(self):
         refactor_dir = Path(__file__).resolve().parents[1]
         sys.path.insert(0, str(refactor_dir))

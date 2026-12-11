@@ -204,6 +204,21 @@ class AuditLogTests(unittest.TestCase):
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         response.close()
 
+    def test_local_parquet_export_does_not_require_sign_in(self):
+        app = Flask(__name__)
+        app.secret_key = "test-only"
+        app.config["APP_ENV"] = "local"
+        app.extensions["audit_log_api"] = self.audit
+        register_audit_routes(app)
+        self.audit.record(AuditEvent(event_type="page_view", target_id="local-event"))
+
+        response = app.test_client().get("/developer/logs/export?range=24h")
+        table = parquet.read_table(io.BytesIO(response.data))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(table.column("target_id").to_pylist(), ["local-event"])
+        response.close()
+
     def test_logs_page_uses_shared_pagination_and_does_not_expose_workbook_contents(self):
         self.audit.record(AuditEvent(event_type="validation_completed", filename="final.xlsx", file_sha256="a" * 64))
         page = build_audit_logs_page(self.audit.list_events(actor_role="admin"))
