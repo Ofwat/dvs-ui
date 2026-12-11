@@ -140,11 +140,11 @@ Keep temporary upload data and job state on the server or in an appropriate dura
 
 ## First implementation slice
 
-The first interactive slice is deliberately a demo adapter. It provides one sample open submission (`aaaa-bbbb-cccc-1234`) and a downloadable example workbook. Its validator verifies that the uploaded file is an intact XLSX package; it does **not** run configured submission validation rules. The success screen states this explicitly. The repository and validator are injected ports so they can be replaced without changing the state machine or page components.
+The interactive managed flow uses configured submissions, company email matching, uploaded templates and the validation application API. Administrators can start the same managed journey from a configured submission by selecting a company. There is no seeded demo submission in the application; a submission ID must exist in administrator configuration. Repository and validation ports keep the state machine independent of storage and validation adapters.
 
-The flow context is stored in browser session storage for this local demo. Before production use, move authoritative state and uploaded-file references to server-side storage, replace the sample repository and demo validator with configured service adapters, and add durable validation job handling.
+The flow context is stored in browser session storage and carries only navigation state and an opaque validation job ID. Uploaded workbook contents are passed to the validation API and are not stored in the browser session.
 
-The current demo validator processes uploaded bytes in memory. The legacy offline checker now accepts workbook bytes and parses them through in-memory streams; the command-line interface can still pass local paths. Apply the same per-flow ownership and retention controls when replacing either adapter with the production validator.
+Unit tests use explicit sample repositories and an in-memory template fixture. The application composition does not connect those test fixtures to managed submissions.
 
 ## Decisions still needed before implementation
 

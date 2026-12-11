@@ -352,6 +352,7 @@ class PublicFlowTests(unittest.TestCase):
             {"state": "submission_found", "submission": []},
             {"state": "submission_found", "submission": {"unexpected": "field"}},
             {"state": "validating", "validation_job_id": 123},
+            {"state": "validating", "admin_test": "false"},
             {"state": "submission_found", "submission": {**base_submission, "selected_checks": ["x"] * 33}},
             {"state": "submission_found", "submission": {**base_submission, "selected_checks": ["x" * 101]}},
         )

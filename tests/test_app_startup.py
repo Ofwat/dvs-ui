@@ -130,7 +130,7 @@ class AppStartupTests(unittest.TestCase):
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)
 
-    def test_forged_configured_company_context_is_denied_without_matching_email(self):
+    def test_direct_admin_test_url_hides_client_forged_company_details_from_users(self):
         refactor_dir = Path(__file__).resolve().parents[1]
         sys.path.insert(0, str(refactor_dir))
         try:
@@ -147,6 +147,7 @@ class AppStartupTests(unittest.TestCase):
                     template_filename="private-template.xlsx",
                     company_id="configured-company",
                 ),
+                admin_test=False,
             )
             with module.app.server.test_request_context("/public-flow/submission-found"):
                 session["identity_principal"] = Principal(
@@ -159,7 +160,7 @@ class AppStartupTests(unittest.TestCase):
                 ).to_session()
                 result = module.render_page("/public-flow/submission-found", None, context.to_dict())
             rendered = str(result[4])
-            self.assertIn("You cannot access this submission", rendered)
+            self.assertIn("You cannot access this test submission", rendered)
             self.assertNotIn("PRIVATE COMPANY", rendered)
             self.assertNotIn("private-template.xlsx", rendered)
         finally:

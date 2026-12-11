@@ -1,4 +1,5 @@
 import unittest
+import base64
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,11 +16,13 @@ from admin_flow.public_adapter import ConfiguredSubmissionRepository, Configured
 from admin_flow.dash_adapter import _decode_upload, _expected_version, register_admin_callbacks
 from admin_flow.sqlite_repository import SQLiteAdminConfigurationRepository
 from admin_flow.state_machine import AdminEvent, AdminState, transition
-from admin_flow.views import details_page, edit_submission_page, render_admin_page, submission_list_page
+from admin_flow.views import details_page, edit_submission_page
 from public_flow.application import ManagedPublicFlow, SampleSubmissionRepository, SampleTemplateRepository
-from public_flow.authorization import can_access_context
+from public_flow.authorization import can_access_context, context_requires_admin
 from public_flow.dash_adapter import register_public_flow_callbacks
 from public_flow.state_machine import FlowContext, FlowState, Submission
+from application.basic_validation import BasicValidationApplication
+from application.basic_validation_models import BasicValidationJobError, BasicValidationPoll
 from services.identity.models import Principal
 
 
@@ -91,7 +94,7 @@ class AdminManagementTests(unittest.TestCase):
         filename, contents = self.application.get_template(ADMIN, stored.submission_id, stored.companies[0].company_id)
         self.assertEqual((filename, contents), ("anglian.xlsx", self.template_a))
 
-    def test_configured_company_lookup_selects_the_requested_template(self):
+    def test_admin_test_lookup_selects_the_requested_company_template(self):
         submissions = ConfiguredSubmissionRepository(self.repository, SampleSubmissionRepository())
         templates = ConfiguredTemplateRepository(self.repository, SampleTemplateRepository())
         company = self.submission.companies[1]
@@ -99,6 +102,13 @@ class AdminManagementTests(unittest.TestCase):
         self.assertEqual(selected.company_name, "Thames Water")
         self.assertEqual(selected.company_id, company.company_id)
         self.assertEqual(templates.get("user:test", company.template_filename, company.company_id, self.submission.submission_id), self.template_b)
+
+    def test_managed_flow_has_no_demo_submission_or_template_fallback(self):
+        submissions = ConfiguredSubmissionRepository(self.repository)
+        templates = ConfiguredTemplateRepository(self.repository)
+        self.assertIsNone(submissions.find("user:test", "aaaa-bbbb-cccc-1234"))
+        with self.assertRaises(FileNotFoundError):
+            templates.get("user:test", "AFW_QD_template.xlsx")
 
     def test_public_lookup_resolves_configured_submission_by_submitter_email(self):
         submissions = ConfiguredSubmissionRepository(self.repository, SampleSubmissionRepository())
@@ -236,7 +246,70 @@ class AdminManagementTests(unittest.TestCase):
         self.assertEqual(refreshed.submission.status, "open")
         self.assertEqual(reopened.version, closed.version + 1)
 
-    def test_configured_company_context_always_requires_verified_company_access(self):
+    def test_public_flow_api_starts_admin_test_for_selected_company(self):
+        submissions = ConfiguredSubmissionRepository(self.repository, SampleSubmissionRepository())
+        templates = ConfiguredTemplateRepository(self.repository, SampleTemplateRepository())
+        public_flow = ManagedPublicFlow(submissions, templates, validation=object())
+        company = self.submission.companies[1]
+        context = public_flow.start_admin_test("admin:admin-object", self.submission.submission_id, company.company_id)
+        self.assertEqual(context.state, FlowState.SUBMISSION_FOUND)
+        self.assertTrue(context.admin_test)
+        self.assertEqual(context.submission.company_id, company.company_id)
+        self.assertEqual(context.submission.company_name, "Thames Water")
+
+    def test_public_flow_api_rejects_unconfigured_admin_test_company(self):
+        submissions = ConfiguredSubmissionRepository(self.repository, SampleSubmissionRepository())
+        public_flow = ManagedPublicFlow(submissions, SampleTemplateRepository(), validation=object())
+        with self.assertRaises(LookupError):
+            public_flow.start_admin_test("admin:admin-object", self.submission.submission_id, "unconfigured-company")
+
+    def test_two_admins_testing_different_companies_get_separate_owners_and_templates(self):
+        class Jobs:
+            def __init__(self):
+                self.submissions = []
+
+            def validate_request(self, request):
+                return None
+
+            def submit(self, owner_id, request):
+                job_id = f"job-{len(self.submissions) + 1}"
+                self.submissions.append((owner_id, request, job_id))
+                return job_id
+
+            def poll(self, owner_id, job_id):
+                item = next((item for item in self.submissions if item[2] == job_id), None)
+                if item is None or item[0] != owner_id:
+                    return BasicValidationPoll(complete=True, error=BasicValidationJobError("service_error", "Not found."))
+                return BasicValidationPoll(complete=False)
+
+            def cancel(self, owner_id, job_id):
+                return any(item[0] == owner_id and item[2] == job_id for item in self.submissions)
+
+        jobs = Jobs()
+        public_flow = ManagedPublicFlow(
+            ConfiguredSubmissionRepository(self.repository, SampleSubmissionRepository()),
+            ConfiguredTemplateRepository(self.repository, SampleTemplateRepository()),
+            BasicValidationApplication(jobs),
+        )
+        candidate = "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64," + base64.b64encode(self.template_a).decode("ascii")
+        owners = ("user:tenant:user-a", "user:tenant:user-b")
+        company_ids = (self.submission.companies[0].company_id, self.submission.companies[1].company_id)
+        contexts = []
+        for owner_id, company_id in zip(owners, company_ids):
+            context = public_flow.start_admin_test(owner_id, self.submission.submission_id, company_id)
+            context = public_flow.continue_to_upload(context)
+            contexts.append(public_flow.submit_workbook(context, owner_id, "candidate.xlsx", candidate))
+
+        self.assertEqual([item[0] for item in jobs.submissions], list(owners))
+        self.assertNotEqual(contexts[0].validation_job_id, contexts[1].validation_job_id)
+        for (_, request, _), company in zip(jobs.submissions, self.submission.companies):
+            expected_template = base64.b64encode(
+                self.repository.get_template(self.submission.submission_id, company.company_id)[1]
+            ).decode("ascii")
+            self.assertTrue(request.template_contents.endswith(expected_template))
+        self.assertIsNone(public_flow.get_validation_result(owners[1], contexts[0].validation_job_id))
+
+    def test_forged_admin_test_flag_or_company_id_requires_admin(self):
         context = FlowContext(
             state=FlowState.SUBMISSION_FOUND,
             submission_id=self.submission.submission_id,
@@ -248,21 +321,22 @@ class AdminManagementTests(unittest.TestCase):
                 self.submission.companies[0].template_filename,
                 company_id=self.submission.companies[0].company_id,
             ),
+            admin_test=False,
         )
+        self.assertFalse(context_requires_admin(context))
         self.assertFalse(can_access_context(context, USER))
         self.assertFalse(can_access_context(context, USER, lambda *_: False))
         self.assertTrue(can_access_context(context, USER, lambda *_: True))
-        self.assertFalse(can_access_context(context, ADMIN, lambda *_: False))
-        self.assertTrue(can_access_context(context, ADMIN, lambda *_: True))
+        self.assertTrue(can_access_context(context, ADMIN))
 
-    def test_admin_test_submission_entry_points_and_route_are_removed(self):
-        listing = str(submission_list_page((self.submission,)))
-        detail = str(edit_submission_page(self.submission))
-        self.assertNotIn("Test submission", listing)
-        self.assertNotIn("Test submission", detail)
-        missing = str(render_admin_page(self.application, ADMIN, f"/admin/submissions/{self.submission.submission_id}/test"))
-        self.assertIn("Page not found", missing)
-        self.assertNotIn("Continue to test submission", missing)
+        admin_test = FlowContext(
+            state=FlowState.SUBMISSION_FOUND,
+            submission_id=self.submission.submission_id,
+            submission=context.submission,
+            admin_test=True,
+        )
+        self.assertTrue(context_requires_admin(admin_test))
+        self.assertFalse(can_access_context(admin_test, USER, lambda *_: True))
 
     def test_submission_and_company_edits_are_versioned_and_removal_keeps_one_company(self):
         company = self.submission.companies[0]
@@ -380,7 +454,7 @@ class AdminManagementTests(unittest.TestCase):
         server.secret_key = "test-only-secret"
         dash_app = Dash(__name__, server=server)
         dash_app.layout = html.Div()
-        register_admin_callbacks(dash_app, self.application)
+        register_admin_callbacks(dash_app, self.application, public_flow)
         register_public_flow_callbacks(dash_app, public_flow, lambda: "user:tenant:user")
         client = server.test_client()
         rules_path = f"/admin/submissions/{self.submission.submission_id}/rules/download"
@@ -405,9 +479,7 @@ class AdminManagementTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Cache-Control"], "private, no-store")
         self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
-        self.assertEqual(client.get(template_path).status_code, 404)
-        admin_template_path = f"/admin/submissions/{self.submission.submission_id}/companies/{company.company_id}/template/download"
-        template_response = client.get(admin_template_path)
+        template_response = client.get(template_path)
         self.assertEqual(template_response.status_code, 200)
         self.assertEqual(template_response.headers["Cache-Control"], "private, no-store")
 

@@ -6,7 +6,7 @@ from .application import email_matches_pattern
 
 
 class ConfiguredTemplateRepository:
-    def __init__(self, admin_repository, demo_repository: SampleTemplateRepository):
+    def __init__(self, admin_repository, demo_repository: SampleTemplateRepository | None = None):
         self._admin = admin_repository
         self._demo = demo_repository
 
@@ -16,11 +16,13 @@ class ConfiguredTemplateRepository:
             if configured_name != template_filename:
                 raise FileNotFoundError("The configured workbook template could not be found.")
             return contents
+        if self._demo is None:
+            raise FileNotFoundError("The configured workbook template could not be found.")
         return self._demo.get(owner_id, template_filename)
 
 
 class ConfiguredSubmissionRepository:
-    def __init__(self, admin_repository, demo_repository: SampleSubmissionRepository):
+    def __init__(self, admin_repository, demo_repository: SampleSubmissionRepository | None = None):
         self._admin = admin_repository
         self._demo = demo_repository
 
@@ -51,4 +53,4 @@ class ConfiguredSubmissionRepository:
                 company.company_id,
                 config.selected_checks,
             )
-        return self._demo.find(owner_id, submission_id)
+        return self._demo.find(owner_id, submission_id) if self._demo is not None else None

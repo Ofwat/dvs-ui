@@ -7,11 +7,13 @@ import json
 from io import BytesIO
 from urllib.parse import urlencode
 
-from dash import Input, Output, State
+from dash import Input, Output, State, no_update
 from dash.exceptions import PreventUpdate
-from flask import abort, send_file
+from flask import abort, current_app, send_file
 
 from services.identity.web import current_principal
+from public_flow.application import ManagedPublicFlow
+
 from .application import AdminManagementApplication
 from .models import AdminFlowError, AdminValidationError
 from .state_machine import AdminEvent, AdminState, transition
@@ -72,6 +74,8 @@ def _state_for_route(path: str | None) -> AdminState:
             return state
     if len(parts) == 5 and parts[3:] == ["companies", "add"]:
         return AdminState.ADD_EXISTING_COMPANY
+    if len(parts) == 4 and parts[3] == "test":
+        return AdminState.TEST_SUBMISSION
     if len(parts) == 6 and parts[3] == "companies" and parts[5] == "remove":
         return AdminState.CONFIRM_REMOVE_COMPANY
     if len(parts) == 5 and parts[3] == "companies":
@@ -87,7 +91,7 @@ def _require_transition(path: str | None, event: AdminEvent) -> AdminState:
     return state
 
 
-def register_admin_callbacks(app, administration: AdminManagementApplication):
+def register_admin_callbacks(app, administration: AdminManagementApplication, public_flow: ManagedPublicFlow):
     @app.server.get("/admin/submissions/<submission_id>/rules/download")
     def download_admin_rules(submission_id: str):
         principal = current_principal()
@@ -347,3 +351,29 @@ def register_admin_callbacks(app, administration: AdminManagementApplication):
         except AdminFlowError as exc:
             return _failure_path(_route_part(path), "configuration", str(exc))
         return f"/admin/submissions/{submission_id}?admin_notice=Company+removed"
+
+    @app.callback(
+        Output("url", "pathname", allow_duplicate=True),
+        Output("public-flow-context", "data", allow_duplicate=True),
+        Input("admin-start-test-submission", "n_clicks", allow_optional=True),
+        State("url", "pathname"), State("admin-test-company-store", "data", allow_optional=True),
+        prevent_initial_call=True,
+    )
+    def start_admin_test(clicks, path, company_id):
+        if not clicks:
+            raise PreventUpdate
+        _require_transition("/admin/submissions", AdminEvent.TEST)
+        parts = _route_part(path).split("/")
+        submission_id = parts[3] if len(parts) > 3 else ""
+        try:
+            config = administration.get_submission(current_principal(), submission_id)
+            if not any(item.company_id == company_id for item in config.companies):
+                raise LookupError("Company not found")
+            context = public_flow.start_admin_test(current_principal().subject, submission_id, company_id)
+        except (AdminFlowError, StopIteration) as exc:
+            current_app.logger.exception("Admin test submission could not resolve the selected company")
+            return _failure_path(_route_part(path), "company", "Choose a company configured for this submission."), no_update
+        except LookupError:
+            current_app.logger.warning("Admin test submission selected an unknown company id")
+            return _failure_path(_route_part(path), "company", "Choose a company configured for this submission."), no_update
+        return "/public-flow/submission-found", context.to_dict()

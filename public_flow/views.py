@@ -338,7 +338,7 @@ def build_public_flow_page(
         *([back_link] if back_link else []),
         build_page_heading(
             "Enter your submission ID",
-            hint="Enter the ID from your submission invitation. For local testing, use aaaa-bbbb-cccc-1234.",
+            hint="Enter the ID from your submission invitation. If you do not have it, contact the person who asked you to submit this workbook.",
         ),
     ]
     if error:

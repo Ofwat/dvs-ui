@@ -15,6 +15,7 @@ class AdminState(str, Enum):
     EDIT_SUBMISSION = "edit_submission"
     EDIT_COMPANY = "edit_company"
     CONFIRM_REMOVE_COMPANY = "confirm_remove_company"
+    TEST_SUBMISSION = "test_submission"
 
 
 class AdminEvent(str, Enum):
@@ -33,6 +34,7 @@ class AdminEvent(str, Enum):
     EDIT_COMPANY = "edit_company"
     REMOVE_COMPANY = "remove_company"
     CANCEL_REMOVE = "cancel_remove"
+    TEST = "test"
     BACK = "back"
 
 
@@ -64,6 +66,7 @@ _TRANSITIONS = {
     (AdminState.EDIT_COMPANY, AdminEvent.REMOVE_COMPANY): AdminState.CONFIRM_REMOVE_COMPANY,
     (AdminState.CONFIRM_REMOVE_COMPANY, AdminEvent.CANCEL_REMOVE): AdminState.EDIT_COMPANY,
     (AdminState.CONFIRM_REMOVE_COMPANY, AdminEvent.CONFIRM_REMOVAL): AdminState.EDIT_SUBMISSION,
+    (AdminState.SUBMISSION_LIST, AdminEvent.TEST): AdminState.TEST_SUBMISSION,
 }
 
 

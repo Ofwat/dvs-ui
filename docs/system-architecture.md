@@ -141,7 +141,7 @@ The browser may hold temporary form values needed for usability, but it must not
 
 Administration is a separate use case and state machine. It shares the domain models and repositories with the public flow, but has stricter role checks and an audit trail. The local implementation supports creation and management of submissions and companies, rules/template upload and download, status changes, and company removal. The proposed admin states, transition guards, outcomes and API handovers are defined in [admin-flow-state-machine.md](admin-flow-state-machine.md). Local SQLite is the current configuration adapter; replace it with Azure SQL and private Blob Storage before deployment.
 
-For public submission lookup, the verified email from the authenticated identity is matched against each configured company's exact address or email/domain pattern. The service grants access only when exactly one company matches the submission ID; a missing or ambiguous match is reported as an invalid ID. The Graph organisation name remains display metadata and is not an authorization key.
+For public submission lookup, the verified email from the authenticated identity is matched against each configured company's exact address or email/domain pattern. The service grants access only when exactly one company matches the submission ID; a missing or ambiguous match is reported as an invalid ID. The Graph organisation name remains display metadata and is not an authorization key. Administrators use the separate admin test route to select a company explicitly.
 
 Each configuration change should create an immutable configuration version or audit event. Validation jobs should record the exact template and rules version used, so a later admin edit cannot silently change the meaning of a completed result. Only authorized administrators can download configuration artifacts or change them.
 
@@ -237,4 +237,4 @@ Treat this as a target boundary map. Move code only when the corresponding adapt
 1. Benchmark the Azure SQL General Purpose serverless sizing and maximum of two active validation jobs against Azure cost and memory use before production rollout; tune these limits from representative 100 MB workbook tests.
 2. Use the already selected DataPrepKit commit pin in the validation adapter and deployment requirements.
 
-Until the production adapters are implemented and the isolation, cleanup, identity and deployment checks pass, keep the demo adapter clearly labelled and do not describe the application as production-ready or multi-user secure.
+Keep local SQLite and local worker adapters restricted to development. Before production use, complete and verify the hosted configuration repository, isolation, cleanup, identity and deployment checks; do not describe the application as production-ready or multi-user secure until those checks pass.
