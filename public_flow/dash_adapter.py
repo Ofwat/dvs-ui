@@ -16,6 +16,7 @@ from .navigation import is_back_navigation, path_for_context
 from .state_machine import FlowContext, FlowState, TransitionEvent, transition
 from .views import PUBLIC_FLOW_ENTRY_PATH, PUBLIC_FLOW_NEW_SUBMISSION_PATH, PUBLIC_FLOW_PATH, PUBLIC_FLOW_START_PATH
 from services.identity.web import authenticated_action, current_principal
+from web.audit_log import record_request_event, upload_diagnostics
 
 
 def build_public_results_download(result: BasicValidationResult):
@@ -154,10 +155,16 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
     def check_public_workbook(n_clicks, contents, filename, upload_error, raw_context):
         if not n_clicks:
             raise PreventUpdate
+        file_name, file_size, file_hash = upload_diagnostics(contents, filename)
         if upload_error:
             # The shared GOV.UK file-upload behaviour already shows this error and
             # updates the summary. Keep the current upload mounted so that its
             # file selection and client-managed field error remain intact.
+            record_request_event(
+                "validation_rejected", target_id="check-public-workbook", target_type="button",
+                filename=file_name, file_size_bytes=file_size, file_sha256=file_hash,
+                status="file_type_error",
+            )
             return no_update, no_update, no_update, no_update
         context = FlowContext.from_dict(raw_context)
         context = require_flow_access(context)
@@ -169,6 +176,31 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
             filename,
             contents,
         )
+        if context.state is FlowState.VALIDATING:
+            job_id = context.validation_job_id
+            record_request_event(
+                "validation_started", target_id="public-workbook-upload", target_type="file",
+                filename=file_name, file_size_bytes=file_size, file_sha256=file_hash,
+                checks_selected=context.submission.selected_checks if context.submission else (),
+                status="queued", correlation_id=job_id,
+            )
+            record_request_event(
+                "validation_started", target_id="check-public-workbook", target_type="button",
+                checks_selected=context.submission.selected_checks if context.submission else (),
+                status="queued", correlation_id=job_id,
+            )
+        elif context.state is FlowState.SERVICE_ERROR:
+            record_request_event(
+                "validation_service_error", target_id="check-public-workbook", target_type="button",
+                filename=file_name, file_size_bytes=file_size, file_sha256=file_hash,
+                status="service_error", correlation_id=context.validation_job_id,
+            )
+        else:
+            record_request_event(
+                "validation_rejected", target_id="check-public-workbook", target_type="button",
+                filename=file_name, file_size_bytes=file_size, file_sha256=file_hash,
+                status=context.state.value, correlation_id=context.validation_job_id,
+            )
         clear_upload = context.state is FlowState.VALIDATING or context.state is FlowState.SERVICE_ERROR
         return (
             path_for_context(context),
@@ -215,6 +247,26 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         updated = flow.poll_validation(context, owner_id_provider())
         if updated == context:
             raise PreventUpdate
+        if context.state is FlowState.VALIDATING and updated.state is not FlowState.VALIDATING:
+            if updated.state in {FlowState.SUCCEEDED, FlowState.NEEDS_CHANGES}:
+                result = flow.get_validation_result(owner_id_provider(), context.validation_job_id)
+                if result is not None:
+                    counts = {outcome.rule_code: outcome.issue_count for outcome in result.outcomes}
+                    record_request_event(
+                        "validation_completed", target_id="managed-validation", target_type="job",
+                        status=result.status, checks_selected=tuple(counts), error_counts=counts,
+                        correlation_id=context.validation_job_id,
+                    )
+            elif updated.state is FlowState.SERVICE_ERROR:
+                record_request_event(
+                    "validation_service_error", target_id="managed-validation", target_type="job",
+                    status="service_error", correlation_id=context.validation_job_id,
+                )
+            elif updated.state is not FlowState.VALIDATING:
+                record_request_event(
+                    "validation_cancelled", target_id="managed-validation", target_type="job",
+                    status="cancelled", correlation_id=context.validation_job_id,
+                )
         return path_for_context(updated), updated.to_dict()
 
     @app.callback(
@@ -233,6 +285,11 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         updated = flow.cancel_validation(context, owner_id_provider())
         if updated == context:
             raise PreventUpdate
+        if updated.state is not FlowState.VALIDATING:
+            record_request_event(
+                "validation_cancelled", target_id="managed-validation", target_type="job",
+                status="cancelled", correlation_id=context.validation_job_id,
+            )
         return path_for_context(updated), updated.to_dict()
 
     @app.callback(

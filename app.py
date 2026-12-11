@@ -26,6 +26,8 @@ from components.component_preview import (
 from components.validation_service import build_service_footer
 from components.phase import build_phase
 from pages import DEFAULT_PAGE, get_navigation_pages, get_page_by_path
+from pages.audit_logs import build_audit_logs_page
+from pages.home import build_home_content
 from web.basic_validation import register_basic_validation_callbacks
 from application.basic_validation import BasicValidationApplication
 from services.validation_job_composition import build_validation_jobs
@@ -69,6 +71,8 @@ from services.identity import (
 )
 from services.identity.views import build_sign_in_page
 from services.identity.web import safe_local_path
+from services.audit_log_composition import build_audit_log_application
+from web.audit_log import register_audit_routes
 from public_flow.application import ManagedPublicFlow
 from public_flow.authorization import can_access_context
 from public_flow.dash_adapter import register_public_flow_callbacks
@@ -185,6 +189,9 @@ admin_database_path = os.getenv(
     str(Path(__file__).resolve().parent / "instance" / "validation_service.sqlite3"),
 )
 admin_configuration_repository = SQLiteAdminConfigurationRepository(admin_database_path)
+audit_log_application = build_audit_log_application(APP_ENV, admin_database_path)
+app.server.extensions["audit_log_api"] = audit_log_application
+register_audit_routes(app.server)
 admin_management = AdminManagementApplication(
     admin_configuration_repository,
     AdminConfigurationFileValidator(),
@@ -545,6 +552,50 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             {},
         )
 
+    if pathname and pathname.rstrip("/") == "/developer/logs":
+        principal = current_principal()
+        if principal is None:
+            return (
+                "govuk-service-navigation",
+                build_service_navigation([], class_name="govuk-service-navigation"),
+                build_phase(),
+                [],
+                build_sign_in_page(identity_service.sign_in_options(), next_path="/developer/logs"),
+                build_service_footer(
+                    help_href=f"{FLOW_PREVIEW_PATH}/help",
+                    report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                    version=APP_VERSION,
+                ),
+                {},
+            )
+        if principal.role != "admin":
+            content = html.Div([
+                html.H1("You cannot view activity logs", className="govuk-heading-xl"),
+                html.P("You need an administrator account to use this part of the service.", className="govuk-body"),
+                dcc.Link("Return to the home page", href="/", className="govuk-link"),
+            ])
+        else:
+            query = parse_qs((search or "").lstrip("?"))
+            try:
+                requested_page = int((query.get("page") or ["1"])[0])
+            except (TypeError, ValueError):
+                requested_page = 1
+            log_page = audit_log_application.list_events(actor_role=principal.role, page=requested_page)
+            content = build_audit_logs_page(log_page)
+        return (
+            "govuk-service-navigation",
+            build_service_navigation([], class_name="govuk-service-navigation"),
+            build_phase(feedback_href=f"{FLOW_PREVIEW_PATH}/help", feedback_text="get help with the service"),
+            [],
+            content,
+            build_service_footer(
+                help_href=f"{FLOW_PREVIEW_PATH}/help",
+                report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                version=APP_VERSION,
+            ),
+            {},
+        )
+
     normalized_path = pathname.rstrip("/") if pathname else ""
     is_public_flow_route = normalized_path == PUBLIC_FLOW_PATH or normalized_path.startswith(f"{PUBLIC_FLOW_PATH}/")
     is_basic_validation_route = normalized_path == "/basic-validation"
@@ -712,6 +763,8 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
     page = get_page_by_path(pathname, local_mode=APP_ENV == "local")
     navigation_pages = get_navigation_pages() if page.get("nav") else []
     principal = current_principal()
+    if page["path"] == "/" and principal and principal.role == "admin":
+        page["content"] = build_home_content(local_mode=APP_ENV == "local", show_audit_logs=True)
     if principal and principal.role == "admin" and page.get("nav"):
         navigation_pages = [*navigation_pages, {"label": "Manage submissions", "path": "/admin/submissions"}]
     nav_children = build_service_navigation(

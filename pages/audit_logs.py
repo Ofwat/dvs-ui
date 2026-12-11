@@ -1,0 +1,115 @@
+"""Developer section view for the protected activity log."""
+
+from __future__ import annotations
+
+from dash import dcc, html
+
+from application.audit_log import AuditLogPage
+from components.validation_service import build_data_table, build_page_grid, build_page_heading, build_pagination
+
+
+_RULE_LABELS = {
+    "formula_difference": "Formula difference",
+    "sheet_structure": "Structure difference",
+    "formula_error": "Formula error",
+    "unexpected_formula": "Unexpected formula",
+}
+
+
+def _size_label(size: int | None) -> str:
+    if size is None:
+        return ""
+    if size < 1024:
+        return f"{size} bytes"
+    return f"{size / (1024 * 1024):.1f} MB" if size >= 1024 * 1024 else f"{size / 1024:.1f} KB"
+
+
+def _event_details(event) -> str:
+    details = []
+    if event.target_id:
+        details.append(f"Control: {event.target_id}")
+    if event.session_id:
+        details.append(f"Session: {event.session_id[:12]}")
+    if event.user_agent:
+        details.append(f"Browser: {event.user_agent[:120]}")
+    if event.filename:
+        details.append(event.filename)
+        if event.file_size_bytes is not None:
+            details.append(_size_label(event.file_size_bytes))
+    if event.file_sha256:
+        details.append(f"SHA-256 {event.file_sha256}")
+    if event.status:
+        details.append(f"Status: {event.status}")
+    if event.checks_selected:
+        details.append("Checks: " + ", ".join(_RULE_LABELS.get(code, code) for code in event.checks_selected))
+    if event.error_counts:
+        details.extend(
+            f"{_RULE_LABELS.get(code, code)}: {count} errors"
+            for code, count in event.error_counts.items()
+        )
+    if event.correlation_id:
+        details.append(f"Reference: {event.correlation_id}")
+    return "; ".join(details)
+
+
+def _page_window(page: int, page_count: int) -> list[dict]:
+    if page_count <= 7:
+        numbers = list(range(1, page_count + 1))
+    elif page <= 4:
+        numbers = [1, 2, 3, 4, 5, None, page_count]
+    elif page >= page_count - 3:
+        numbers = [1, None, *range(page_count - 4, page_count + 1)]
+    else:
+        numbers = [1, None, page - 1, page, page + 1, None, page_count]
+    return [
+        {"ellipsis": True} if number is None else {
+            "number": number,
+            "href": f"/developer/logs?page={number}",
+            "current": number == page,
+        }
+        for number in numbers
+    ]
+
+
+def build_audit_logs_page(log_page: AuditLogPage):
+    rows = [
+        [
+            event.occurred_at,
+            event.actor_email or "Signed-out user",
+            event.event_type.replace("_", " ").title(),
+            event.page_path,
+            _event_details(event),
+        ]
+        for event in log_page.events
+    ]
+    content = [
+        dcc.Link("Back to home", href="/", className="govuk-back-link"),
+        build_page_heading(
+            "Activity logs",
+            intro="Recent user and service activity, retained for 30 days.",
+            hint="Files are identified by name, size and SHA-256 hash. Workbook contents and field values are not recorded.",
+        ),
+        html.P(
+            f"Showing page {log_page.page} of {log_page.page_count} ({log_page.total:,} events).",
+            className="govuk-body",
+        ),
+    ]
+    if rows:
+        content.append(build_data_table(
+            ["Timestamp (UTC)", "User", "Activity", "Page", "Details"],
+            rows,
+            caption="Validation Service activity log",
+        ))
+        pagination = build_pagination(
+            _page_window(log_page.page, log_page.page_count),
+            previous={"href": f"/developer/logs?page={log_page.page - 1}", "page": log_page.page - 1}
+            if log_page.page > 1 else None,
+            next={"href": f"/developer/logs?page={log_page.page + 1}", "page": log_page.page + 1}
+            if log_page.page < log_page.page_count else None,
+        )
+        if pagination is not None:
+            content.append(pagination)
+    else:
+        content.append(html.P("There are no activity events to show yet.", className="govuk-body"))
+    content.append(dcc.Link("Refresh logs", href=f"/developer/logs?page={log_page.page}", className="govuk-link"))
+    return build_page_grid(content)

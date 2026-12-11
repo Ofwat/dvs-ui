@@ -68,6 +68,9 @@ def _store_principal(principal: Principal) -> None:
     session.clear()
     session.permanent = True
     session["identity_principal"] = principal.to_session()
+    from web.audit_log import record_request_event
+
+    record_request_event("login_succeeded", status=principal.auth_method)
     current_app.logger.info(
         "User signed in",
         extra={"tenant_id": principal.tenant_id, "object_id": principal.object_id},
@@ -83,15 +86,24 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
         flow = session.pop("entra_auth_flow", None)
         next_path = safe_local_path(session.pop("auth_next_path", None), "/")
         if not isinstance(flow, dict):
+            from web.audit_log import record_request_event
+
+            record_request_event("login_failed", status="expired_auth_flow")
             session.clear()
             return redirect("/auth?error=expired")
         try:
             principal = identity.complete_sign_in(flow, request.args.to_dict(flat=True))
         except AuthenticationError:
+            from web.audit_log import record_request_event
+
+            record_request_event("login_failed", status="authentication_error")
             session.clear()
             current_app.logger.info("Microsoft sign-in did not complete successfully")
             return redirect("/auth?error=signin")
         except Exception as exc:
+            from web.audit_log import record_request_event
+
+            record_request_event("login_failed", status=type(exc).__name__)
             session.clear()
             current_app.logger.warning("Microsoft sign-in callback failed (%s)", type(exc).__name__)
             return redirect("/auth?error=signin")
@@ -130,8 +142,14 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
         try:
             result = identity.begin_sign_in()
         except AuthenticationError:
+            from web.audit_log import record_request_event
+
+            record_request_event("login_failed", status="authentication_error")
             return redirect("/auth?error=signin")
         except Exception as exc:
+            from web.audit_log import record_request_event
+
+            record_request_event("login_failed", status=type(exc).__name__)
             current_app.logger.warning("Could not start Microsoft sign-in (%s)", type(exc).__name__)
             return redirect("/auth?error=signin")
 
@@ -155,6 +173,9 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
         try:
             principal = identity.create_local_account()
         except AuthenticationError:
+            from web.audit_log import record_request_event
+
+            record_request_event("login_failed", status="local_account_unavailable")
             return "Not found", 404
         _store_principal(principal)
         return redirect(next_path)
@@ -162,6 +183,9 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
     @blueprint.get("/auth/logout")
     def logout():
         principal = current_principal()
+        from web.audit_log import record_request_event
+
+        record_request_event("signed_out", status=principal.auth_method if principal else "")
         if principal:
             current_app.logger.info(
                 "User signed out",
@@ -174,9 +198,14 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
 
 
 def log_page_view(principal: Principal | None, pathname: str | None) -> None:
-    if principal is None or not pathname:
+    if not pathname:
         return
     safe_path = pathname[:200].split("?", 1)[0]
+    from web.audit_log import record_request_event
+
+    record_request_event("page_view", page_path=safe_path)
+    if principal is None:
+        return
     current_app.logger.info(
         "Page viewed",
         extra={

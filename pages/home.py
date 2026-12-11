@@ -39,7 +39,7 @@ def build_home_masthead(*, local_mode: bool = False):
     )
 
 
-def build_home_content(*, local_mode: bool = False):
+def build_home_content(*, local_mode: bool = False, show_audit_logs: bool = False):
     """Provide entry points for validation and the design previews."""
     return html.Div(
         [
@@ -96,6 +96,22 @@ def build_home_content(*, local_mode: bool = False):
                         "Open flow preview",
                         href="/flow-preview",
                         className="govuk-link",
+                    ),
+                    *(
+                        [
+                            html.H3("Activity logs", className="govuk-heading-m"),
+                            html.P(
+                                "Review recent user activity and validation diagnostics.",
+                                className="govuk-body",
+                            ),
+                            dcc.Link(
+                                "View activity logs",
+                                href="/developer/logs",
+                                className="govuk-link",
+                            ),
+                        ]
+                        if show_audit_logs
+                        else []
                     ),
                 ],
             ),

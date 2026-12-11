@@ -1,0 +1,127 @@
+"""Stable application API for recording and querying service activity."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Mapping, Protocol
+from uuid import uuid4
+
+
+MAX_PAGE_SIZE = 50
+RETENTION_DAYS = 30
+_EVENT_TYPES = {
+    "click", "control_change", "page_view", "login_succeeded", "login_failed",
+    "signed_out", "admin_change", "validation_started", "validation_rejected",
+    "validation_completed", "validation_cancelled", "validation_service_error",
+}
+_RULE_CODES = {"formula_difference", "sheet_structure", "formula_error", "unexpected_formula"}
+
+
+@dataclass(frozen=True)
+class AuditEvent:
+    event_type: str
+    actor_id: str = ""
+    actor_email: str = ""
+    session_id: str = ""
+    page_path: str = ""
+    target_id: str = ""
+    target_type: str = ""
+    filename: str = ""
+    file_size_bytes: int | None = None
+    file_sha256: str = ""
+    status: str = ""
+    checks_selected: tuple[str, ...] = ()
+    error_counts: Mapping[str, int] = field(default_factory=dict)
+    correlation_id: str = ""
+    user_agent: str = ""
+    occurred_at: str = ""
+    event_id: str = ""
+
+
+@dataclass(frozen=True)
+class AuditLogPage:
+    events: tuple[AuditEvent, ...]
+    page: int
+    page_size: int
+    total: int
+
+    @property
+    def page_count(self) -> int:
+        return max(1, (self.total + self.page_size - 1) // self.page_size)
+
+
+class AuditLogRepository(Protocol):
+    def append(self, event: AuditEvent) -> None: ...
+    def list_page(self, page: int, page_size: int) -> AuditLogPage: ...
+
+
+@dataclass(frozen=True)
+class AuditLogApplication:
+    """Record allowlisted activity and expose a paginated admin-only query."""
+
+    repository: AuditLogRepository
+
+    def record(self, event: AuditEvent) -> AuditEvent:
+        normalized = _normalize_event(event)
+        self.repository.append(normalized)
+        return normalized
+
+    def list_events(self, *, actor_role: str, page: int = 1, page_size: int = MAX_PAGE_SIZE) -> AuditLogPage:
+        if actor_role != "admin":
+            raise PermissionError("Administrator access is required to view audit logs.")
+        if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+            page = 1
+        if isinstance(page_size, bool) or not isinstance(page_size, int):
+            page_size = MAX_PAGE_SIZE
+        page_size = max(1, min(page_size, MAX_PAGE_SIZE))
+        return self.repository.list_page(page, page_size)
+
+
+def _bounded_text(value: object, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return "".join(character for character in value if ord(character) >= 32 and ord(character) != 127)[:limit]
+
+
+def _normalize_event(event: AuditEvent) -> AuditEvent:
+    if not isinstance(event, AuditEvent) or event.event_type not in _EVENT_TYPES:
+        raise ValueError("Unrecognised audit event.")
+    path = _bounded_text(event.page_path.split("?", 1)[0].split("#", 1)[0], 240)
+    if path and (not path.startswith("/") or path.startswith("//")):
+        path = ""
+    filename = _bounded_text(event.filename.replace("\\", "/").rsplit("/", 1)[-1], 255)
+    file_size = event.file_size_bytes
+    if isinstance(file_size, bool) or not isinstance(file_size, int) or file_size < 0:
+        file_size = None
+    elif file_size > 9_223_372_036_854_775_807:
+        file_size = 9_223_372_036_854_775_807
+    digest = event.file_sha256.casefold() if isinstance(event.file_sha256, str) else ""
+    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        digest = ""
+    counts = {}
+    if isinstance(event.error_counts, Mapping):
+        for key, value in event.error_counts.items():
+            if key in _RULE_CODES and isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                counts[key] = min(value, 2_147_483_647)
+    occurred_at = _bounded_text(event.occurred_at, 40) or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
+    return AuditEvent(
+        event_type=event.event_type,
+        actor_id=_bounded_text(event.actor_id, 256),
+        actor_email=_bounded_text(event.actor_email, 320),
+        session_id=_bounded_text(event.session_id, 64),
+        page_path=path,
+        target_id=_bounded_text(event.target_id, 128),
+        target_type=_bounded_text(event.target_type, 80),
+        filename=filename,
+        file_size_bytes=file_size,
+        file_sha256=digest,
+        status=_bounded_text(event.status, 80),
+        checks_selected=tuple(code for code in event.checks_selected if isinstance(code, str) and code in _RULE_CODES)
+        if isinstance(event.checks_selected, (tuple, list)) else (),
+        error_counts=counts,
+        correlation_id=_bounded_text(event.correlation_id, 128),
+        user_agent=_bounded_text(event.user_agent, 256),
+        occurred_at=occurred_at,
+        event_id=_bounded_text(event.event_id, 36) or str(uuid4()),
+    )

@@ -15,6 +15,7 @@ from components.choices import register_choice_group_sync_callbacks
 from components.validation_service import build_error_summary
 
 from services.identity.web import current_principal
+from web.audit_log import record_request_event, upload_diagnostics
 from public_flow.application import ManagedPublicFlow
 
 from .application import AdminManagementApplication
@@ -35,6 +36,15 @@ def _decode_upload(value: str | None, max_bytes: int = 100 * 1024 * 1024, field:
     if len(contents) > max_bytes:
         raise AdminValidationError({field: f"The uploaded file must be {max_bytes // (1024 * 1024)} MB or smaller."})
     return contents
+
+
+def _record_admin_change(action: str, resource_type: str, resource_id: str, contents=None, filename=None):
+    name, size, digest = upload_diagnostics(contents, filename)
+    record_request_event(
+        "admin_change", target_id=action, target_type=resource_type,
+        filename=name, file_size_bytes=size, file_sha256=digest,
+        status="completed", correlation_id=resource_id,
+    )
 
 
 def _failure_path(path: str, field: str | dict[str, str], message: str | None = None) -> str:
@@ -144,6 +154,7 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             draft = administration.start_draft(current_principal())
         except AdminFlowError as exc:
             return _failure_path("/admin/submissions", "configuration", str(exc))
+        _record_admin_change("draft.started", "draft", draft.draft_id)
         return f"/admin/submissions/new/{draft.draft_id}/details"
 
     @app.callback(
@@ -186,6 +197,7 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
+        _record_admin_change("draft.details_saved", "draft", draft_id)
         return f"/admin/submissions/new/{draft_id}/rules"
 
     @app.callback(
@@ -238,6 +250,7 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
+        _record_admin_change("draft.validation_configured", "draft", draft_id, contents, filename)
         return f"/admin/submissions/new/{draft_id}/companies"
 
     @app.callback(
@@ -260,6 +273,7 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
+        _record_admin_change("draft.company_added", "draft", draft_id, contents, filename)
         return f"/admin/submissions/new/{draft_id}/companies"
 
     @app.callback(
@@ -283,6 +297,7 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
+        _record_admin_change("submission.company_added", "submission", submission_id, contents, filename)
         return f"/admin/submissions/{submission_id}?admin_notice=Company+added"
 
     @app.callback(
@@ -303,6 +318,7 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
+        _record_admin_change("submission.created", "submission", submission.submission_id)
         return f"/admin/submissions/{submission.submission_id}/created"
 
     @app.callback(
@@ -352,6 +368,7 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
+        _record_admin_change("submission.updated", "submission", submission_id, rules_contents, rules_filename)
         return f"{route}?admin_notice=Changes+saved"
 
     @app.callback(
@@ -375,6 +392,7 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
+        _record_admin_change("submission.company_updated", "submission", submission_id, contents, filename)
         return f"/admin/submissions/{submission_id}?admin_notice=Company+updated"
 
     @app.callback(
@@ -395,6 +413,7 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             return _failure_path(_route_part(path), exc.errors)
         except AdminFlowError as exc:
             return _failure_path(_route_part(path), "configuration", str(exc))
+        _record_admin_change("submission.company_removed", "submission", submission_id)
         return f"/admin/submissions/{submission_id}?admin_notice=Company+removed"
 
     @app.callback(
@@ -414,6 +433,7 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
             administration.remove_submission(current_principal(), submission_id, _expected_version(version))
         except AdminFlowError as exc:
             return _failure_path(route, "configuration", str(exc))
+        _record_admin_change("submission.removed", "submission", submission_id)
         return "/admin/submissions?admin_notice=Submission+removed"
 
     @app.callback(
@@ -440,4 +460,5 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         except LookupError:
             current_app.logger.warning("Admin test submission selected an unknown company id")
             return _failure_path(_route_part(path), "company", "Choose a company configured for this submission."), no_update
+        _record_admin_change("submission.test_started", "submission", submission_id)
         return "/public-flow/submission-found", context.to_dict()

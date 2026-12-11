@@ -180,6 +180,15 @@ The web application and worker exchange a small, versioned message. The job reco
 
 Application/domain errors use stable codes; user-facing text belongs to the web/presentation layer. Logs use typed events such as `LOGIN_SUCCEEDED`, `SIGN_OUT`, `PAGE_VIEW`, `VALIDATION_SERVICE_ERROR`, `VALIDATION_REUPLOAD` and `ADMIN_CHANGE`, with actor ID, timestamp, route/event and correlation ID where applicable. Event data must not contain workbook contents, cell values, secrets or query strings.
 
+The implemented audit boundary is `AuditLogApplication`, with the repository selected by the composition root (SQLite locally, Azure SQL when hosted):
+
+```text
+record(AuditEvent) -> normalized AuditEvent
+list_events(actor_role, page, page_size) -> AuditLogPage  # administrator only
+```
+
+`AuditEvent` is an allowlisted, bounded record containing event type, trusted actor/session identity, route and control identifiers, timestamp, optional filename/size/SHA-256, selected check IDs, per-check error counts, status, user-agent and correlation ID. The browser interaction endpoint accepts only `click` and `control_change`; actor fields and file hashes are ignored if sent by a browser. Upload hashes are calculated server-side in chunks. It does not record input values, workbook bytes, cell values or query strings. The repository removes events older than 30 days and returns at most 50 rows per query. Only the administrator role may list events; the developer log page obtains that role from the trusted signed session.
+
 ## Contract rules
 
 - Define a contract before connecting two modules; update its documentation and tests with any change.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import wraps
+from uuid import uuid4
 from urllib.parse import unquote
 
 from dash import Input, Output, State, ctx, dcc, html, no_update
@@ -29,6 +30,7 @@ from pages.basic_validation import (
     build_basic_validation_summary,
 )
 from services.identity.web import current_principal
+from web.audit_log import record_request_event, upload_diagnostics
 
 
 _POLL_FAILURE_LIMIT = 3
@@ -97,6 +99,23 @@ def _client_poll_failure_count(job: object) -> int:
     if isinstance(failures, bool) or not isinstance(failures, int) or failures < 0:
         return 0
     return min(failures, _POLL_FAILURE_LIMIT)
+
+
+def _record_validation_uploads(event_type, correlation_id, status, candidate, template, checks):
+    for field, diagnostic in (("candidate_upload", candidate), ("template_upload", template)):
+        filename, file_size, file_hash = diagnostic
+        if filename or file_size is not None or file_hash:
+            record_request_event(
+                event_type,
+                target_id=field,
+                target_type="file",
+                filename=filename,
+                file_size_bytes=file_size,
+                file_sha256=file_hash,
+                checks_selected=checks,
+                status=status,
+                correlation_id=correlation_id,
+            )
 
 
 def _poll_failure_state(job: object) -> tuple[dict[str, object], str]:
@@ -228,6 +247,8 @@ def register_basic_validation_callbacks(
     ):
         if not n_clicks:
             raise PreventUpdate
+        candidate_diagnostic = upload_diagnostics(candidate_contents, candidate_filename)
+        template_diagnostic = upload_diagnostics(template_contents, template_filename)
         if candidate_upload_error:
             if not isinstance(candidate_upload_error, dict):
                 candidate_upload_error = None
@@ -248,9 +269,19 @@ def register_basic_validation_callbacks(
             template_filename=template_filename,
             selected_checks=tuple(selected_checks) if isinstance(selected_checks, (list, tuple)) else (),
         )
+        selected_check_ids = request.selected_checks
         try:
             job_id = validation_api.start(owner_scope(), request)
         except BasicValidationInputError as exc:
+            correlation_id = uuid4().hex
+            _record_validation_uploads(
+                "validation_rejected", correlation_id, "input_error",
+                candidate_diagnostic, template_diagnostic, selected_check_ids,
+            )
+            record_request_event(
+                "validation_rejected", target_id="basic-validation-start", target_type="button",
+                status="input_error", checks_selected=selected_check_ids, correlation_id=correlation_id,
+            )
             summary = build_error_summary(
                 "There is a problem",
                 [
@@ -281,6 +312,15 @@ def register_basic_validation_callbacks(
                 no_update, no_update, None,
             )
         except BasicValidationBusyError:
+            correlation_id = uuid4().hex
+            _record_validation_uploads(
+                "validation_rejected", correlation_id, "busy",
+                candidate_diagnostic, template_diagnostic, selected_check_ids,
+            )
+            record_request_event(
+                "validation_rejected", target_id="basic-validation-start", target_type="button",
+                status="busy", checks_selected=selected_check_ids, correlation_id=correlation_id,
+            )
             if active_job and active_job.get("job_id"):
                 return (
                     active_job, False, None, "Checking your workbooks", False,
@@ -302,6 +342,15 @@ def register_basic_validation_callbacks(
                 no_update, no_update, None,
             )
         except Exception as exc:
+            correlation_id = uuid4().hex
+            _record_validation_uploads(
+                "validation_service_error", correlation_id, type(exc).__name__,
+                candidate_diagnostic, template_diagnostic, selected_check_ids,
+            )
+            record_request_event(
+                "validation_service_error", target_id="basic-validation-start", target_type="button",
+                status=type(exc).__name__, checks_selected=selected_check_ids, correlation_id=correlation_id,
+            )
             app.server.logger.warning(
                 "Basic workbook validation could not start (%s)", type(exc).__name__
             )
@@ -315,6 +364,14 @@ def register_basic_validation_callbacks(
                 False, no_update, no_update, no_update, no_update, None, no_update,
                 no_update, no_update, None,
             )
+        _record_validation_uploads(
+            "validation_started", job_id, "queued",
+            candidate_diagnostic, template_diagnostic, selected_check_ids,
+        )
+        record_request_event(
+            "validation_started", target_id="basic-validation-start", target_type="button",
+            status="queued", checks_selected=selected_check_ids, correlation_id=job_id,
+        )
         return (
             {"job_id": job_id}, False, None, "Preparing validation", False,
             build_progress_cancel_action("basic-validation-cancel"),
@@ -385,6 +442,23 @@ def register_basic_validation_callbacks(
                 if poll_result.result is not None
                 else poll_result.error.to_dict()
             )
+            if result.get("status") == "service_error":
+                record_request_event(
+                    "validation_service_error", target_id="basic-validation", target_type="job",
+                    status=result.get("status", "service_error"), correlation_id=job_id,
+                )
+            else:
+                outcome_counts = {
+                    item.get("rule_code", ""): int(item.get("issue_count", 0))
+                    for item in result.get("outcomes", [])
+                    if isinstance(item, dict)
+                }
+                record_request_event(
+                    "validation_completed", target_id="basic-validation", target_type="job",
+                    status=result.get("status", "completed"),
+                    checks_selected=tuple(outcome_counts), error_counts=outcome_counts,
+                    correlation_id=job_id,
+                )
             return (
                 None if result.get("status") == "service_error" else no_update,
                 True, None, "", True, None, result, False,
@@ -485,6 +559,10 @@ def register_basic_validation_callbacks(
                     no_update, no_update, no_update,
                 )
             raise PreventUpdate
+        record_request_event(
+            "validation_cancelled", target_id="basic-validation", target_type="job",
+            status="cancelled", correlation_id=job_id,
+        )
         return (
             None, True, None, "", True, None,
             {"status": "cancelled", "message": "Validation was cancelled. Upload your workbook again to start a new validation."},
