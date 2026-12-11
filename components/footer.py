@@ -75,7 +75,16 @@ def build_footer(service_links: list[FooterLink | tuple[str, str]] | None = None
                                             rel="license",
                                             children="Open Government Licence v3.0"
                                         ),
-                                        ", except where otherwise stated"
+                                        ", except where otherwise stated.",
+                                        html.Br(),
+                                        "Validation Service software is licensed under the ",
+                                        html.A(
+                                            className="govuk-footer__link",
+                                            href="https://www.gnu.org/licenses/gpl-3.0.html",
+                                            rel="license",
+                                            children="GNU General Public License v3.0",
+                                        ),
+                                        ".",
                                     ]
                                 )
                             ]

@@ -1,5 +1,7 @@
 # dvs-ui
 
+Copyright © 2026 Ofwat. The Validation Service software is licensed under the GNU General Public License v3.0 only (`GPL-3.0-only`). See [LICENSE](LICENSE).
+
 ## Examples
 
 - `examples/plotlydash-basic` – lightweight Dash app displaying an Iris scatter plot. See the example README for dependencies and usage notes.

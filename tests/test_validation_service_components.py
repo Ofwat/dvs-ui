@@ -559,6 +559,8 @@ class ValidationServiceComponentTests(unittest.TestCase):
         service_links = license_meta.children[1]
         self.assertEqual(service_links.className, "govuk-footer__inline-list")
         self.assertIn("Open Government Licence v3.0", str(meta.children))
+        self.assertIn("GNU General Public License v3.0", str(meta.children))
+        self.assertIn("https://www.gnu.org/licenses/gpl-3.0.html", str(meta.children))
         self.assertIn("Crown copyright", str(meta.children))
         self.assertEqual(service_links.children[0].children.children, "Help using this service")
         source_link = service_links.children[2].children
