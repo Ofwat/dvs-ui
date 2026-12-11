@@ -367,15 +367,15 @@ def render_desktop_update(_ticks, action_state, state):
         percentage = min(100, round(100 * downloaded / total)) if total else None
         if total:
             download_message = (
-                f"{percentage}% downloaded ({_format_download_size(downloaded)} of "
-                f"{_format_download_size(total)}). You can continue using the dashboard."
+                f"{_format_download_size(downloaded)} of "
+                f"{_format_download_size(total)} downloaded. You can continue using the dashboard."
             )
         else:
             download_message = "The download is starting. You can continue using the dashboard."
         banner = build_update_banner(
             "Downloading update", download_message,
             [build_progress_region(
-                f"Download progress: {percentage}%" if percentage is not None else "Preparing download",
+                "Download progress",
                 value=percentage,
                 element_id="desktop-update-progress",
             )],

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from application.desktop_updates import (
@@ -126,6 +127,41 @@ class GitHubReleaseMetadataTests(unittest.TestCase):
 
 
 class DesktopUpdateComponentTests(unittest.TestCase):
+    def test_download_progress_shows_the_percentage_once(self):
+        class EnabledUpdates:
+            enabled = True
+
+            @staticmethod
+            def start_download():
+                return "job-123"
+
+        with (
+            patch.object(dashboard_app, "ctx", SimpleNamespace(triggered_id="desktop-update-action")),
+            patch.object(dashboard_app, "_desktop_updates", EnabledUpdates()),
+            patch.object(
+                dashboard_app,
+                "_desktop_download_state",
+                return_value={
+                    "status": "downloading",
+                    "job_id": "job-123",
+                    "version": "v2.0.0",
+                    "downloaded": 10 * 1024 * 1024,
+                    "total": 99 * 1024 * 1024,
+                },
+            ),
+        ):
+            banner, state = dashboard_app.render_desktop_update(
+                0,
+                {"action": "download"},
+                {"status": "available", "version": "v2.0.0"},
+            )
+
+        self.assertEqual(state["status"], "downloading")
+        message = banner.children[1].children[0].children
+        progress_label = banner.children[1].children[1].children[0].children[0].children
+        self.assertEqual(message, "10.0 MB of 99.0 MB downloaded. You can continue using the dashboard.")
+        self.assertEqual(progress_label, "Download progress")
+
     def test_download_failure_keeps_version_for_a_retry_and_restart(self):
         class FailedDownload:
             @staticmethod
