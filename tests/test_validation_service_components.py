@@ -226,6 +226,20 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(len(page_two_table.children.children[2].children), 5)
         self.assertIsNotNone(page_two_navigation)
 
+    def test_paginated_table_defaults_to_ten_rows_per_page(self):
+        rows = [["Data", f"A{index}"] for index in range(1, 26)]
+
+        component = build_paginated_data_table(
+            ["Sheet", "Cell"], rows, caption="Findings", component_id="findings"
+        )
+        state = component.children[0].data
+
+        self.assertEqual(state["page_size"], 10)
+        self.assertEqual(len(component.children[1].children.children.children[2].children), 10)
+        final_state, final_table, _ = render_paginated_table_page(state, 3, "findings")
+        self.assertEqual(final_state["page"], 3)
+        self.assertEqual(len(final_table.children.children[2].children), 5)
+
     def test_paginated_table_clamps_page_numbers_to_available_rows(self):
         state = {
             "headers": ["Sheet", "Cell"],

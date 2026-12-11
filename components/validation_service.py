@@ -230,7 +230,7 @@ def build_paginated_data_table(
     *,
     caption: str,
     component_id: str,
-    page_size: int = 20,
+    page_size: int = 10,
     first_column_is_row_header: bool = False,
 ):
     """Build a shared data table that adds GOV.UK pagination above its row limit."""
