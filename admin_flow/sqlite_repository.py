@@ -215,16 +215,25 @@ class SQLiteAdminConfigurationRepository:
             self._connection.execute("DELETE FROM drafts WHERE id=?", (draft_id,))
             return self._submission(submission_id)
 
-    def update_submission(self, actor_id: str, submission_id: str, version: int, *, status: str, checks: tuple[str, ...], rules: tuple[str, bytes] | None = None):
+    def update_submission(self, actor_id: str, submission_id: str, version: int, *, process_name: str, period: str, status: str, checks: tuple[str, ...], rules: tuple[str, bytes] | None = None):
         with self._lock, self._connection:
             if rules:
-                cursor = self._connection.execute("UPDATE submissions SET status=?,selected_checks=?,rules_filename=?,rules_contents=?,version=version+1 WHERE id=? AND version=?", (status, json.dumps(checks), rules[0], sqlite3.Binary(rules[1]), submission_id, version))
+                cursor = self._connection.execute("UPDATE submissions SET process_name=?,period=?,status=?,selected_checks=?,rules_filename=?,rules_contents=?,version=version+1 WHERE id=? AND version=?", (process_name, period, status, json.dumps(checks), rules[0], sqlite3.Binary(rules[1]), submission_id, version))
             else:
-                cursor = self._connection.execute("UPDATE submissions SET status=?,selected_checks=?,version=version+1 WHERE id=? AND version=?", (status, json.dumps(checks), submission_id, version))
+                cursor = self._connection.execute("UPDATE submissions SET process_name=?,period=?,status=?,selected_checks=?,version=version+1 WHERE id=? AND version=?", (process_name, period, status, json.dumps(checks), submission_id, version))
             if cursor.rowcount != 1:
                 self._submission_row(submission_id, version)
             self._audit(actor_id, "submission.updated", submission_id, status)
             return self._submission(submission_id)
+
+    def remove_submission(self, actor_id: str, submission_id: str, version: int):
+        with self._lock, self._connection:
+            self._submission_row(submission_id, version)
+            self._connection.execute("DELETE FROM create_requests WHERE submission_id=?", (submission_id,))
+            cursor = self._connection.execute("DELETE FROM submissions WHERE id=? AND version=?", (submission_id, version))
+            if cursor.rowcount != 1:
+                self._submission_row(submission_id, version)
+            self._audit(actor_id, "submission.removed", submission_id)
 
     def update_company(self, actor_id: str, submission_id: str, company_id: str, version: int, *, name: str, email_pattern: str, template: tuple[str, bytes] | None = None):
         with self._lock, self._connection:
@@ -269,6 +278,15 @@ class SQLiteAdminConfigurationRepository:
             if not row:
                 raise KeyError("Company template not found")
             return row["template_filename"], bytes(row["template_contents"])
+
+    def record_company_login(self, submission_id: str, company_id: str):
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "UPDATE companies SET last_login=CURRENT_TIMESTAMP WHERE id=? AND submission_id=?",
+                (company_id, submission_id),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError("Company not found")
 
     def get_rules_file(self, submission_id: str):
         with self._lock:

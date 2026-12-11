@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from dash import Input, Output, State, dcc, no_update
 from dash.exceptions import PreventUpdate
-from flask import abort, request, send_file
+from flask import abort, current_app, request, send_file
 from io import BytesIO
 
-from application.basic_validation_reports import build_results_csv, build_results_filename
+from application.basic_validation_reports import build_results_xlsx, build_results_filename
 from application.basic_validation_models import BasicValidationResult
 from components.validation_service import build_error_summary
 from .authorization import can_access_context
@@ -19,11 +19,11 @@ from services.identity.web import authenticated_action, current_principal
 
 
 def build_public_results_download(result: BasicValidationResult):
-    """Build a Dash download payload from the typed validation result."""
-    return dcc.send_string(
-        build_results_csv(result),
+    """Build an Excel download payload from the typed validation result."""
+    return dcc.send_bytes(
+        build_results_xlsx(result),
         filename=build_results_filename(result.candidate_filename),
-        type="text/csv",
+        type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
 
@@ -113,6 +113,11 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         context = flow.find_submission(
             context, owner_id_provider(), submission_id, submitter_email=principal.email
         )
+        if context.state in {FlowState.SUBMISSION_FOUND, FlowState.SUBMISSION_CLOSED}:
+            try:
+                flow.record_submission_login(context, owner_id_provider(), principal.email)
+            except Exception:
+                current_app.logger.exception("Could not update configured company last-login timestamp")
         return path_for_context(context), context.to_dict()
 
     @app.callback(

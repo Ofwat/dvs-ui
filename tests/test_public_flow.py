@@ -25,7 +25,7 @@ from public_flow import (
     transition,
 )
 from public_flow.demo_template import build_demo_template
-from public_flow.views import build_public_flow_page
+from public_flow.views import _result_detail_page, build_public_flow_page
 from public_flow.navigation import back_path_for_context, is_back_navigation, path_for_context, screen_for_context
 from services.basic_validation import validate_basic_workbooks
 
@@ -94,6 +94,31 @@ class PublicFlowTests(unittest.TestCase):
         )
         self.owner_id = "browser:alice"
         self.context = self.flow.start()
+
+    def test_managed_findings_use_shared_pagination_above_page_size(self):
+        events = [
+            {
+                "type": "error", "rule_code": "formula_difference", "rule_label": "Formula difference",
+                "sheet_name": "Data", "cell_reference": f"A{index}",
+                "description": "Formula changed", "actual_value": "=A1", "expected_value": "=B1",
+            }
+            for index in range(1, 23)
+        ]
+        page = _result_detail_page(
+            "formula_difference",
+            FlowContext(state=FlowState.NEEDS_CHANGES, workbook_filename="final.xlsx"),
+            {
+                "outcomes": [{
+                    "rule_code": "formula_difference", "label": "Formula difference", "status": "issues",
+                    "issue_count": len(events), "processed_count": 40,
+                }],
+                "events": events,
+            },
+        )
+        markup = str(page)
+        self.assertIn("managed-formula_difference-findings", markup)
+        self.assertIn("shared-paginated-table-navigation", markup)
+        self.assertIn("Page 2", markup)
 
     def _to_upload(self):
         context = self.flow.find_submission(self.context, self.owner_id, " aaaa-bbbb-cccc-1234 ")

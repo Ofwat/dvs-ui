@@ -22,6 +22,7 @@ class SubmissionRepository(Protocol):
     """Lookup port implemented by the configured-submission adapter."""
 
     def find(self, owner_id: str, submission_id: str, company_id: str = "", submitter_email: str = "") -> Submission | None: ...
+    def record_company_login(self, owner_id: str, submission_id: str, company_id: str, submitter_email: str) -> None: ...
 
 
 class TemplateRepository(Protocol):
@@ -55,6 +56,10 @@ class SampleSubmissionRepository:
             (item for item in candidates if submission_id.strip().casefold() == item.submission_id.casefold()),
             None,
         )
+
+    def record_company_login(self, owner_id: str, submission_id: str, company_id: str, submitter_email: str) -> None:
+        """The sample repository has no persisted activity metadata."""
+        return None
 
 
 class SampleTemplateRepository:
@@ -115,6 +120,17 @@ class ManagedPublicFlow:
         if submission is None:
             return transition(context, TransitionEvent.SUBMISSION_NOT_FOUND)
         return transition(context, TransitionEvent.SUBMISSION_RESOLVED, submission=submission)
+
+    def record_submission_login(self, context: FlowContext, owner_id: str, submitter_email: str) -> None:
+        """Record a verified submitter's successful lookup for company activity metadata."""
+        if context.state not in {FlowState.SUBMISSION_FOUND, FlowState.SUBMISSION_CLOSED} or context.submission is None:
+            return
+        self.submissions.record_company_login(
+            owner_id,
+            context.submission.submission_id,
+            context.submission.company_id,
+            submitter_email,
+        )
 
     def get_template(
         self,

@@ -4,7 +4,7 @@
 
 This document defines the proposed behavior for creating and managing validation submissions. It is separate from the [public submission flow state machine](public-user-flow-state-machine.md). It describes behavior and internal handovers, not Dash pages or persistence implementation.
 
-The flow follows the administration screens in `pages/mockup_flow_preview.py`: manage submissions, create a submission through a four-step setup, edit a submission and its rules, edit a company's details and template, and confirm company removal.
+The flow follows the administration screens in `pages/mockup_flow_preview.py`: manage submissions, create a submission through a four-step setup, edit submission details and rules, edit a company's details and template, and confirm company or submission removal.
 
 ## Access boundary
 
@@ -34,6 +34,11 @@ stateDiagram-v2
     EditSubmission --> SubmissionList: Cancel
     EditSubmission --> EditCompany: Edit company
     EditSubmission --> SavingSubmission: Save submission changes
+    EditSubmission --> ConfirmRemoveSubmission: Remove submission
+    ConfirmRemoveSubmission --> EditSubmission: Cancel removal
+    ConfirmRemoveSubmission --> RemovingSubmission: Confirm removal
+    RemovingSubmission --> SubmissionList: Removal succeeds
+    RemovingSubmission --> ConfirmRemoveSubmission: Removal fails; no change
     SavingSubmission --> SubmissionList: Save succeeds
     SavingSubmission --> EditSubmission: Save fails; keep edits
     EditCompany --> EditSubmission: Cancel
@@ -61,12 +66,14 @@ stateDiagram-v2
 | `AddCompany` | Enter company name and email/domain pattern, and upload its XLSX template. | Draft ID/version, form values, opaque staged template reference and field errors. |
 | `CreatingSubmission` | Persist a complete new submission and its first immutable configuration version. | Draft ID/version and idempotency key. |
 | `SubmissionCreated` | Show the created submission ID and its configured companies. | Submission ID and committed configuration version. |
-| `EditSubmission` | Review or change status, YAML rules, selected checks and company list for one submission. | Authorized submission ID, current configuration version and unsaved changes. |
+| `EditSubmission` | Review or change process name, period, status, YAML rules, selected checks and company list for one submission. | Authorized submission ID, current configuration version and unsaved changes. |
 | `EditCompany` | Change a company's name, email/domain pattern or uploaded XLSX template. | Authorized submission/company IDs, current version and unsaved changes. |
 | `ConfirmRemoveCompany` | Confirm removing a company assignment from a submission. | Authorized submission/company IDs and current version; no changes have been applied yet. |
+| `ConfirmRemoveSubmission` | Confirm permanently removing a submission and its configured companies, templates and rules. | Authorized submission ID and current version; no changes have been applied yet. |
 | `SavingSubmission` | Apply submission status/rules/check changes as one configuration update. | Expected current version and idempotency key. |
 | `SavingCompany` | Apply company metadata/template changes as one configuration update. | Expected current version and idempotency key. |
 | `RemovingCompany` | Remove a confirmed company assignment. | Expected current version and idempotency key. |
+| `RemovingSubmission` | Remove a confirmed submission and its company/template configuration. | Expected current version and an audit event; the delete is atomic. |
 
 Do not put uploaded bytes, trusted identity/role, authoritative configuration, or results in browser state. The browser may hold form values for interaction, but the server owns and validates the draft. File contents are staged behind a private temporary-file API and represented in flow state only by opaque references.
 
@@ -161,7 +168,7 @@ The local dashboard now supports the management journey through shared GOV.UK co
 
 - Create a submission using separate details, rules upload, check selection and company setup routes. Back keeps the draft; **Cancel setup** deletes it and its staged BLOBs.
 - Save the submission with an open status and a generated submission ID. The created screen lists the configured companies.
-- Edit submission status, replace the YAML file, change selected checks, add a company, or test the submission.
+- Edit process name, submission period, status, replace the YAML file, change selected checks, add a company, test the submission, or permanently remove the submission after confirmation.
 - Edit a company's name, email/domain pattern and template; download configured YAML/template files; remove a company after confirmation.
 - Choose a configured company on **Test submission**. The managed journey then displays that company's name and template, and validation runs the selected checks for that submission.
 - Check admin role on every application API call. The local SQLite adapter stores configuration files as BLOBs under the ignored `instance/` directory by default; set `DVS_DATABASE_PATH` to choose another local path or mounted volume. Drafts are scoped to the initiating administrator. Configuration updates use optimistic version checks and write an audit row in the same SQLite transaction.

@@ -54,3 +54,13 @@ class ConfiguredSubmissionRepository:
                 config.selected_checks,
             )
         return self._demo.find(owner_id, submission_id) if self._demo is not None else None
+
+    def record_company_login(self, owner_id: str, submission_id: str, company_id: str, submitter_email: str) -> None:
+        """Persist last-login only after the verified email matches the company."""
+        config = self._admin.get_submission(submission_id)
+        if config is None:
+            return
+        matched = self.find(owner_id, submission_id, company_id, submitter_email)
+        if matched is None:
+            return
+        self._admin.record_company_login(submission_id, company_id)

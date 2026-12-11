@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import base64
-import csv
 from io import BytesIO
 import unittest
 from unittest.mock import patch
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
 
 from pages.basic_validation import (
@@ -23,7 +22,7 @@ from web.basic_validation import (
     _should_preserve_result_view,
     _client_job_id,
 )
-from application.basic_validation_reports import build_results_csv, build_results_filename
+from application.basic_validation_reports import build_results_filename, build_results_xlsx
 from application.basic_validation_models import (
     BasicCheckOutcome,
     BasicValidationFinding,
@@ -261,39 +260,48 @@ class BasicValidationTests(unittest.TestCase):
         self.assertEqual(region.children[1].id, "basic-validation-progress-tick")
         self.assertEqual(cancel_action.children[0].id, "basic-validation-cancel")
 
-    def test_results_csv_includes_checks_findings_and_safe_filename(self):
-        result_csv = build_results_csv(
+    def test_results_workbook_has_summary_and_check_tabs_with_formula_values_as_text(self):
+        result_bytes = build_results_xlsx(
             BasicValidationResult(
                 status="failed",
                 candidate_filename="final.xlsx",
                 template_filename="template.xlsx",
-                selected_count=1,
+                selected_count=2,
                 error_count=1,
                 warning_count=0,
                 complete=True,
-                outcomes=(BasicCheckOutcome("formula_difference", "Formula difference", "issues", 1, 1),),
+                outcomes=(
+                    BasicCheckOutcome("formula_difference", "Formula difference", "issues", 1, 1),
+                    BasicCheckOutcome("formula_error", "Formula error", "not_run", 1, 0),
+                ),
                 events=(
                     BasicValidationFinding(
                         "error", "formula_difference", "Formula difference", "Data", "A1",
                         "Formula changed", "=SUM(1,2)", "=SUM(2,3)",
                     ),
                     BasicValidationFinding(
-                        "not_run", "formula_error", "Formula error", None, None,
+                        "not_run", "formula_error", "Formula error", "Data", "A1",
                         "Cached formula result unavailable", None, None,
                     ),
                 ),
                 fill_colour_count=0,
             )
         )
-        rows = list(csv.reader(result_csv.splitlines()))
-
-        self.assertEqual(rows[1][0:3], ["Check", "Formula difference", "Issues found"])
-        self.assertEqual(rows[2][1:8], ["Formula difference", "Issue found", "", "", "Data", "A1", "Formula changed"])
-        self.assertEqual(rows[2][8], "'=SUM(1,2)")
-        self.assertEqual(rows[3][1:3], ["Formula error", "Not run"])
+        workbook = load_workbook(BytesIO(result_bytes), data_only=False)
+        self.assertEqual(workbook.sheetnames, ["Summary", "Formula differences", "Formula errors"])
+        summary_rows = list(workbook["Summary"].values)
+        self.assertEqual(summary_rows[7], ("Check", "Status", "Issues", "Items checked"))
+        self.assertEqual(summary_rows[8], ("Formula difference", "Issues found", 1, 1))
+        formula_rows = list(workbook["Formula differences"].values)
+        self.assertEqual(formula_rows[5], ("Sheet", "Cell", "Expected", "Found", "Explanation"))
+        self.assertEqual(formula_rows[6], ("Data", "A1", "=SUM(2,3)", "=SUM(1,2)", "Formula changed."))
+        self.assertEqual(workbook["Formula differences"]["D7"].data_type, "s")
+        formula_error_rows = list(workbook["Formula errors"].values)
+        self.assertEqual(formula_error_rows[5], ("Sheet", "Cell", "Error", "Explanation"))
+        self.assertEqual(formula_error_rows[6], ("Data", "A1", "No cached value", "Recalculate the workbook to update the formula output."))
         self.assertEqual(
             build_results_filename(r"C:\\uploads\\AFW_2025-26.xlsx"),
-            "AFW_2025-26-validation-results.csv",
+            "AFW_2025-26-validation-results.xlsx",
         )
 
     def test_missing_template_is_reported_against_template_field(self):

@@ -19,6 +19,7 @@ from components.validation_service import (
     build_primary_button,
     build_progress_region,
     build_secondary_button,
+    build_paginated_data_table,
     build_text_input,
     build_validation_check_status_table,
 )
@@ -97,11 +98,11 @@ def _result_page(context: FlowContext, validation_result: dict[str, Any] | None)
             )
         )
         action_items.append(
-            build_secondary_button("Download results (CSV)", element_id="public-validation-download-button")
+            build_secondary_button("Download Excel results", element_id="public-validation-download-button")
         )
     else:
         action_items.append(
-            build_primary_button("Download results (CSV)", element_id="public-validation-download-button")
+            build_primary_button("Download Excel results", element_id="public-validation-download-button")
         )
     if status == "passed":
         action_items.append(
@@ -207,10 +208,11 @@ def _result_detail_page(
         children.extend(
             [
                 html.H2("Findings", className="govuk-heading-m"),
-                build_data_table(
+                build_paginated_data_table(
                     finding_headers,
                     finding_rows,
                     caption=f"{outcome['label']} findings",
+                    component_id=f"managed-{rule_code}-findings",
                 ),
             ]
         )

@@ -16,7 +16,7 @@ from admin_flow.public_adapter import ConfiguredSubmissionRepository, Configured
 from admin_flow.dash_adapter import _decode_upload, _expected_version, register_admin_callbacks
 from admin_flow.sqlite_repository import SQLiteAdminConfigurationRepository
 from admin_flow.state_machine import AdminEvent, AdminState, transition
-from admin_flow.views import details_page, edit_submission_page
+from admin_flow.views import details_page, edit_submission_page, render_admin_page
 from public_flow.application import ManagedPublicFlow, SampleSubmissionRepository, SampleTemplateRepository
 from public_flow.authorization import can_access_context, context_requires_admin
 from public_flow.dash_adapter import register_public_flow_callbacks
@@ -126,6 +126,15 @@ class AdminManagementTests(unittest.TestCase):
         self.assertEqual(resolved.submission.company_name, "Thames Water")
         self.assertEqual(resolved.submission.template_filename, "thames.xlsx")
         self.assertEqual(resolved.submission.selected_checks, ("formula_difference", "sheet_structure"))
+        public_flow.record_submission_login(resolved, "user:tenant:thames-user", "analyst@thameswater.co.uk")
+        logged_in_company = self.application.get_submission(ADMIN, self.submission.submission_id).companies[1]
+        self.assertIsNotNone(logged_in_company.last_login)
+        self.assertRegex(logged_in_company.last_login, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+        public_flow.record_submission_login(resolved, "user:tenant:other", "intruder@example.net")
+        self.assertEqual(
+            self.application.get_submission(ADMIN, self.submission.submission_id).companies[1].last_login,
+            logged_in_company.last_login,
+        )
         allowed_principal = Principal(
             "tenant", "thames-user", "analyst@thameswater.co.uk", "Submitter", "Thames Water", "user"
         )
@@ -219,6 +228,8 @@ class AdminManagementTests(unittest.TestCase):
             self.submission.version,
             "closed",
             self.submission.selected_checks,
+            process_name=self.submission.process_name,
+            period=self.submission.period,
         )
 
         refreshed = public_flow.refresh_context_submission(
@@ -236,6 +247,8 @@ class AdminManagementTests(unittest.TestCase):
             closed.version,
             "open",
             closed.selected_checks,
+            process_name=closed.process_name,
+            period=closed.period,
         )
         refreshed = public_flow.refresh_context_submission(
             refreshed,
@@ -350,8 +363,8 @@ class AdminManagementTests(unittest.TestCase):
         )
         self.assertEqual(updated.version, self.submission.version + 1)
         with self.assertRaises(AdminConflict):
-            self.application.update_submission(ADMIN, updated.submission_id, self.submission.version, "closed", ("formula_difference",))
-        closed = self.application.update_submission(ADMIN, updated.submission_id, updated.version, "closed", ("formula_difference",))
+            self.application.update_submission(ADMIN, updated.submission_id, self.submission.version, "closed", ("formula_difference",), process_name=updated.process_name, period=updated.period)
+        closed = self.application.update_submission(ADMIN, updated.submission_id, updated.version, "closed", ("formula_difference",), process_name=updated.process_name, period=updated.period)
         self.assertEqual(closed.status, "closed")
         remaining = self.application.remove_company(ADMIN, closed.submission_id, company.company_id, closed.version)
         self.assertEqual(len(remaining.companies), 1)
@@ -486,6 +499,9 @@ class AdminManagementTests(unittest.TestCase):
     def test_state_machine_guards_expected_management_transitions(self):
         self.assertEqual(transition(AdminState.SUBMISSION_LIST, AdminEvent.ADD_SUBMISSION), AdminState.CREATE_DETAILS)
         self.assertEqual(transition(AdminState.EDIT_SUBMISSION, AdminEvent.ADD_COMPANY), AdminState.ADD_EXISTING_COMPANY)
+        self.assertEqual(transition(AdminState.EDIT_SUBMISSION, AdminEvent.REMOVE_SUBMISSION), AdminState.CONFIRM_REMOVE_SUBMISSION)
+        self.assertEqual(transition(AdminState.CONFIRM_REMOVE_SUBMISSION, AdminEvent.CONFIRM_SUBMISSION_REMOVAL), AdminState.SUBMISSION_LIST)
+        self.assertEqual(transition(AdminState.CONFIRM_REMOVE_SUBMISSION, AdminEvent.CANCEL_REMOVE_SUBMISSION), AdminState.EDIT_SUBMISSION)
         with self.assertRaises(ValueError):
             transition(AdminState.EDIT_COMPANY, AdminEvent.CREATE_SUBMISSION)
 
@@ -495,6 +511,63 @@ class AdminManagementTests(unittest.TestCase):
         edit_page = str(edit_submission_page(self.submission))
         self.assertIn("Last login", edit_page)
         self.assertIn("Modified", edit_page)
+        self.assertIn("admin-edit-process-name", edit_page)
+        self.assertIn("admin-edit-period", edit_page)
+        self.assertIn("Remove this submission", edit_page)
+        self.assertIn("govuk-tag govuk-tag--green", str(render_admin_page(self.application, ADMIN, "/admin/submissions")))
+
+    def test_submission_process_and_period_can_be_edited_and_are_validated(self):
+        updated = self.application.update_submission(
+            ADMIN, self.submission.submission_id, self.submission.version,
+            "open", self.submission.selected_checks,
+            process_name="Revised process", period="2027 to 2028",
+        )
+        self.assertEqual(updated.process_name, "Revised process")
+        self.assertEqual(updated.period, "2027 to 2028")
+        self.assertEqual(updated.version, self.submission.version + 1)
+        with self.assertRaises(AdminValidationError) as caught:
+            self.application.update_submission(
+                ADMIN, updated.submission_id, updated.version, "open", updated.selected_checks,
+                process_name=" ", period="2027 to 2028",
+            )
+        self.assertIn("process_name", caught.exception.errors)
+
+    def test_submission_removal_deletes_company_templates_rules_and_create_request_atomically(self):
+        submission_id = self.submission.submission_id
+        company_ids = [company.company_id for company in self.submission.companies]
+        self.application.remove_submission(ADMIN, submission_id, self.submission.version)
+        self.assertIsNone(self.repository.get_submission(submission_id))
+        self.assertEqual(self.repository._connection.execute("SELECT COUNT(*) FROM companies WHERE submission_id=?", (submission_id,)).fetchone()[0], 0)
+        self.assertEqual(self.repository._connection.execute("SELECT COUNT(*) FROM create_requests WHERE submission_id=?", (submission_id,)).fetchone()[0], 0)
+        audit = self.repository._connection.execute("SELECT action,resource_id FROM admin_audit WHERE action='submission.removed'").fetchone()
+        self.assertEqual((audit["action"], audit["resource_id"]), ("submission.removed", submission_id))
+        with self.assertRaises(AdminNotFound):
+            self.application.get_template(ADMIN, submission_id, company_ids[0])
+        with self.assertRaises(AdminNotFound):
+            self.application.get_rules_file(ADMIN, submission_id)
+
+    def test_submission_removal_requires_admin_and_current_version(self):
+        with self.assertRaises(AdminAccessDenied):
+            self.application.remove_submission(USER, self.submission.submission_id, self.submission.version)
+        with self.assertRaises(AdminConflict):
+            self.application.remove_submission(ADMIN, self.submission.submission_id, self.submission.version + 1)
+        self.assertIsNotNone(self.repository.get_submission(self.submission.submission_id))
+
+    def test_submission_removal_confirmation_route_uses_admin_confirmation_view(self):
+        page = str(render_admin_page(self.application, ADMIN, f"/admin/submissions/{self.submission.submission_id}/remove"))
+        self.assertIn("Remove submission", page)
+        self.assertIn("validation rules and all configured companies and templates", page)
+
+    def test_admin_company_activity_shows_date_and_time(self):
+        company = self.submission.companies[0]
+        with self.repository._connection:
+            self.repository._connection.execute(
+                "UPDATE companies SET last_login='2026-12-11 09:07:00', modified_at='2026-12-10 14:35:00' WHERE id=?",
+                (company.company_id,),
+            )
+        page = str(edit_submission_page(self.application.get_submission(ADMIN, self.submission.submission_id)))
+        self.assertIn("11 December 2026 at 09:07 UTC", page)
+        self.assertIn("10 December 2026 at 14:35 UTC", page)
 
 
 if __name__ == "__main__":

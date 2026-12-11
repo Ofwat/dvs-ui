@@ -1,7 +1,7 @@
 """GOV.UK presentation for administrator management; no persistence or policy."""
 
 from dash import dcc, html
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from urllib.parse import parse_qs
 
@@ -22,6 +22,7 @@ from components import (
     build_text_input,
     build_warning_button,
     build_warning_text,
+    build_status_tag,
 )
 
 from .application import AVAILABLE_CHECKS
@@ -48,6 +49,17 @@ def _display_date(value: str | None, fallback: str) -> str:
     try:
         date = datetime.fromisoformat(value)
         return f"{date.day} {date.strftime('%B %Y')}"
+    except (ValueError, TypeError):
+        return str(value)
+
+
+def _display_timestamp(value: str | None, fallback: str) -> str:
+    if not value:
+        return fallback
+    try:
+        timestamp = datetime.fromisoformat(value)
+        timestamp = timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp.astimezone(timezone.utc)
+        return f"{timestamp.day} {timestamp.strftime('%B %Y at %H:%M')} UTC"
     except (ValueError, TypeError):
         return str(value)
 
@@ -83,7 +95,7 @@ def submission_list_page(submissions: tuple[SubmissionConfig, ...], feedback: st
             item.process_name,
             item.period,
             _display_date(item.created_at, "Not recorded"),
-            "Open" if item.status == "open" else "Closed",
+            build_status_tag("Open", status="open") if item.status == "open" else build_status_tag("Closed", status="closed"),
             dcc.Link("Manage", href=f"/admin/submissions/{item.submission_id}", className="govuk-link"),
             dcc.Link("Test submission", href=f"/admin/submissions/{item.submission_id}/test", className="govuk-link"),
         ])
@@ -192,8 +204,8 @@ def add_existing_company_page(submission: SubmissionConfig, errors: dict[str, st
 def edit_submission_page(submission: SubmissionConfig, feedback: str = "", errors: dict[str, str] | None = None):
     company_rows = [[
         item.name, item.email_pattern, item.template_filename,
-        _display_date(item.last_login, "Not recorded"),
-        _display_date(item.modified_at, "Not modified"),
+        _display_timestamp(item.last_login, "Not recorded"),
+        _display_timestamp(item.modified_at, "Not modified"),
         dcc.Link("Edit", href=f"/admin/submissions/{submission.submission_id}/companies/{item.company_id}", className="govuk-link"),
     ] for item in submission.companies]
     children = [
@@ -203,7 +215,9 @@ def edit_submission_page(submission: SubmissionConfig, feedback: str = "", error
     if feedback:
         children.append(build_notification_banner("Changes saved", feedback, kind="success"))
     children.extend([
-        _errors(errors, {"rules": "admin-edit-rules-upload-label-input", "checks": "admin-edit-checks", "status": "admin-status"}),
+        _errors(errors, {"process_name": "admin-edit-process-name", "period": "admin-edit-period", "rules": "admin-edit-rules-upload-label-input", "checks": "admin-edit-checks", "status": "admin-status"}),
+        build_text_input("admin-edit-process-name", "Process name", value=submission.process_name, error=(errors or {}).get("process_name"), required=True),
+        build_text_input("admin-edit-period", "Submission period", value=submission.period, error=(errors or {}).get("period"), required=True),
         build_select("admin-status", "Status", [{"label": "Open", "value": "open"}, {"label": "Closed", "value": "closed"}], value=submission.status, hint="Open allows submissions. Closed prevents new submissions.", store_id="admin-status-store"),
         html.H2("Validation rules", className="govuk-heading-m"),
         html.P(f"Current rules file: {submission.rules_filename}", className="govuk-body"),
@@ -215,8 +229,20 @@ def edit_submission_page(submission: SubmissionConfig, feedback: str = "", error
         dcc.Link("Add another company", href=f"/admin/submissions/{submission.submission_id}/companies/add", className="govuk-link"),
         dcc.Store(id="admin-submission-version", data=submission.version),
         _actions(build_primary_button("Save changes", element_id="admin-update-submission"), dcc.Link("Test submission", href=f"/admin/submissions/{submission.submission_id}/test", className="govuk-link")),
+        html.P(build_destructive_link("Remove this submission", href=f"/admin/submissions/{submission.submission_id}/remove"), className="govuk-body"),
     ])
     return html.Div(children)
+
+
+def remove_submission_page(submission: SubmissionConfig, errors: dict[str, str] | None = None):
+    return html.Div([
+        build_back_link("Back to submission", href=f"/admin/submissions/{submission.submission_id}"),
+        build_page_heading(f"Remove {submission.process_name} submission?"),
+        _errors(errors, {"configuration": "admin-confirm-remove-submission"}),
+        html.P("This permanently removes the submission, its validation rules and all configured companies and templates.", className="govuk-body"),
+        dcc.Store(id="admin-submission-version", data=submission.version),
+        _actions(build_warning_button("Remove submission", element_id="admin-confirm-remove-submission"), dcc.Link("Cancel", href=f"/admin/submissions/{submission.submission_id}", className="govuk-link")),
+    ])
 
 
 def edit_company_page(submission: SubmissionConfig, company: CompanyConfig, errors: dict[str, str] | None = None):
@@ -297,6 +323,8 @@ def render_admin_page(application: AdminManagementApplication, actor, pathname: 
             return test_submission_page(submission, errors)
         if len(parts) == 4 and parts[:2] == ["admin", "submissions"] and parts[3] == "created":
             return submission_created_page(application.get_submission(actor, parts[2]))
+        if len(parts) == 4 and parts[:2] == ["admin", "submissions"] and parts[3] == "remove":
+            return remove_submission_page(application.get_submission(actor, parts[2]), errors)
         if len(parts) == 5 and parts[:2] == ["admin", "submissions"] and parts[3:] == ["companies", "add"]:
             return add_existing_company_page(application.get_submission(actor, parts[2]), errors)
         if len(parts) in {5, 6} and parts[:2] == ["admin", "submissions"] and parts[3] == "companies":

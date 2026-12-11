@@ -10,7 +10,7 @@ from dash.exceptions import PreventUpdate
 from flask import current_app
 
 from application.basic_validation import BasicValidationApplication
-from application.basic_validation_reports import build_results_csv, build_results_filename
+from application.basic_validation_reports import build_results_xlsx, build_results_filename
 from application.basic_validation_models import (
     BasicValidationBusyError,
     BasicValidationInputError,
@@ -447,9 +447,10 @@ def register_basic_validation_callbacks(
         if not poll_result.complete or poll_result.result is None:
             raise PreventUpdate
         validation_result = poll_result.result
-        return dcc.send_string(
-            build_results_csv(validation_result),
+        return dcc.send_bytes(
+            build_results_xlsx(validation_result),
             filename=build_results_filename(validation_result.candidate_filename),
+            type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
 
     @app.callback(

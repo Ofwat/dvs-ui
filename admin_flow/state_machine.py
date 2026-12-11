@@ -15,6 +15,7 @@ class AdminState(str, Enum):
     EDIT_SUBMISSION = "edit_submission"
     EDIT_COMPANY = "edit_company"
     CONFIRM_REMOVE_COMPANY = "confirm_remove_company"
+    CONFIRM_REMOVE_SUBMISSION = "confirm_remove_submission"
     TEST_SUBMISSION = "test_submission"
 
 
@@ -33,7 +34,10 @@ class AdminEvent(str, Enum):
     MANAGE = "manage"
     EDIT_COMPANY = "edit_company"
     REMOVE_COMPANY = "remove_company"
+    REMOVE_SUBMISSION = "remove_submission"
     CANCEL_REMOVE = "cancel_remove"
+    CANCEL_REMOVE_SUBMISSION = "cancel_remove_submission"
+    CONFIRM_SUBMISSION_REMOVAL = "confirm_submission_removal"
     TEST = "test"
     BACK = "back"
 
@@ -58,6 +62,9 @@ _TRANSITIONS = {
     (AdminState.SUBMISSION_LIST, AdminEvent.MANAGE): AdminState.EDIT_SUBMISSION,
     (AdminState.CONFIGURE_COMPANIES, AdminEvent.CREATE_SUBMISSION): AdminState.SUBMISSION_CREATED,
     (AdminState.EDIT_SUBMISSION, AdminEvent.SAVE_SUBMISSION): AdminState.EDIT_SUBMISSION,
+    (AdminState.EDIT_SUBMISSION, AdminEvent.REMOVE_SUBMISSION): AdminState.CONFIRM_REMOVE_SUBMISSION,
+    (AdminState.CONFIRM_REMOVE_SUBMISSION, AdminEvent.CANCEL_REMOVE_SUBMISSION): AdminState.EDIT_SUBMISSION,
+    (AdminState.CONFIRM_REMOVE_SUBMISSION, AdminEvent.CONFIRM_SUBMISSION_REMOVAL): AdminState.SUBMISSION_LIST,
     (AdminState.EDIT_SUBMISSION, AdminEvent.ADD_COMPANY): AdminState.ADD_EXISTING_COMPANY,
     (AdminState.ADD_EXISTING_COMPANY, AdminEvent.EXISTING_COMPANY_SAVED): AdminState.EDIT_SUBMISSION,
     (AdminState.ADD_EXISTING_COMPANY, AdminEvent.BACK): AdminState.EDIT_SUBMISSION,

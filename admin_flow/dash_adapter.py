@@ -76,6 +76,8 @@ def _state_for_route(path: str | None) -> AdminState:
         return AdminState.ADD_EXISTING_COMPANY
     if len(parts) == 4 and parts[3] == "test":
         return AdminState.TEST_SUBMISSION
+    if len(parts) == 4 and parts[3] == "remove":
+        return AdminState.CONFIRM_REMOVE_SUBMISSION
     if len(parts) == 6 and parts[3] == "companies" and parts[5] == "remove":
         return AdminState.CONFIRM_REMOVE_COMPANY
     if len(parts) == 5 and parts[3] == "companies":
@@ -292,17 +294,18 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         Input("admin-update-submission", "n_clicks", allow_optional=True),
         State("url", "pathname"), State("admin-submission-version", "data", allow_optional=True),
         State("admin-status-store", "data", allow_optional=True), State("admin-edit-checks", "data", allow_optional=True),
+        State("admin-edit-process-name", "value", allow_optional=True), State("admin-edit-period", "value", allow_optional=True),
         State("admin-edit-rules-upload", "contents", allow_optional=True), State("admin-edit-rules-upload", "filename", allow_optional=True),
         prevent_initial_call=True,
     )
-    def update_admin_submission(clicks, path, version, status, checks, rules_contents, rules_filename):
+    def update_admin_submission(clicks, path, version, status, checks, process_name, period, rules_contents, rules_filename):
         if not clicks:
             raise PreventUpdate
         route = _route_part(path)
         _require_transition(route, AdminEvent.SAVE_SUBMISSION)
         submission_id = route.split("/")[3] if len(route.split("/")) > 3 else ""
         try:
-            administration.update_submission(current_principal(), submission_id, _expected_version(version), status or "", checks, rules_filename, _decode_upload(rules_contents, 10 * 1024 * 1024, "rules") if rules_contents is not None else None)
+            administration.update_submission(current_principal(), submission_id, _expected_version(version), status or "", checks, rules_filename, _decode_upload(rules_contents, 10 * 1024 * 1024, "rules") if rules_contents is not None else None, process_name, period)
         except AdminValidationError as exc:
             return _failure_path(route, exc.errors)
         except AdminFlowError as exc:
@@ -351,6 +354,25 @@ def register_admin_callbacks(app, administration: AdminManagementApplication, pu
         except AdminFlowError as exc:
             return _failure_path(_route_part(path), "configuration", str(exc))
         return f"/admin/submissions/{submission_id}?admin_notice=Company+removed"
+
+    @app.callback(
+        Output("url", "pathname", allow_duplicate=True),
+        Input("admin-confirm-remove-submission", "n_clicks", allow_optional=True),
+        State("url", "pathname"), State("admin-submission-version", "data", allow_optional=True),
+        prevent_initial_call=True,
+    )
+    def remove_admin_submission(clicks, path, version):
+        if not clicks:
+            raise PreventUpdate
+        route = _route_part(path)
+        _require_transition(route, AdminEvent.CONFIRM_SUBMISSION_REMOVAL)
+        parts = route.split("/")
+        submission_id = parts[3] if len(parts) > 3 else ""
+        try:
+            administration.remove_submission(current_principal(), submission_id, _expected_version(version))
+        except AdminFlowError as exc:
+            return _failure_path(route, "configuration", str(exc))
+        return "/admin/submissions?admin_notice=Submission+removed"
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),
