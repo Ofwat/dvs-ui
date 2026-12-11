@@ -41,7 +41,8 @@ class SQLiteAuditLogRepository:
                     checks_selected_json TEXT NOT NULL DEFAULT '[]',
                     error_counts_json TEXT NOT NULL,
                     correlation_id TEXT NOT NULL,
-                    user_agent TEXT NOT NULL
+                    user_agent TEXT NOT NULL,
+                    application_version TEXT NOT NULL DEFAULT ''
                 )
             """)
             self._connection.execute(
@@ -50,6 +51,8 @@ class SQLiteAuditLogRepository:
             columns = {row["name"] for row in self._connection.execute("PRAGMA table_info(audit_events)")}
             if "checks_selected_json" not in columns:
                 self._connection.execute("ALTER TABLE audit_events ADD COLUMN checks_selected_json TEXT NOT NULL DEFAULT '[]'")
+            if "application_version" not in columns:
+                self._connection.execute("ALTER TABLE audit_events ADD COLUMN application_version TEXT NOT NULL DEFAULT ''")
             self._prune()
 
     def _prune(self) -> None:
@@ -66,7 +69,7 @@ class SQLiteAuditLogRepository:
             event.target_type, event.filename, event.file_size_bytes, event.file_sha256,
             event.status, json.dumps(event.checks_selected, separators=(",", ":")),
             json.dumps(dict(event.error_counts), separators=(",", ":")),
-            event.correlation_id, event.user_agent,
+            event.correlation_id, event.user_agent, event.application_version,
         )
 
     def append(self, event: AuditEvent) -> None:
@@ -76,8 +79,9 @@ class SQLiteAuditLogRepository:
                 """INSERT OR IGNORE INTO audit_events (
                     event_id, occurred_at, event_type, actor_id, actor_email, session_id,
                     page_path, target_id, target_type, filename, file_size_bytes,
-                    file_sha256, status, checks_selected_json, error_counts_json, correlation_id, user_agent
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    file_sha256, status, checks_selected_json, error_counts_json, correlation_id, user_agent,
+                    application_version
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 self._values(event),
             )
 
@@ -95,6 +99,7 @@ class SQLiteAuditLogRepository:
             file_sha256=row["file_sha256"], status=row["status"], error_counts=counts,
             checks_selected=tuple(json.loads(row["checks_selected_json"] or "[]")),
             correlation_id=row["correlation_id"], user_agent=row["user_agent"],
+            application_version=row["application_version"],
         )
 
     def list_page(

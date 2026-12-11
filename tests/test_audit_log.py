@@ -13,7 +13,7 @@ from flask import Flask
 import pyarrow.parquet as parquet
 
 from application.audit_log import AuditEvent, AuditLogApplication
-from pages.audit_logs import build_audit_logs_page
+from pages.audit_logs import _event_details, build_audit_logs_page
 from services.identity.models import Principal
 from services.sqlite_audit_log import SQLiteAuditLogRepository
 from web.audit_log import register_audit_routes, upload_diagnostics
@@ -47,6 +47,7 @@ class AuditLogTests(unittest.TestCase):
             error_counts={"formula_difference": 3, "unknown": 8, "formula_error": -1},
             correlation_id="job-123",
             user_agent="Browser/1.0",
+            application_version="v0.3.1",
         ))
         page = self.audit.list_events(actor_role="admin")
         self.assertEqual(page.total, 1)
@@ -58,6 +59,8 @@ class AuditLogTests(unittest.TestCase):
         self.assertEqual(stored.checks_selected, ("formula_difference",))
         self.assertEqual(dict(stored.error_counts), {"formula_difference": 3})
         self.assertEqual(stored.actor_email, "person@example.test")
+        self.assertEqual(stored.application_version, "v0.3.1")
+        self.assertIn("Application version: v0.3.1", _event_details(stored))
         self.assertEqual(event.event_id, stored.event_id)
 
     def test_log_storage_survives_repository_recreation(self):
@@ -67,6 +70,18 @@ class AuditLogTests(unittest.TestCase):
             self.assertEqual(reopened.list_page(1, 20).total, 1)
         finally:
             reopened._connection.close()
+
+    def test_existing_sqlite_logs_gain_application_version_column(self):
+        self.repository._connection.execute("ALTER TABLE audit_events DROP COLUMN application_version")
+        self.repository._connection.close()
+        self.repository = SQLiteAuditLogRepository(self.database_path)
+        self.audit = AuditLogApplication(self.repository)
+
+        stored = self.audit.record(AuditEvent(event_type="page_view", application_version="v2.0.0"))
+        page = self.audit.list_events(actor_role="admin")
+
+        self.assertEqual(page.events[0].application_version, "v2.0.0")
+        self.assertEqual(stored.application_version, "v2.0.0")
 
     def test_retention_removes_events_older_than_30_days(self):
         self.audit.record(AuditEvent(event_type="page_view", page_path="/"))
@@ -139,6 +154,7 @@ class AuditLogTests(unittest.TestCase):
     def test_interaction_route_uses_trusted_identity_and_reuses_server_session_id(self):
         app = Flask(__name__)
         app.secret_key = "test-only"
+        app.config["APPLICATION_VERSION"] = "v-test"
         self.audit.record(AuditEvent(event_type="page_view"))
         app.extensions["audit_log_api"] = self.audit
         register_audit_routes(app)
@@ -165,6 +181,8 @@ class AuditLogTests(unittest.TestCase):
         self.assertEqual(events["control_change"].filename, "candidate.xlsx")
         self.assertEqual(events["control_change"].file_size_bytes, 20)
         self.assertEqual(events["click"].session_id, events["control_change"].session_id)
+        self.assertEqual(events["click"].application_version, "v-test")
+        self.assertEqual(events["control_change"].application_version, "v-test")
         self.assertFalse(events["control_change"].file_sha256)
 
     def test_interaction_route_rejects_cross_origin_and_service_events(self):
@@ -182,6 +200,7 @@ class AuditLogTests(unittest.TestCase):
     def test_parquet_export_is_admin_only_and_contains_only_the_selected_period(self):
         app = Flask(__name__)
         app.secret_key = "test-only"
+        app.config["APPLICATION_VERSION"] = "v-test-export"
         app.extensions["audit_log_api"] = self.audit
         register_audit_routes(app)
         client = app.test_client()
@@ -192,7 +211,11 @@ class AuditLogTests(unittest.TestCase):
                 "tenant", "admin", "admin@ofwat.gov.uk", "Admin", "Ofwat", "admin", "local"
             ).to_session()
         now = datetime.now(timezone.utc)
-        self.audit.record(AuditEvent(event_type="page_view", target_id="recent", occurred_at=now.strftime("%Y-%m-%d %H:%M:%S.%f")))
+        self.audit.record(AuditEvent(
+            event_type="page_view", target_id="recent",
+            occurred_at=now.strftime("%Y-%m-%d %H:%M:%S.%f"),
+            application_version="v-test-export",
+        ))
         self.audit.record(AuditEvent(event_type="page_view", target_id="old", occurred_at=(now - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S.%f")))
 
         response = client.get("/developer/logs/export?range=24h")
@@ -201,6 +224,7 @@ class AuditLogTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("filename=validation-service-activity-logs-24h.parquet", response.headers["Content-Disposition"])
         self.assertEqual(table.column("target_id").to_pylist(), ["recent"])
+        self.assertEqual(table.column("application_version").to_pylist(), ["v-test-export"])
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         response.close()
 

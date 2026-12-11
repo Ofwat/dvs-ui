@@ -106,6 +106,7 @@ app.title = "Validation Service – GOV.UK"
 app.server.secret_key = configured_secret or secrets.token_urlsafe(32)
 app.server.config.update(
     APP_ENV=APP_ENV,
+    APPLICATION_VERSION=APP_VERSION,
     LOCAL_AUTH_REDIRECT_URI=identity_settings.redirect_uri if APP_ENV == "local" else "",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=1),
     MAX_CONTENT_LENGTH=(100 * 1024 * 1024 * 4 // 3) + (1024 * 1024),

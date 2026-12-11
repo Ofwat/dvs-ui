@@ -77,6 +77,9 @@ def record_request_event(
                 else ""
             ),
             user_agent=request.headers.get("User-Agent", "") if has_request_context() else "",
+            application_version=(
+                current_app.config.get("APPLICATION_VERSION", "") if has_app_context() else ""
+            ),
         ))
     except Exception as exc:
         current_app.logger.warning("Could not store activity event (%s)", type(exc).__name__)
@@ -145,6 +148,7 @@ def register_audit_routes(server) -> None:
                 ("error_counts_json", pa.string()),
                 ("correlation_id", pa.string()),
                 ("user_agent", pa.string()),
+                ("application_version", pa.string()),
             ])
             file_descriptor, file_path = tempfile.mkstemp(prefix="validation-service-logs-", suffix=".parquet")
             os.close(file_descriptor)
@@ -175,6 +179,7 @@ def register_audit_routes(server) -> None:
                                 "error_counts_json": json.dumps(dict(event.error_counts), separators=(",", ":")),
                                 "correlation_id": event.correlation_id,
                                 "user_agent": event.user_agent,
+                                "application_version": event.application_version,
                             })
                             if len(batch) >= 500:
                                 writer.write_table(pa.Table.from_pylist(batch, schema=schema))

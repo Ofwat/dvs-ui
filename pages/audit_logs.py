@@ -64,6 +64,8 @@ def _event_details(event) -> str:
         )
     if event.correlation_id:
         details.append(f"Reference: {event.correlation_id}")
+    if event.application_version:
+        details.append(f"Application version: {event.application_version}")
     return "; ".join(details)
 
 

@@ -34,13 +34,16 @@ class AzureSqlAuditLogRepository:
                         checks_selected_json NVARCHAR(MAX) NOT NULL DEFAULT '[]',
                         error_counts_json NVARCHAR(MAX) NOT NULL,
                         correlation_id NVARCHAR(128) NOT NULL,
-                        user_agent NVARCHAR(256) NOT NULL
+                        user_agent NVARCHAR(256) NOT NULL,
+                        application_version NVARCHAR(80) NOT NULL DEFAULT ''
                     );
                 END
             """)
             connection.exec_driver_sql("""
                 IF COL_LENGTH('dbo.audit_events', 'checks_selected_json') IS NULL
                     ALTER TABLE dbo.audit_events ADD checks_selected_json NVARCHAR(MAX) NOT NULL CONSTRAINT df_audit_checks DEFAULT '[]';
+                IF COL_LENGTH('dbo.audit_events', 'application_version') IS NULL
+                    ALTER TABLE dbo.audit_events ADD application_version NVARCHAR(80) NOT NULL CONSTRAINT df_audit_app_version DEFAULT '';
                 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name='ix_audit_events_time' AND object_id=OBJECT_ID('dbo.audit_events'))
                     CREATE INDEX ix_audit_events_time ON dbo.audit_events(occurred_at DESC, event_id DESC);
             """)
@@ -61,11 +64,13 @@ class AzureSqlAuditLogRepository:
                 INSERT INTO dbo.audit_events (
                     event_id, occurred_at, event_type, actor_id, actor_email, session_id,
                     page_path, target_id, target_type, filename, file_size_bytes,
-                    file_sha256, status, checks_selected_json, error_counts_json, correlation_id, user_agent
+                    file_sha256, status, checks_selected_json, error_counts_json, correlation_id, user_agent,
+                    application_version
                 ) VALUES (
                     :event_id, :occurred_at, :event_type, :actor_id, :actor_email, :session_id,
                     :page_path, :target_id, :target_type, :filename, :file_size_bytes,
-                    :file_sha256, :status, :checks_selected_json, :error_counts_json, :correlation_id, :user_agent
+                    :file_sha256, :status, :checks_selected_json, :error_counts_json, :correlation_id, :user_agent,
+                    :application_version
                 )
             """), {
                 "event_id": event.event_id, "occurred_at": event.occurred_at,
@@ -78,6 +83,7 @@ class AzureSqlAuditLogRepository:
                 "checks_selected_json": json.dumps(event.checks_selected, separators=(",", ":")),
                 "error_counts_json": json.dumps(dict(event.error_counts), separators=(",", ":")),
                 "correlation_id": event.correlation_id, "user_agent": event.user_agent,
+                "application_version": event.application_version,
             })
 
     @staticmethod
@@ -94,6 +100,7 @@ class AzureSqlAuditLogRepository:
             file_sha256=row["file_sha256"], status=row["status"], error_counts=counts,
             checks_selected=tuple(json.loads(row["checks_selected_json"] or "[]")),
             correlation_id=row["correlation_id"], user_agent=row["user_agent"],
+            application_version=row["application_version"],
         )
 
     def list_page(

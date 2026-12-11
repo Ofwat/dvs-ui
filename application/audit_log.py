@@ -42,6 +42,7 @@ class AuditEvent:
     error_counts: Mapping[str, int] = field(default_factory=dict)
     correlation_id: str = ""
     user_agent: str = ""
+    application_version: str = ""
     occurred_at: str = ""
     event_id: str = ""
 
@@ -161,6 +162,7 @@ def _normalize_event(event: AuditEvent) -> AuditEvent:
         error_counts=counts,
         correlation_id=_bounded_text(event.correlation_id, 128),
         user_agent=_bounded_text(event.user_agent, 256),
+        application_version=_bounded_text(event.application_version, 80),
         occurred_at=occurred_at,
         event_id=_bounded_text(event.event_id, 36) or str(uuid4()),
     )
