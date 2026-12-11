@@ -499,7 +499,18 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
         company_access = lambda submission_id, company_id, email: managed_public_flow.can_access_configured_company(
             current_session_scope(), submission_id, company_id, email
         )
-        if not can_access_context(context, principal, company_access):
+        has_access = can_access_context(context, principal, company_access)
+        if has_access and principal is not None:
+            try:
+                context = managed_public_flow.refresh_context_submission(
+                    context,
+                    current_session_scope(),
+                    submitter_email=principal.email,
+                    administrator=principal.role == "admin",
+                )
+            except LookupError:
+                has_access = False
+        if not has_access:
             return (
                 "govuk-service-navigation",
                 build_service_navigation([], class_name="govuk-service-navigation"),

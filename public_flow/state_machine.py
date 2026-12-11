@@ -91,7 +91,9 @@ class FlowContext:
                 selected_checks = raw_submission.get("selected_checks", ())
                 if (
                     not isinstance(selected_checks, (list, tuple))
+                    or len(selected_checks) > 32
                     or any(not isinstance(item, str) for item in selected_checks)
+                    or any(len(item) > 100 for item in selected_checks if isinstance(item, str))
                 ):
                     return cls()
                 submission_data = dict(raw_submission)
@@ -175,9 +177,13 @@ def transition(
         return FlowContext(state=FlowState.ENTER_SUBMISSION_ID)
 
     if event is TransitionEvent.SUBMIT_SUBMISSION_ID and context.state is FlowState.ENTER_SUBMISSION_ID:
+        if submission_id is not None and not isinstance(submission_id, str):
+            return replace(context, error="The submission ID is not valid. Check the ID and try again.")
         cleaned_id = (submission_id or "").strip()
         if not cleaned_id:
             return replace(context, error="Enter your submission ID.")
+        if len(cleaned_id) > 255 or any(ord(character) < 32 or ord(character) == 127 for character in cleaned_id):
+            return replace(context, error="The submission ID is not valid. Check the ID and try again.")
         return replace(
             context,
             state=FlowState.LOOKING_UP_SUBMISSION,
@@ -211,8 +217,12 @@ def transition(
         return replace(context, state=FlowState.UPLOAD_WORKBOOK, error="")
 
     if event is TransitionEvent.SUBMIT_WORKBOOK and context.state is FlowState.UPLOAD_WORKBOOK:
+        if filename is not None and not isinstance(filename, str):
+            return replace(context, error="Choose a valid Excel workbook (.xlsx) file.")
         if not filename:
             return replace(context, error="Select an Excel workbook (.xlsx) file.")
+        if len(filename) > 255 or any(ord(character) < 32 or ord(character) == 127 for character in filename):
+            return replace(context, error="Choose a valid Excel workbook (.xlsx) file.")
         if not filename.lower().endswith(".xlsx"):
             return replace(
                 context,

@@ -14,7 +14,6 @@ from application.basic_validation_reports import build_results_csv, build_result
 from application.basic_validation_models import (
     BasicValidationBusyError,
     BasicValidationInputError,
-    BasicValidationResult,
     BasicValidationRequest,
 )
 from components.validation_service import (
@@ -75,12 +74,23 @@ def _next_reset_count(value: int | str | None) -> int:
         return 1
 
 
+def _client_job_id(job: object) -> str | None:
+    """Read an opaque job ID from the untrusted browser store."""
+    if not isinstance(job, dict):
+        return None
+    job_id = job.get("job_id")
+    if not isinstance(job_id, str) or not job_id or len(job_id) > 255:
+        return None
+    return job_id
+
+
 def _restore_validation_display(validation_api, owner_id, job):
     """Rebuild the page view from an owner-scoped job after page re-entry."""
-    if not isinstance(job, dict) or not job.get("job_id"):
+    job_id = _client_job_id(job)
+    if job_id is None:
         return None
     try:
-        poll_result = validation_api.poll(owner_id, job["job_id"])
+        poll_result = validation_api.poll(owner_id, job_id)
     except Exception:
         return (
             True, None, "", True, None,
@@ -198,6 +208,13 @@ def register_basic_validation_callbacks(
         if not n_clicks:
             raise PreventUpdate
         if candidate_upload_error:
+            if not isinstance(candidate_upload_error, dict):
+                candidate_upload_error = None
+        if template_upload_error and not isinstance(template_upload_error, dict):
+            template_upload_error = None
+        if not isinstance(active_job, dict):
+            active_job = None
+        if candidate_upload_error:
             candidate_contents = None
             candidate_filename = candidate_upload_error.get("filename") or candidate_filename
         if template_upload_error:
@@ -208,7 +225,7 @@ def register_basic_validation_callbacks(
             candidate_filename=candidate_filename,
             template_contents=template_contents,
             template_filename=template_filename,
-            selected_checks=tuple(selected_checks or ()),
+            selected_checks=tuple(selected_checks) if isinstance(selected_checks, (list, tuple)) else (),
         )
         try:
             job_id = validation_api.start(owner_scope(), request)
@@ -318,11 +335,10 @@ def register_basic_validation_callbacks(
         final_reset_count: int | str | None,
         template_reset_count: int | str | None,
     ):
-        if not job:
+        job_id = _client_job_id(job)
+        if not job_id:
             return no_update, True, None, "", True, None, no_update, False, no_update, no_update, no_update, no_update, no_update, no_update, no_update
-        if "job_id" not in job:
-            return no_update, True, None, "", True, None, job, False, no_update, no_update, no_update, no_update, no_update, no_update, no_update
-        poll_result = validation_api.poll(owner_scope(), job["job_id"])
+        poll_result = validation_api.poll(owner_scope(), job_id)
         if poll_result.complete:
             result = (
                 poll_result.result.to_dict()
@@ -397,10 +413,11 @@ def register_basic_validation_callbacks(
         final_reset_count: int | str | None,
         template_reset_count: int | str | None,
     ):
-        if not n_clicks or not job or not job.get("job_id"):
+        job_id = _client_job_id(job)
+        if not n_clicks or not job_id:
             raise PreventUpdate
         try:
-            cancelled = validation_api.cancel(owner_scope(), job["job_id"])
+            cancelled = validation_api.cancel(owner_scope(), job_id)
         except Exception as exc:
             app.server.logger.warning("Basic workbook validation could not be cancelled (%s)", type(exc).__name__)
             raise PreventUpdate from None
@@ -418,14 +435,18 @@ def register_basic_validation_callbacks(
     @app.callback(
         Output("basic-validation-download", "data"),
         Input("basic-validation-download-button", "n_clicks"),
-        State("basic-validation-result-store", "data"),
+        State("basic-validation-job", "data"),
         prevent_initial_call=True,
     )
     @require_local_authenticated_user
-    def download_results(n_clicks: int | None, result: dict | None):
-        if not n_clicks or not result or result.get("status") not in {"passed", "failed", "incomplete"}:
+    def download_results(n_clicks: int | None, job: dict | None):
+        job_id = _client_job_id(job)
+        if not n_clicks or not job_id:
             raise PreventUpdate
-        validation_result = BasicValidationResult.from_dict(result)
+        poll_result = validation_api.poll(owner_scope(), job_id)
+        if not poll_result.complete or poll_result.result is None:
+            raise PreventUpdate
+        validation_result = poll_result.result
         return dcc.send_string(
             build_results_csv(validation_result),
             filename=build_results_filename(validation_result.candidate_filename),

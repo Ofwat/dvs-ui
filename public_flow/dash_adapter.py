@@ -35,6 +35,17 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         )
         if not can_access_context(context, principal, company_access):
             abort(403)
+        if context is None:
+            return None
+        try:
+            return flow.refresh_context_submission(
+                context,
+                owner_id_provider(),
+                submitter_email=principal.email,
+                administrator=principal.role == "admin",
+            )
+        except LookupError:
+            abort(403)
 
     @app.server.get("/submission-files/<submission_id>/template")
     def download_submission_template(submission_id: str):
@@ -72,7 +83,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         context = FlowContext.from_dict(raw_context)
         if pathname == PUBLIC_FLOW_NEW_SUBMISSION_PATH:
             return flow.start(context).to_dict()
-        require_flow_access(context)
+        context = require_flow_access(context)
         if context.admin_test and context.state is FlowState.SUBMISSION_FOUND and is_back_navigation(context, pathname):
             return pathname, FlowContext().to_dict()
         if pathname == PUBLIC_FLOW_ENTRY_PATH and context.state is FlowState.START:
@@ -97,7 +108,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         context = FlowContext.from_dict(raw_context)
         # Every ID submission starts a fresh public journey, clearing stale tab state.
         context = flow.start(context)
-        require_flow_access(context)
+        context = require_flow_access(context)
         principal = current_principal()
         context = flow.find_submission(
             context, owner_id_provider(), submission_id, submitter_email=principal.email
@@ -116,7 +127,9 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if not n_clicks:
             raise PreventUpdate
         context = FlowContext.from_dict(raw_context)
-        require_flow_access(context)
+        context = require_flow_access(context)
+        if context.state is not FlowState.SUBMISSION_FOUND:
+            return path_for_context(context), context.to_dict()
         context = flow.continue_to_upload(context)
         return path_for_context(context), context.to_dict()
 
@@ -142,7 +155,9 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
             # file selection and client-managed field error remain intact.
             return no_update, no_update, no_update, no_update
         context = FlowContext.from_dict(raw_context)
-        require_flow_access(context)
+        context = require_flow_access(context)
+        if context.state is not FlowState.UPLOAD_WORKBOOK:
+            return path_for_context(context), context.to_dict(), None, None
         context = flow.submit_workbook(
             context,
             owner_id_provider(),
@@ -191,7 +206,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if not n_intervals:
             raise PreventUpdate
         context = FlowContext.from_dict(raw_context)
-        require_flow_access(context)
+        context = require_flow_access(context)
         updated = flow.poll_validation(context, owner_id_provider())
         if updated == context:
             raise PreventUpdate
@@ -209,7 +224,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if not n_clicks:
             raise PreventUpdate
         context = FlowContext.from_dict(raw_context)
-        require_flow_access(context)
+        context = require_flow_access(context)
         updated = flow.cancel_validation(context, owner_id_provider())
         if updated == context:
             raise PreventUpdate
@@ -224,7 +239,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
     @authenticated_action
     def download_public_results(n_clicks, raw_context):
         context = FlowContext.from_dict(raw_context)
-        require_flow_access(context)
+        context = require_flow_access(context)
         if not n_clicks or not context.validation_job_id:
             raise PreventUpdate
         result = flow.get_validation_result(owner_id_provider(), context.validation_job_id)
@@ -244,7 +259,9 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if not n_clicks:
             raise PreventUpdate
         current_context = FlowContext.from_dict(raw_context)
-        require_flow_access(current_context)
+        current_context = require_flow_access(current_context)
+        if current_context.state is not FlowState.NEEDS_CHANGES:
+            return path_for_context(current_context), current_context.to_dict()
         context = transition(
             current_context,
             TransitionEvent.UPLOAD_CORRECTED_WORKBOOK,

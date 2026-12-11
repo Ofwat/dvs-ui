@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree as ET
+import zlib
 
 from openpyxl.utils.cell import range_boundaries
 from application.basic_validation_models import (
@@ -25,6 +26,10 @@ from application.basic_validation_models import (
 
 
 MAX_WORKBOOK_BYTES = 100 * 1024 * 1024
+MAX_PACKAGE_ENTRIES = 10_000
+MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
+MAX_PART_BYTES = 128 * 1024 * 1024
+MAX_WORKBOOK_XML_BYTES = 16 * 1024 * 1024
 MAX_CELLS_SCANNED = 10_000_000
 MAX_IN_MEMORY_CELLS_PER_WORKBOOK = 400_000
 SPARSE_DIMENSION_MIN_AREA = 250_000
@@ -48,11 +53,18 @@ def _decode_upload(
     label: str,
     field: str,
 ) -> bytes:
-    if not filename:
+    if not isinstance(filename, str) or not filename:
         raise BasicValidationInputError(f"Choose the {label}.", field)
+    if (
+        len(filename) > 255
+        or any(ord(character) < 32 or ord(character) == 127 for character in filename)
+        or "/" in filename
+        or "\\" in filename
+    ):
+        raise BasicValidationInputError(f"Choose a valid filename for the {label}.", field)
     if not filename.casefold().endswith(".xlsx"):
         raise BasicValidationInputError(f"The {label} must have a .xlsx extension.", field)
-    if not contents:
+    if not isinstance(contents, str) or not contents:
         raise BasicValidationInputError(f"Choose the {label}.", field)
     header, separator, payload = contents.partition(",")
     if not separator or ";base64" not in header.casefold():
@@ -74,11 +86,38 @@ def _validate_xlsx_container(workbook_bytes: bytes, label: str, field: str) -> N
     """Reject files with an .xlsx name that are not readable XLSX packages."""
     try:
         with ZipFile(BytesIO(workbook_bytes)) as package:
+            entries = package.infolist()
+            if len(entries) > MAX_PACKAGE_ENTRIES:
+                raise BasicValidationInputError(
+                    f"The {label} contains too many workbook parts to process safely.", field
+                )
+            total_size = 0
+            names: set[str] = set()
+            for entry in entries:
+                if entry.filename in names:
+                    raise BasicValidationInputError(
+                        f"The {label} contains duplicate workbook parts and could not be opened.", field
+                    )
+                names.add(entry.filename)
+                total_size += entry.file_size
+                if (
+                    entry.file_size > MAX_PART_BYTES
+                    or total_size > MAX_UNCOMPRESSED_BYTES
+                    or (entry.file_size and not entry.compress_size)
+                    or (entry.compress_size and entry.file_size / entry.compress_size > 1000)
+                ):
+                    raise BasicValidationInputError(
+                        f"The {label} is too large to process safely.", field
+                    )
             for required_part in ("[Content_Types].xml", "xl/workbook.xml", "xl/_rels/workbook.xml.rels"):
                 package.getinfo(required_part)
+            if package.getinfo("xl/workbook.xml").file_size > MAX_WORKBOOK_XML_BYTES:
+                raise BasicValidationInputError(
+                    f"The {label} workbook structure is too large to process safely.", field
+                )
             ET.fromstring(package.read("xl/workbook.xml"))
             ET.fromstring(package.read("xl/_rels/workbook.xml.rels"))
-    except (BadZipFile, KeyError, ET.ParseError, OSError):
+    except (BadZipFile, KeyError, ET.ParseError, OSError, RuntimeError, EOFError, zlib.error):
         raise BasicValidationInputError(
             f"The {label} is not a valid Excel workbook. Choose a valid .xlsx file.",
             field,
@@ -545,16 +584,30 @@ def validate_basic_request(request: BasicValidationRequest) -> None:
 def _validate_basic_request_inputs(
     request: BasicValidationRequest,
 ) -> tuple[set[str], bytes, bytes]:
-    selected = set(request.selected_checks)
+    if not isinstance(request, BasicValidationRequest):
+        raise BasicValidationInputError("The validation request could not be read. Try uploading the files again.")
+    selected: set[str] = set()
     errors: list[BasicValidationFieldError] = []
-    if selected - set(CHECK_LABELS):
+    if (
+        not isinstance(request.selected_checks, (list, tuple))
+        or any(not isinstance(check, str) for check in request.selected_checks)
+    ):
         errors.append(
             BasicValidationFieldError(
                 "checks",
                 "The selected validation checks are not recognised. Reload the page and try again.",
             )
         )
-    elif not selected:
+    else:
+        selected = set(request.selected_checks)
+    if not errors and selected - set(CHECK_LABELS):
+        errors.append(
+            BasicValidationFieldError(
+                "checks",
+                "The selected validation checks are not recognised. Reload the page and try again.",
+            )
+        )
+    elif not errors and not selected:
         errors.append(BasicValidationFieldError("checks", "Select at least one validation check."))
 
     candidate = None

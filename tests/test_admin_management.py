@@ -118,6 +118,7 @@ class AdminManagementTests(unittest.TestCase):
         self.assertEqual(resolved.state, FlowState.SUBMISSION_FOUND)
         self.assertEqual(resolved.submission.company_name, "Thames Water")
         self.assertEqual(resolved.submission.template_filename, "thames.xlsx")
+        self.assertEqual(resolved.submission.selected_checks, ("formula_difference", "sheet_structure"))
         allowed_principal = Principal(
             "tenant", "thames-user", "analyst@thameswater.co.uk", "Submitter", "Thames Water", "user"
         )
@@ -141,6 +142,30 @@ class AdminManagementTests(unittest.TestCase):
             ),
             ("thames.xlsx", self.template_b),
         )
+
+        forged = FlowContext(
+            state=FlowState.UPLOAD_WORKBOOK,
+            submission_id=self.submission.submission_id,
+            submission=Submission(
+                self.submission.submission_id,
+                "Forged process",
+                "Forged period",
+                "Forged company",
+                "attacker-template.xlsx",
+                company_id=resolved.submission.company_id,
+                selected_checks=("formula_error",),
+            ),
+        )
+        refreshed = public_flow.refresh_context_submission(
+            forged,
+            "user:tenant:thames-user",
+            submitter_email="analyst@thameswater.co.uk",
+        )
+        self.assertEqual(refreshed.submission.process_name, "Annual Returns")
+        self.assertEqual(refreshed.submission.period, "2026 to 2027")
+        self.assertEqual(refreshed.submission.company_name, "Thames Water")
+        self.assertEqual(refreshed.submission.template_filename, "thames.xlsx")
+        self.assertEqual(refreshed.submission.selected_checks, ("formula_difference", "sheet_structure"))
 
         denied = public_flow.find_submission(
             start,
@@ -167,6 +192,52 @@ class AdminManagementTests(unittest.TestCase):
             submitter_email="analyst@anglianwater.co.uk",
         )
         self.assertIsNone(matched)
+
+    def test_stale_public_context_observes_admin_close_and_reopen(self):
+        public_flow = ManagedPublicFlow(
+            ConfiguredSubmissionRepository(self.repository, SampleSubmissionRepository()),
+            ConfiguredTemplateRepository(self.repository, SampleTemplateRepository()),
+            validation=object(),
+        )
+        context = public_flow.find_submission(
+            FlowContext(state=FlowState.ENTER_SUBMISSION_ID),
+            "user:tenant:submitter",
+            self.submission.submission_id,
+            submitter_email="person@anglianwater.co.uk",
+        )
+        context = public_flow.continue_to_upload(context)
+        closed = self.application.update_submission(
+            ADMIN,
+            self.submission.submission_id,
+            self.submission.version,
+            "closed",
+            self.submission.selected_checks,
+        )
+
+        refreshed = public_flow.refresh_context_submission(
+            context,
+            "user:tenant:submitter",
+            submitter_email="person@anglianwater.co.uk",
+        )
+        self.assertEqual(refreshed.state, FlowState.SUBMISSION_CLOSED)
+        self.assertEqual(refreshed.submission.status, "closed")
+        self.assertEqual(refreshed.validation_job_id, "")
+
+        reopened = self.application.update_submission(
+            ADMIN,
+            closed.submission_id,
+            closed.version,
+            "open",
+            closed.selected_checks,
+        )
+        refreshed = public_flow.refresh_context_submission(
+            refreshed,
+            "user:tenant:submitter",
+            submitter_email="person@anglianwater.co.uk",
+        )
+        self.assertEqual(refreshed.state, FlowState.SUBMISSION_FOUND)
+        self.assertEqual(refreshed.submission.status, "open")
+        self.assertEqual(reopened.version, closed.version + 1)
 
     def test_public_flow_api_starts_admin_test_for_selected_company(self):
         submissions = ConfiguredSubmissionRepository(self.repository, SampleSubmissionRepository())

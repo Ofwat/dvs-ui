@@ -41,5 +41,14 @@ class ConfiguredSubmissionRepository:
             if len(companies) != 1:
                 return None
             company = companies[0]
-            return Submission(config.submission_id, config.process_name, config.period, company.name, company.template_filename, config.status, company.company_id)
+            return Submission(
+                config.submission_id,
+                config.process_name,
+                config.period,
+                company.name,
+                company.template_filename,
+                config.status,
+                company.company_id,
+                config.selected_checks,
+            )
         return self._demo.find(owner_id, submission_id)

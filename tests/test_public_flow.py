@@ -256,6 +256,13 @@ class PublicFlowTests(unittest.TestCase):
         self.assertEqual(context.state, FlowState.ENTER_SUBMISSION_ID)
         self.assertEqual(context.error, "Enter your submission ID.")
 
+    def test_malformed_or_oversized_submission_ids_are_rejected(self):
+        for value in ([], 123, "x" * 256, "bad\nvalue"):
+            with self.subTest(value_type=type(value).__name__):
+                context = self.flow.find_submission(self.context, self.owner_id, value)
+                self.assertEqual(context.state, FlowState.ENTER_SUBMISSION_ID)
+                self.assertIn("not valid", context.error)
+
     def test_invalid_upload_returns_to_upload_state_with_error(self):
         context = self.flow.submit_workbook(
             self._to_upload(), self.owner_id, "workbook.xlsm", "not an xlsx"
@@ -265,6 +272,15 @@ class PublicFlowTests(unittest.TestCase):
             context.error,
             "The Excel workbook (.xlsx) must have a .xlsx extension.",
         )
+
+    def test_malformed_or_oversized_client_filenames_are_rejected(self):
+        for value in ([], "x" * 256, "bad\nname.xlsx"):
+            with self.subTest(value_type=type(value).__name__):
+                context = self.flow.submit_workbook(
+                    self._to_upload(), self.owner_id, value, _upload(build_demo_template())
+                )
+                self.assertEqual(context.state, FlowState.UPLOAD_WORKBOOK)
+                self.assertIn("valid Excel workbook", context.error)
 
     def test_corrupt_xlsx_is_rejected_and_can_be_reuploaded(self):
         context = self.flow.submit_workbook(
@@ -321,6 +337,15 @@ class PublicFlowTests(unittest.TestCase):
         self.assertNotIn("contents", validating.to_dict())
 
     def test_malformed_or_stale_browser_context_resets_instead_of_breaking_deep_links(self):
+        base_submission = {
+            "submission_id": "id",
+            "process_name": "Process",
+            "period": "2026",
+            "company_name": "Company",
+            "template_filename": "template.xlsx",
+            "status": "open",
+            "company_id": "company-id",
+        }
         malformed_contexts = (
             "unexpected text",
             {"state": "unknown-state"},
@@ -328,6 +353,8 @@ class PublicFlowTests(unittest.TestCase):
             {"state": "submission_found", "submission": {"unexpected": "field"}},
             {"state": "validating", "validation_job_id": 123},
             {"state": "validating", "admin_test": "false"},
+            {"state": "submission_found", "submission": {**base_submission, "selected_checks": ["x"] * 33}},
+            {"state": "submission_found", "submission": {**base_submission, "selected_checks": ["x" * 101]}},
         )
         for raw_context in malformed_contexts:
             with self.subTest(raw_context=type(raw_context).__name__):

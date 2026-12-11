@@ -21,6 +21,7 @@ from web.basic_validation import (
     _result_view_for_fragment,
     _restore_validation_display,
     _should_preserve_result_view,
+    _client_job_id,
 )
 from application.basic_validation_reports import build_results_csv, build_results_filename
 from application.basic_validation_models import (
@@ -360,6 +361,43 @@ class BasicValidationTests(unittest.TestCase):
                 ("checks", "Select at least one validation check."),
             ],
         )
+
+    def test_request_validation_handles_malformed_client_types_without_crashing(self):
+        request = BasicValidationRequest(
+            candidate_contents=[],
+            candidate_filename=[],
+            template_contents=None,
+            template_filename="template.xlsx",
+            selected_checks=[{}],
+        )
+        with self.assertRaises(BasicValidationInputError) as error:
+            validate_basic_request(request)
+        self.assertEqual(
+            {item.field for item in error.exception.errors},
+            {"candidate_upload", "template_upload", "checks"},
+        )
+
+    def test_untrusted_job_store_accepts_only_bounded_string_ids(self):
+        self.assertEqual(_client_job_id({"job_id": "job-1"}), "job-1")
+        for job in (None, [], {"job_id": []}, {"job_id": ""}, {"job_id": "x" * 256}):
+            with self.subTest(job_type=type(job).__name__):
+                self.assertIsNone(_client_job_id(job))
+
+    def test_request_validation_rejects_packages_that_expand_past_the_safety_limit(self):
+        workbook_upload = _upload(Workbook())
+        request = BasicValidationRequest(
+            candidate_contents=workbook_upload,
+            candidate_filename="candidate.xlsx",
+            template_contents=workbook_upload,
+            template_filename="template.xlsx",
+            selected_checks=("formula_difference",),
+        )
+        with patch("services.basic_validation.MAX_UNCOMPRESSED_BYTES", 1):
+            with self.assertRaises(BasicValidationInputError) as error:
+                validate_basic_request(request)
+
+        self.assertEqual([item.field for item in error.exception.errors], ["candidate_upload", "template_upload"])
+        self.assertTrue(all("too large to process safely" in item.message for item in error.exception.errors))
 
     def test_checkboxes_are_available_but_not_preselected(self):
         def find_by_id(node, element_id):

@@ -145,6 +145,50 @@ class ManagedPublicFlow:
             submitter_email=submitter_email,
         ) is not None
 
+    def refresh_context_submission(
+        self,
+        context: FlowContext,
+        owner_id: str,
+        submitter_email: str = "",
+        *,
+        administrator: bool = False,
+    ) -> FlowContext:
+        """Replace browser-supplied submission details with repository data.
+
+        Dash's session store is client-controlled. It may carry navigation state,
+        but must never decide which template or checks the validator uses.
+        """
+        if context.submission is None:
+            return context
+        submission_id = context.submission_id or context.submission.submission_id
+        company_id = context.submission.company_id
+        submission = self.submissions.find(
+            owner_id,
+            submission_id,
+            company_id=company_id,
+            submitter_email="" if administrator else submitter_email,
+        )
+        if submission is None or (company_id and submission.company_id != company_id):
+            raise LookupError("The submission could not be found.")
+        refreshed = replace(context, submission_id=submission.submission_id, submission=submission)
+        if refreshed.state in {
+            FlowState.SUBMISSION_FOUND,
+            FlowState.SUBMISSION_CLOSED,
+            FlowState.UPLOAD_WORKBOOK,
+            FlowState.SERVICE_ERROR,
+        }:
+            if submission.status.casefold() != "open":
+                return replace(
+                    refreshed,
+                    state=FlowState.SUBMISSION_CLOSED,
+                    workbook_filename="",
+                    validation_job_id="",
+                    error="",
+                )
+            if refreshed.state is FlowState.SUBMISSION_CLOSED:
+                return replace(refreshed, state=FlowState.SUBMISSION_FOUND)
+        return refreshed
+
     def continue_to_upload(self, context: FlowContext) -> FlowContext:
         return transition(context, TransitionEvent.CONTINUE_TO_UPLOAD)
 
