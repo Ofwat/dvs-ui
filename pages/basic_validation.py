@@ -197,7 +197,16 @@ def build_basic_validation_detail(rule_code: str, result: dict):
     ]
     findings = [event for event in events if event["type"] in {"error", "warning"}]
     findings.extend(cell_level_formula_not_run)
-    not_run = [event for event in events if event["type"] == "not_run" and event not in cell_level_formula_not_run]
+    not_run = [
+        event
+        for event in events
+        if event["type"] == "not_run"
+        and not (
+            rule_code == "formula_error"
+            and event.get("sheet_name")
+            and event.get("cell_reference")
+        )
+    ]
 
     if findings:
         count = len(findings)

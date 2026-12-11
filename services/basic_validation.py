@@ -31,9 +31,9 @@ MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
 MAX_PART_BYTES = 128 * 1024 * 1024
 MAX_WORKBOOK_XML_BYTES = 16 * 1024 * 1024
 MAX_PACKAGE_METADATA_BYTES = 16 * 1024 * 1024
-MAX_IN_MEMORY_CELLS_PER_WORKBOOK = 400_000
+MAX_IN_MEMORY_CELLS_PER_WORKBOOK = 100_000
 # Keep pathological but valid spreadsheets inside a predictable worker budget.
-MAX_CELLS_SCANNED = 400_000
+MAX_CELLS_SCANNED = 100_000
 SPARSE_DIMENSION_MIN_AREA = 250_000
 SPARSE_DIMENSION_RATIO = 10
 EXCEL_ERROR_TOKENS = ["#DIV/0!", "#N/A", "#NAME?", "#REF!", "#VALUE!", "#NUM!", "#NULL!"]
@@ -396,6 +396,17 @@ def _should_use_in_memory_mode(candidate_bytes: bytes, template_bytes: bytes) ->
     repeatedly reparses worksheets. Keep moderate workbooks in memory and reserve
     read-only mode for workbooks above the existing per-workbook cell limit.
     """
+    profiles = _workbook_profiles_within_limits(candidate_bytes, template_bytes)
+    return all(
+        cell_count <= MAX_IN_MEMORY_CELLS_PER_WORKBOOK
+        for cell_count, _is_sparse in profiles
+    )
+
+
+def _workbook_profiles_within_limits(
+    candidate_bytes: bytes,
+    template_bytes: bytes,
+) -> tuple[tuple[int, bool], tuple[int, bool]]:
     profiles = (
         _workbook_scan_profile(candidate_bytes),
         _workbook_scan_profile(template_bytes),
@@ -411,10 +422,7 @@ def _should_use_in_memory_mode(candidate_bytes: bytes, template_bytes: bytes) ->
                 f"Each workbook must have no more than {MAX_CELLS_SCANNED:,} populated cells.",
                 field,
             )
-    return all(
-        cell_count <= MAX_IN_MEMORY_CELLS_PER_WORKBOOK
-        for cell_count, _is_sparse in profiles
-    )
+    return profiles
 
 
 def _serialise_result(
@@ -643,10 +651,10 @@ def validate_basic_workbooks(
 
 def validate_basic_request(request: BasicValidationRequest) -> None:
     """Validate fields and upload encodings before the web adapter clears them."""
-    # The worker repeats the full scan before invoking any workbook parser.
-    # Keep the request-thread preflight bounded to package metadata.
+    # Reject files over the measured cell budget before the Dash adapter clears
+    # the upload controls. The worker repeats this check before invoking parsers.
     _, candidate, template = _validate_basic_request_inputs(request, scan_all_xml=False)
-    del candidate, template
+    _workbook_profiles_within_limits(candidate, template)
 
 
 def _validate_basic_request_inputs(

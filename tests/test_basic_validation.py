@@ -53,6 +53,48 @@ def _upload(workbook: Workbook) -> str:
 
 
 class BasicValidationTests(unittest.TestCase):
+    def test_formula_error_detail_filters_many_cell_level_not_run_events_linearly(self):
+        class CountingEvent(dict):
+            equality_checks = 0
+
+            def __eq__(self, other):
+                type(self).equality_checks += 1
+                return super().__eq__(other)
+
+        finding_count = 200
+        events = [
+            CountingEvent(
+                type="not_run",
+                rule_code="formula_error",
+                rule_label="Formula error",
+                sheet_name="Data",
+                cell_reference=f"A{index}",
+                description="Cached formula result unavailable.",
+                actual_value=None,
+                expected_value=None,
+            )
+            for index in range(finding_count)
+        ]
+        result = {
+            "status": "incomplete",
+            "candidate_filename": "final.xlsx",
+            "outcomes": [
+                {
+                    "rule_code": "formula_error",
+                    "label": "Formula error",
+                    "status": "not_run",
+                    "issue_count": 0,
+                    "processed_count": finding_count,
+                }
+            ],
+            "events": events,
+        }
+
+        page = build_basic_validation_detail("formula_error", result)
+
+        self.assertIn(f"has {finding_count} findings for this check", str(page))
+        self.assertLess(CountingEvent.equality_checks, finding_count * 2)
+
     def test_completed_result_defaults_to_summary_and_opens_detail_only_by_fragment(self):
         result = BasicValidationResult(
             status="failed",
@@ -796,6 +838,26 @@ class BasicValidationTests(unittest.TestCase):
         ):
             with self.assertRaises(BasicValidationInputError):
                 _should_use_in_memory_mode(b"candidate", b"template")
+
+    def test_request_preflight_rejects_over_budget_workbooks_before_starting_a_job(self):
+        workbook = Workbook()
+        workbook.active["A1"] = "first"
+        workbook.active["A2"] = "second"
+        uploaded = _upload(workbook)
+        request = BasicValidationRequest(
+            uploaded,
+            "candidate.xlsx",
+            uploaded,
+            "template.xlsx",
+            ("formula_difference",),
+        )
+
+        with patch("services.basic_validation.MAX_CELLS_SCANNED", 1):
+            with self.assertRaises(BasicValidationInputError) as error:
+                validate_basic_request(request)
+
+        self.assertEqual(error.exception.field, "candidate_upload")
+        self.assertIn("no more than 1 populated cells", str(error.exception))
 
 
 if __name__ == "__main__":
