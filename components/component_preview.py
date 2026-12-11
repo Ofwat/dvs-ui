@@ -432,7 +432,6 @@ def build_component_preview(*, version: str = "development"):
             build_service_footer(
                 help_href="#component-preview-help",
                 report_href="#component-preview-report",
-                source_href="#component-preview-source",
                 version=version,
             ),
         ],

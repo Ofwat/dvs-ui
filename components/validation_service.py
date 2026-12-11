@@ -13,6 +13,8 @@ import dash_svg as svg
 from .choices import build_govuk_choice_markup
 from .footer import build_footer
 
+SOURCE_CODE_URL = "https://github.com/Ofwat/dvs-ui"
+
 def _described_by(*ids: str | None) -> str | None:
     value = " ".join(item for item in ids if item)
     return value or None
@@ -1015,7 +1017,6 @@ def build_service_footer(
     *,
     help_href: str,
     report_href: str,
-    source_href: str,
     version: str,
 ):
     """Add service help and reporting links to the shared GOV.UK footer."""
@@ -1023,7 +1024,7 @@ def build_service_footer(
         service_links=[
             ("Help using this service", help_href),
             ("Report a problem with this page", report_href),
-            ("Source code", source_href),
+            ("Source code", SOURCE_CODE_URL),
         ],
         version=version,
     )

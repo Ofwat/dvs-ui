@@ -170,7 +170,6 @@ app.layout = html.Div(
             children=build_service_footer(
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                source_href="#source-code",
                 version=APP_VERSION,
             ),
         ),
@@ -502,7 +501,6 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             build_service_footer(
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                source_href="#source-code",
                 version=APP_VERSION,
             ),
             {},
@@ -521,7 +519,6 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 build_service_footer(
                     help_href=f"{FLOW_PREVIEW_PATH}/help",
                     report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                    source_href="#source-code",
                     version=APP_VERSION,
                 ),
                 {},
@@ -543,7 +540,6 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             build_service_footer(
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                source_href="#source-code",
                 version=APP_VERSION,
             ),
             {},
@@ -582,7 +578,6 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             build_service_footer(
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                source_href="#source-code",
                 version=APP_VERSION,
             ),
             {},
@@ -622,7 +617,6 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 build_service_footer(
                     help_href=f"{FLOW_PREVIEW_PATH}/help",
                     report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                    source_href="#source-code",
                     version=APP_VERSION,
                 ),
                 {},
@@ -646,7 +640,6 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             build_service_footer(
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                source_href="#source-code",
                 version=APP_VERSION,
             ),
             {},
@@ -673,7 +666,6 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             build_service_footer(
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                source_href="#source-code",
                 version=APP_VERSION,
             ),
             {},
@@ -712,7 +704,6 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             build_service_footer(
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                source_href="#source-code",
                 version=APP_VERSION,
             ),
             {},
@@ -738,7 +729,6 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
             build_service_footer(
                 help_href=f"{FLOW_PREVIEW_PATH}/help",
                 report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
-                source_href="#source-code",
                 version=APP_VERSION,
             )
             if page["path"] in {"/", "/basic-validation"}

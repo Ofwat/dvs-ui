@@ -538,7 +538,6 @@ class ValidationServiceComponentTests(unittest.TestCase):
         component = build_service_footer(
             help_href="/help",
             report_href="/report",
-            source_href="https://github.com/example/project",
             version="1.2.3",
         )
         text = str(component.children)
@@ -549,7 +548,6 @@ class ValidationServiceComponentTests(unittest.TestCase):
         component = build_service_footer(
             help_href="/help",
             report_href="/report",
-            source_href="/source",
             version="1.2.3",
         )
         self.assertEqual(component.className, "govuk-footer")
@@ -563,6 +561,9 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertIn("Open Government Licence v3.0", str(meta.children))
         self.assertIn("Crown copyright", str(meta.children))
         self.assertEqual(service_links.children[0].children.children, "Help using this service")
+        source_link = service_links.children[2].children
+        self.assertEqual(source_link.children, "Source code")
+        self.assertEqual(source_link.href, "https://github.com/Ofwat/dvs-ui")
 
     def test_component_preview_exposes_the_component_test_page(self):
         preview = build_component_preview()
