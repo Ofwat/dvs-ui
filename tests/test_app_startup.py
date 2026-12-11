@@ -7,6 +7,7 @@ from pathlib import Path
 
 from flask import session
 
+from public_flow.state_machine import FlowContext, FlowState, Submission
 from services.identity.models import Principal
 
 
@@ -125,6 +126,114 @@ class AppStartupTests(unittest.TestCase):
                 ).to_session()
                 result = module.render_page("/basic-validation", None, None)
             self.assertIn("Upload your workbooks", str(result[4]))
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_direct_admin_test_url_hides_client_forged_company_details_from_users(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            context = FlowContext(
+                state=FlowState.SUBMISSION_FOUND,
+                submission_id="configured-submission",
+                submission=Submission(
+                    submission_id="configured-submission",
+                    process_name="PRIVATE PROCESS",
+                    period="PRIVATE PERIOD",
+                    company_name="PRIVATE COMPANY",
+                    template_filename="private-template.xlsx",
+                    company_id="configured-company",
+                ),
+                admin_test=False,
+            )
+            with module.app.server.test_request_context("/public-flow/submission-found"):
+                session["identity_principal"] = Principal(
+                    tenant_id="tenant",
+                    object_id="user",
+                    email="user@example.com",
+                    display_name="Example User",
+                    company_name="Example Company",
+                    role="user",
+                ).to_session()
+                result = module.render_page("/public-flow/submission-found", None, context.to_dict())
+            rendered = str(result[4])
+            self.assertIn("You cannot access this test submission", rendered)
+            self.assertNotIn("PRIVATE COMPANY", rendered)
+            self.assertNotIn("private-template.xlsx", rendered)
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_new_submission_route_ignores_stale_public_flow_session_state(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            stale_context = FlowContext(
+                state=FlowState.UPLOAD_WORKBOOK,
+                submission_id="aaaa-bbbb-cccc-1234",
+                submission=Submission(
+                    submission_id="aaaa-bbbb-cccc-1234",
+                    process_name="Quarterly Data",
+                    period="2026 to 2027, Quarter 2",
+                    company_name="Anglian Water",
+                    template_filename="AFW_QD_template.xlsx",
+                ),
+                workbook_filename="candidate.xlsx",
+                error="Select an Excel workbook (.xlsx) file.",
+            )
+            with module.app.server.test_request_context("/public-flow/new-submission"):
+                session["identity_principal"] = Principal(
+                    tenant_id="tenant",
+                    object_id="user",
+                    email="user@example.com",
+                    display_name="Example User",
+                    company_name="Example Company",
+                    role="user",
+                ).to_session()
+                result = module.render_page(
+                    "/public-flow/new-submission", None, stale_context.to_dict()
+                )
+            rendered = str(result[4])
+            self.assertIn("Enter your submission ID", rendered)
+            self.assertNotIn("Upload your workbook", rendered)
+            self.assertNotIn("Select an Excel workbook (.xlsx) file.", rendered)
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_direct_admin_url_rejects_a_user_but_remains_available_to_an_admin(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            with module.app.server.test_request_context("/admin/submissions"):
+                session["identity_principal"] = Principal(
+                    tenant_id="tenant",
+                    object_id="user",
+                    email="user@example.com",
+                    display_name="Example User",
+                    company_name="Example Company",
+                    role="user",
+                ).to_session()
+                user_result = module.render_page("/admin/submissions", None, None)
+            self.assertIn("You need an administrator account", str(user_result[4]))
+            with module.app.server.test_request_context("/admin/submissions"):
+                session["identity_principal"] = Principal(
+                    tenant_id="tenant",
+                    object_id="admin",
+                    email="admin@ofwat.gov.uk",
+                    display_name="Example Admin",
+                    company_name="Ofwat",
+                    role="admin",
+                ).to_session()
+                admin_result = module.render_page("/admin/submissions", None, None)
+            self.assertIn("Manage submissions", str(admin_result[4]))
         finally:
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)

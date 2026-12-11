@@ -27,6 +27,36 @@ AVAILABLE_CHECKS = (
 )
 
 
+def email_matches_pattern(email: str, pattern: str) -> bool:
+    """Match a verified email against an admin-configured exact address or domain."""
+    if not isinstance(email, str) or not isinstance(pattern, str):
+        return False
+    address = email.strip()
+    if address.count("@") != 1:
+        return False
+    local_part, domain = address.rsplit("@", 1)
+    if not local_part or not domain:
+        return False
+    configured = pattern.strip()
+    exact_local_part = None
+    if configured.startswith("*@"):
+        configured = configured[2:]
+    elif "@" in configured:
+        configured_local, configured_domain = configured.rsplit("@", 1)
+        if not configured_local:
+            return False
+        exact_local_part = configured_local
+        configured = configured_domain
+    try:
+        normalized_domain = domain.encode("idna").decode("ascii").casefold()
+        configured_domain = configured.encode("idna").decode("ascii").casefold()
+    except UnicodeError:
+        return False
+    return normalized_domain == configured_domain and (
+        exact_local_part is None or local_part.casefold() == exact_local_part.casefold()
+    )
+
+
 class AdminConfigurationRepository(Protocol):
     def list_submissions(self) -> tuple[SubmissionConfig, ...]: ...
     def get_submission(self, submission_id: str) -> SubmissionConfig | None: ...

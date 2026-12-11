@@ -29,6 +29,7 @@ from .navigation import back_path_for_context
 
 PUBLIC_FLOW_PATH = "/public-flow"
 PUBLIC_FLOW_ENTRY_PATH = f"{PUBLIC_FLOW_PATH}/start"
+PUBLIC_FLOW_NEW_SUBMISSION_PATH = f"{PUBLIC_FLOW_PATH}/new-submission"
 PUBLIC_FLOW_START_PATH = f"{PUBLIC_FLOW_PATH}/submission-id"
 
 

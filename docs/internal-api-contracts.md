@@ -131,7 +131,7 @@ The `BasicValidationJobs` API scopes submit, poll and cancel to the owner suppli
 `ManagedPublicFlow` is the application use case for the user-facing submission journey. It receives the submission lookup port, template read port and `BasicValidationApplication` API by constructor injection. It does not import Dash, Flask request state or the worker implementation.
 
 ```text
-SubmissionRepository.find(owner_id, submission_id) -> Submission | None
+SubmissionRepository.find(owner_id, submission_id, company_id="", submitter_email="") -> Submission | None
 TemplateRepository.get(owner_id, template_filename) -> bytes
 ManagedPublicFlow.find_submission(context, owner_id, submission_id) -> FlowContext
 ManagedPublicFlow.submit_workbook(context, owner_id, filename, contents) -> FlowContext
@@ -142,7 +142,7 @@ ManagedPublicFlow.get_validation_result(owner_id, job_id) -> ValidationResult | 
 
 The Dash adapter obtains `owner_id` from the trusted identity/session API and supplies it to every use-case call. `FlowContext` carries navigation state, display-safe submission metadata, the uploaded filename and an opaque job ID. It does not carry uploaded bytes or validation findings. When a job completes, the page and CSV download each retrieve results through the owner-scoped validation API; the browser cannot supply or modify the authoritative result. `LocalBasicValidationJobs` checks ownership on status/result reads.
 
-The composition root currently injects `SampleSubmissionRepository` and `SampleTemplateRepository`. They expose only one clearly labelled local fixture and do not persist configured submissions; the sample repository does not implement real submitter authorization. Replace both with configured, owner-authorizing adapters before production. The user journey otherwise runs the same four checks through `BasicValidationApplication` and the same local validation job adapter as the basic-validation page.
+The local composition root wraps the admin configuration repository with configured submission and template adapters, and retains one public demo fixture. Normal public lookup matches the authenticated user's verified email against the configured company email/domain patterns. A lookup succeeds only when exactly one company matches; no match or an ambiguous match is returned as not found. Template reads repeat this authorization check. The admin-only test route passes an explicit company ID after the admin use case verifies the selected company. The local configuration adapter is SQLite; replace it with Azure SQL and private Blob Storage for production. The user journey runs the same four checks through `BasicValidationApplication` and the same local validation job adapter as the basic-validation page.
 
 The local dashboard currently coordinates jobs through a process-local registry and a bounded set of isolated worker processes. This keeps workbook work off the Dash request handler and lets cancellation stop one job without interrupting another. It is not the production job store or queue: production must replace it with the durable job repository and queue contracts described above so jobs remain available across web workers and app instances.
 

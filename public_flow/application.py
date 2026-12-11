@@ -21,7 +21,7 @@ from .state_machine import FlowContext, FlowState, Submission, TransitionEvent, 
 class SubmissionRepository(Protocol):
     """Lookup port implemented by the configured-submission adapter."""
 
-    def find(self, owner_id: str, submission_id: str, company_id: str = "") -> Submission | None: ...
+    def find(self, owner_id: str, submission_id: str, company_id: str = "", submitter_email: str = "") -> Submission | None: ...
 
 
 class TemplateRepository(Protocol):
@@ -49,7 +49,7 @@ class SampleSubmissionRepository:
         status="closed",
     )
 
-    def find(self, owner_id: str, submission_id: str, company_id: str = "") -> Submission | None:
+    def find(self, owner_id: str, submission_id: str, company_id: str = "", submitter_email: str = "") -> Submission | None:
         candidates = (self.SAMPLE, self.CLOSED_SAMPLE)
         return next(
             (item for item in candidates if submission_id.strip().casefold() == item.submission_id.casefold()),
@@ -98,23 +98,52 @@ class ManagedPublicFlow:
             return self.cancel_validation(context, owner_id)
         return transition(context, TransitionEvent.GO_BACK)
 
-    def find_submission(self, context: FlowContext, owner_id: str, submission_id: str | None) -> FlowContext:
+    def find_submission(
+        self,
+        context: FlowContext,
+        owner_id: str,
+        submission_id: str | None,
+        submitter_email: str = "",
+    ) -> FlowContext:
         context = transition(context, TransitionEvent.SUBMIT_SUBMISSION_ID, submission_id=submission_id)
         if context.state is not FlowState.LOOKING_UP_SUBMISSION:
             return context
         try:
-            submission = self.submissions.find(owner_id, context.submission_id)
+            submission = self.submissions.find(owner_id, context.submission_id, submitter_email=submitter_email)
         except Exception:
             return transition(context, TransitionEvent.LOOKUP_FAILED)
         if submission is None:
             return transition(context, TransitionEvent.SUBMISSION_NOT_FOUND)
         return transition(context, TransitionEvent.SUBMISSION_RESOLVED, submission=submission)
 
-    def get_template(self, owner_id: str, submission_id: str, company_id: str = "") -> tuple[str, bytes]:
-        submission = self.submissions.find(owner_id, submission_id, company_id)
+    def get_template(
+        self,
+        owner_id: str,
+        submission_id: str,
+        company_id: str = "",
+        submitter_email: str = "",
+    ) -> tuple[str, bytes]:
+        submission = self.submissions.find(owner_id, submission_id, company_id, submitter_email)
         if submission is None:
             raise LookupError("The submission could not be found.")
         return submission.template_filename, self.templates.get(owner_id, submission.template_filename, company_id or submission.company_id, submission_id)
+
+    def can_access_configured_company(
+        self,
+        owner_id: str,
+        submission_id: str,
+        company_id: str,
+        submitter_email: str,
+    ) -> bool:
+        """Confirm a configured company context against the caller's trusted email."""
+        if not company_id or not submitter_email:
+            return False
+        return self.submissions.find(
+            owner_id,
+            submission_id,
+            company_id=company_id,
+            submitter_email=submitter_email,
+        ) is not None
 
     def continue_to_upload(self, context: FlowContext) -> FlowContext:
         return transition(context, TransitionEvent.CONTINUE_TO_UPLOAD)

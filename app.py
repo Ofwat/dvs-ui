@@ -70,10 +70,11 @@ from services.identity import (
 from services.identity.views import build_sign_in_page
 from services.identity.web import safe_local_path
 from public_flow.application import ManagedPublicFlow, SampleSubmissionRepository, SampleTemplateRepository
+from public_flow.authorization import can_access_context
 from public_flow.dash_adapter import register_public_flow_callbacks
 from public_flow.navigation import screen_for_context
 from public_flow.state_machine import FlowContext, FlowState
-from public_flow.views import PUBLIC_FLOW_PATH, build_public_flow_page
+from public_flow.views import PUBLIC_FLOW_NEW_SUBMISSION_PATH, PUBLIC_FLOW_PATH, build_public_flow_page
 from admin_flow.application import AdminManagementApplication
 from admin_flow.dash_adapter import register_admin_callbacks
 from admin_flow.file_validation import AdminConfigurationFileValidator
@@ -492,6 +493,33 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
         )
     if is_public_flow_route:
         context = FlowContext.from_dict(flow_context_data)
+        if normalized_path == PUBLIC_FLOW_NEW_SUBMISSION_PATH:
+            context = FlowContext()
+        principal = current_principal()
+        company_access = lambda submission_id, company_id, email: managed_public_flow.can_access_configured_company(
+            current_session_scope(), submission_id, company_id, email
+        )
+        if not can_access_context(context, principal, company_access):
+            return (
+                "govuk-service-navigation",
+                build_service_navigation([], class_name="govuk-service-navigation"),
+                build_phase(feedback_href=f"{FLOW_PREVIEW_PATH}/help", feedback_text="get help with the service"),
+                [],
+                html.Div(
+                    [
+                        html.H1("You cannot access this test submission", className="govuk-heading-xl"),
+                        html.P("You need an administrator account to use this configured company.", className="govuk-body"),
+                        dcc.Link("Return to the start page", href="/", className="govuk-link"),
+                    ]
+                ),
+                build_service_footer(
+                    help_href=f"{FLOW_PREVIEW_PATH}/help",
+                    report_href=f"{FLOW_PREVIEW_PATH}/report-problem",
+                    source_href="#source-code",
+                    version=APP_VERSION,
+                ),
+                {},
+            )
         screen = screen_for_context(context, pathname)
         validation_result = None
         if context.validation_job_id and context.state in {
@@ -560,7 +588,7 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
         nav_items = [
             {"label": "Manage submissions", "path": f"{FLOW_PREVIEW_PATH}/manage-submissions"},
             {"label": "Add submission", "path": f"{FLOW_PREVIEW_PATH}/add-submission"},
-            {"label": "Test submission", "path": "/public-flow/start"},
+            {"label": "Test submission", "path": PUBLIC_FLOW_NEW_SUBMISSION_PATH},
         ]
         active_path = get_admin_navigation_path(slug) if admin_navigation else ""
         nav_children = build_service_navigation(

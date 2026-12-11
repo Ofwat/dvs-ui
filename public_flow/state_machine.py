@@ -74,23 +74,59 @@ class FlowContext:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "FlowContext":
-        data = data or {}
-        raw_submission = data.get("submission")
-        if raw_submission:
-            submission_data = dict(raw_submission)
-            submission_data["selected_checks"] = tuple(submission_data.get("selected_checks", ()))
-            submission = Submission(**submission_data)
-        else:
+        if not isinstance(data, dict):
+            return cls()
+        try:
+            raw_submission = data.get("submission")
             submission = None
-        return cls(
-            state=FlowState(data.get("state", FlowState.START.value)),
-            submission_id=str(data.get("submission_id", "")),
-            submission=submission,
-            workbook_filename=str(data.get("workbook_filename", "")),
-            error=str(data.get("error", "")),
-            validation_job_id=str(data.get("validation_job_id", "")),
-            admin_test=bool(data.get("admin_test", False)),
-        )
+            if raw_submission is not None:
+                if not isinstance(raw_submission, dict):
+                    return cls()
+                expected_fields = {
+                    "submission_id", "process_name", "period", "company_name",
+                    "template_filename", "status", "company_id", "selected_checks",
+                }
+                if set(raw_submission) - expected_fields:
+                    return cls()
+                selected_checks = raw_submission.get("selected_checks", ())
+                if (
+                    not isinstance(selected_checks, (list, tuple))
+                    or any(not isinstance(item, str) for item in selected_checks)
+                ):
+                    return cls()
+                submission_data = dict(raw_submission)
+                submission_data["selected_checks"] = tuple(selected_checks)
+                submission = Submission(**submission_data)
+                if any(
+                    not isinstance(value, str)
+                    for value in (
+                        submission.submission_id, submission.process_name, submission.period,
+                        submission.company_name, submission.template_filename, submission.status,
+                        submission.company_id,
+                    )
+                ):
+                    return cls()
+
+            state = FlowState(data.get("state", FlowState.START.value))
+            submission_id = data.get("submission_id", "")
+            workbook_filename = data.get("workbook_filename", "")
+            error = data.get("error", "")
+            validation_job_id = data.get("validation_job_id", "")
+            admin_test = data.get("admin_test", False)
+            if (
+                any(not isinstance(value, str) for value in (submission_id, workbook_filename, error, validation_job_id))
+                or not isinstance(admin_test, bool)
+                or len(submission_id) > 255
+                or len(workbook_filename) > 255
+                or len(error) > 4000
+                or len(validation_job_id) > 255
+            ):
+                return cls()
+            return cls(state, submission_id, submission, workbook_filename, error, validation_job_id, admin_test)
+        except (TypeError, ValueError, KeyError):
+            # Browser session storage is client-controlled; invalid or stale
+            # serialized state must not turn a direct link into a server error.
+            return cls()
 
 
 class InvalidTransition(ValueError):

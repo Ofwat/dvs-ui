@@ -2,6 +2,7 @@
 
 from public_flow.application import SampleSubmissionRepository, SampleTemplateRepository
 from public_flow.state_machine import Submission
+from .application import email_matches_pattern
 
 
 class ConfiguredTemplateRepository:
@@ -23,13 +24,22 @@ class ConfiguredSubmissionRepository:
         self._admin = admin_repository
         self._demo = demo_repository
 
-    def find(self, owner_id: str, submission_id: str, company_id: str = ""):
-        if company_id:
-            config = self._admin.get_submission(submission_id)
-            if config is None:
+    def find(self, owner_id: str, submission_id: str, company_id: str = "", submitter_email: str = ""):
+        config = self._admin.get_submission(submission_id)
+        if config is not None:
+            if company_id:
+                companies = [item for item in config.companies if item.company_id == company_id]
+                if submitter_email:
+                    companies = [item for item in companies if email_matches_pattern(submitter_email, item.email_pattern)]
+            elif submitter_email:
+                companies = [
+                    item for item in config.companies
+                    if email_matches_pattern(submitter_email, item.email_pattern)
+                ]
+            else:
+                companies = []
+            if len(companies) != 1:
                 return None
-            company = next((item for item in config.companies if item.company_id == company_id), None)
-            if company is None:
-                return None
+            company = companies[0]
             return Submission(config.submission_id, config.process_name, config.period, company.name, company.template_filename, config.status, company.company_id)
         return self._demo.find(owner_id, submission_id)

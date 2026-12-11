@@ -206,6 +206,24 @@ class PublicFlowTests(unittest.TestCase):
         self.assertEqual(restarted.state, FlowState.ENTER_SUBMISSION_ID)
         self.assertEqual(restarted.validation_job_id, "")
 
+    def test_start_now_resets_a_stale_upload_error_and_submission(self):
+        stale_context = FlowContext(
+            state=FlowState.UPLOAD_WORKBOOK,
+            submission_id="aaaa-bbbb-cccc-1234",
+            submission=SampleSubmissionRepository.SAMPLE,
+            workbook_filename="candidate.xlsx",
+            error="Select an Excel workbook (.xlsx) file.",
+        )
+
+        restarted = self.flow.start(stale_context)
+
+        self.assertEqual(restarted.state, FlowState.ENTER_SUBMISSION_ID)
+        self.assertEqual(restarted.submission_id, "")
+        self.assertIsNone(restarted.submission)
+        self.assertEqual(restarted.workbook_filename, "")
+        self.assertEqual(restarted.error, "")
+        self.assertEqual(restarted.validation_job_id, "")
+
     def test_unknown_id_returns_to_entry_state_with_error(self):
         context = self.flow.find_submission(self.context, self.owner_id, "not-a-submission")
         self.assertEqual(context.state, FlowState.ENTER_SUBMISSION_ID)
@@ -301,6 +319,19 @@ class PublicFlowTests(unittest.TestCase):
         )
         self.assertEqual(FlowContext.from_dict(validating.to_dict()), validating)
         self.assertNotIn("contents", validating.to_dict())
+
+    def test_malformed_or_stale_browser_context_resets_instead_of_breaking_deep_links(self):
+        malformed_contexts = (
+            "unexpected text",
+            {"state": "unknown-state"},
+            {"state": "submission_found", "submission": []},
+            {"state": "submission_found", "submission": {"unexpected": "field"}},
+            {"state": "validating", "validation_job_id": 123},
+            {"state": "validating", "admin_test": "false"},
+        )
+        for raw_context in malformed_contexts:
+            with self.subTest(raw_context=type(raw_context).__name__):
+                self.assertEqual(FlowContext.from_dict(raw_context), FlowContext())
 
     def test_browser_history_resolves_managed_screen_from_session_state(self):
         validating = FlowContext(

@@ -23,7 +23,7 @@ def build_home_masthead():
                         ),
                         build_start_button(
                             "Start now",
-                            address="/public-flow/start",
+                            address="/public-flow/new-submission",
                             inverse=True,
                         ),
                     ],
