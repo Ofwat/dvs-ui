@@ -1,0 +1,16 @@
+services:
+  dashboard:
+    build: .
+    ports:
+      - "8050:8050"
+    environment:
+      APP_ENV: local
+      DASH_SECRET_KEY: local-docker-only-change-me
+      DVS_DATABASE_PATH: /app/instance/validation_service.sqlite3
+    volumes:
+      - dvs_local_config:/app/instance
+    # LocalBasicValidationJobs owns local worker processes and scratch files.
+    # This service does not connect to Azure SQL, Queue or Blob Storage.
+
+volumes:
+  dvs_local_config:

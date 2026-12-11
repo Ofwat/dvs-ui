@@ -1,0 +1,6 @@
+# Optional hosted job backend. Not needed by local Conda/Desktop flows.
+azure-identity>=1.18,<2
+azure-storage-blob>=12.23,<13
+azure-storage-queue>=12.12,<13
+sqlalchemy[mssql-python]>=2.1,<2.2
+waitress>=3,<4

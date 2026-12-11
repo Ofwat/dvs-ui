@@ -28,8 +28,8 @@ from components.phase import build_phase
 from pages import DEFAULT_PAGE, get_navigation_pages, get_page_by_path
 from web.basic_validation import register_basic_validation_callbacks
 from application.basic_validation import BasicValidationApplication
+from services.validation_job_composition import build_validation_jobs
 from application.version import get_application_version
-from services.local_basic_validation_jobs import LocalBasicValidationJobs
 from services.github_desktop_updates import GitHubDesktopUpdateService
 from services.local_desktop_update_jobs import LocalDesktopUpdateJobs
 from services.windows_desktop_restart import WindowsDesktopRestart
@@ -178,7 +178,8 @@ app.layout = html.Div(
 )
 
 register_online_mode_callbacks(app)
-basic_validation_api = BasicValidationApplication(LocalBasicValidationJobs())
+basic_validation_jobs = build_validation_jobs(APP_ENV)
+basic_validation_api = BasicValidationApplication(basic_validation_jobs)
 register_basic_validation_callbacks(app, basic_validation_api, current_session_scope)
 admin_database_path = os.getenv(
     "DVS_DATABASE_PATH",
