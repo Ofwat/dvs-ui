@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from dataclasses import dataclass
 from io import BytesIO
 import posixpath
 import tempfile
@@ -182,38 +183,22 @@ def _validate_xlsx_container(
         ) from None
 
 
-def _template_input_colours(template_bytes: bytes) -> list[str]:
-    """Infer input colours from stored blank, solid-RGB cells in an XLSX package.
+@dataclass(frozen=True)
+class _WorkbookProfile:
+    sheet_names: tuple[str, ...]
+    stored_cell_count: int
+    has_inflated_sparse_range: bool
+    input_colours: tuple[str, ...] = ()
 
-    Stream the worksheet XML so sparse files with an inflated used-range dimension do not
-    expand into millions of empty cells during this metadata scan.
-    """
-    colours: set[str] = set()
+
+def _inspect_workbook(
+    workbook_bytes: bytes,
+    *,
+    collect_input_colours: bool = False,
+) -> _WorkbookProfile:
+    """Read sheet names, stored-cell counts and optional input fills in one ZIP pass."""
     main = f"{{{_SHEET_NS}}}"
-    with ZipFile(BytesIO(template_bytes)) as package:
-        styles = ET.fromstring(package.read("xl/styles.xml"))
-        fills_node = styles.find(f"{main}fills")
-        cell_xfs_node = styles.find(f"{main}cellXfs")
-        fill_colours: list[str | None] = []
-        for fill in fills_node if fills_node is not None else ():
-            pattern = fill.find(f"{main}patternFill")
-            foreground = pattern.find(f"{main}fgColor") if pattern is not None else None
-            rgb = foreground.get("rgb", "") if foreground is not None else ""
-            if pattern is None or pattern.get("patternType") != "solid" or not rgb:
-                fill_colours.append(None)
-                continue
-            rgb = rgb[-6:].upper()
-            fill_colours.append(f"#{rgb}" if len(rgb) == 6 and rgb != "FFFFFF" else None)
-
-        style_colours: list[str | None] = []
-        for style in cell_xfs_node if cell_xfs_node is not None else ():
-            try:
-                fill_id = int(style.get("fillId", "0"))
-            except ValueError:
-                style_colours.append(None)
-                continue
-            style_colours.append(fill_colours[fill_id] if fill_id < len(fill_colours) else None)
-
+    with ZipFile(BytesIO(workbook_bytes)) as package:
         workbook = ET.fromstring(package.read("xl/workbook.xml"))
         relationships = ET.fromstring(package.read("xl/_rels/workbook.xml.rels"))
         targets = {
@@ -223,40 +208,108 @@ def _template_input_colours(template_bytes: bytes) -> list[str]:
         }
         sheets = workbook.find(f"{main}sheets")
         if sheets is None:
-            raise ValueError("The template workbook has no worksheets.")
+            raise ValueError("The workbook has no worksheets.")
+        sheet_names = tuple(sheet.get("name", "") for sheet in sheets)
+
+        style_colours: list[str | None] = []
+        if collect_input_colours:
+            styles = ET.fromstring(package.read("xl/styles.xml"))
+            fills_node = styles.find(f"{main}fills")
+            cell_xfs_node = styles.find(f"{main}cellXfs")
+            fill_colours: list[str | None] = []
+            for fill in fills_node if fills_node is not None else ():
+                pattern = fill.find(f"{main}patternFill")
+                foreground = pattern.find(f"{main}fgColor") if pattern is not None else None
+                rgb = foreground.get("rgb", "") if foreground is not None else ""
+                if pattern is None or pattern.get("patternType") != "solid" or not rgb:
+                    fill_colours.append(None)
+                    continue
+                rgb = rgb[-6:].upper()
+                fill_colours.append(f"#{rgb}" if len(rgb) == 6 and rgb != "FFFFFF" else None)
+
+            for style in cell_xfs_node if cell_xfs_node is not None else ():
+                try:
+                    fill_id = int(style.get("fillId", "0"))
+                except ValueError:
+                    style_colours.append(None)
+                    continue
+                style_colours.append(
+                    fill_colours[fill_id] if fill_id < len(fill_colours) else None
+                )
+
+        total_cell_count = 0
+        has_inflated_sparse_range = False
+        input_colours: set[str] = set()
         for sheet in sheets:
-            relationship_id = sheet.get(f"{{{_REL_NS}}}id")
-            target = targets.get(relationship_id)
+            target = targets.get(sheet.get(f"{{{_REL_NS}}}id"))
             if not target:
                 continue
             worksheet_path = posixpath.normpath(
                 target.lstrip("/") if target.startswith("/") else posixpath.join("xl", target)
             )
             if not worksheet_path.startswith("xl/"):
-                raise ValueError("The template contains an invalid worksheet reference.")
+                raise ValueError("The workbook contains an invalid worksheet reference.")
+
+            dimension_ref = "A1"
+            stored_cell_count = 0
             with package.open(worksheet_path) as worksheet_xml:
-                for _, cell in ET.iterparse(worksheet_xml, events=("end",)):
-                    if cell.tag != f"{main}c":
-                        continue
-                    try:
-                        style_id = int(cell.get("s", "0"))
-                    except ValueError:
-                        cell.clear()
-                        continue
-                    colour = style_colours[style_id] if style_id < len(style_colours) else None
-                    if colour:
-                        has_value = (
-                            cell.find(f"{main}f") is not None
-                            or cell.find(f"{main}is") is not None
-                            or (
-                                (value := cell.find(f"{main}v")) is not None
-                                and value.text not in (None, "")
+                for _, element in ET.iterparse(worksheet_xml, events=("end",)):
+                    if element.tag == f"{main}dimension":
+                        dimension_ref = element.get("ref", "A1")
+                        element.clear()
+                    elif element.tag == f"{main}c":
+                        stored_cell_count += 1
+                        if collect_input_colours:
+                            try:
+                                style_id = int(element.get("s", "0"))
+                            except ValueError:
+                                style_id = -1
+                            colour = (
+                                style_colours[style_id]
+                                if 0 <= style_id < len(style_colours)
+                                else None
                             )
-                        )
-                        if not has_value:
-                            colours.add(colour)
-                    cell.clear()
-    return sorted(colours)
+                            if colour:
+                                has_value = (
+                                    element.find(f"{main}f") is not None
+                                    or element.find(f"{main}is") is not None
+                                    or (
+                                        (value := element.find(f"{main}v")) is not None
+                                        and value.text not in (None, "")
+                                    )
+                                )
+                                if not has_value:
+                                    input_colours.add(colour)
+                        element.clear()
+                        if (
+                            not collect_input_colours
+                            and total_cell_count + stored_cell_count > MAX_CELLS_SCANNED
+                        ):
+                            return _WorkbookProfile(
+                                sheet_names,
+                                MAX_CELLS_SCANNED + 1,
+                                has_inflated_sparse_range,
+                            )
+
+            min_column, min_row, max_column, max_row = range_boundaries(dimension_ref)
+            dimension_area = (max_column - min_column + 1) * (max_row - min_row + 1)
+            if (
+                dimension_area >= SPARSE_DIMENSION_MIN_AREA
+                and dimension_area >= max(1, stored_cell_count) * SPARSE_DIMENSION_RATIO
+            ):
+                has_inflated_sparse_range = True
+            total_cell_count += stored_cell_count
+    return _WorkbookProfile(
+        sheet_names,
+        total_cell_count,
+        has_inflated_sparse_range,
+        tuple(sorted(input_colours)),
+    )
+
+
+def _template_input_colours(template_bytes: bytes) -> list[str]:
+    """Infer input colours from stored blank, solid-RGB cells in an XLSX package."""
+    return list(_inspect_workbook(template_bytes, collect_input_colours=True).input_colours)
 
 
 def _validation_config(
@@ -313,16 +366,6 @@ def _validation_config(
     }
 
 
-def _worksheet_names(workbook_bytes: bytes) -> tuple[str, ...]:
-    """Read workbook tab names directly from the bounded XLSX package."""
-    with ZipFile(BytesIO(workbook_bytes)) as package:
-        workbook = ET.fromstring(package.read("xl/workbook.xml"))
-    sheets = workbook.find(f"{{{_SHEET_NS}}}sheets")
-    if sheets is None:
-        return ()
-    return tuple(sheet.get("name", "") for sheet in sheets)
-
-
 def _shape_label(rows: int, columns: int) -> str:
     row_label = "row" if rows == 1 else "rows"
     column_label = "column" if columns == 1 else "columns"
@@ -345,53 +388,8 @@ def _shape_change_description(actual: dict[str, int], expected: dict[str, int]) 
 
 def _workbook_scan_profile(workbook_bytes: bytes) -> tuple[int, bool]:
     """Return total stored cells and whether any sheet has an inflated sparse range."""
-    main = f"{{{_SHEET_NS}}}"
-    with ZipFile(BytesIO(workbook_bytes)) as package:
-        workbook = ET.fromstring(package.read("xl/workbook.xml"))
-        relationships = ET.fromstring(package.read("xl/_rels/workbook.xml.rels"))
-        targets = {
-            relationship.get("Id"): relationship.get("Target")
-            for relationship in relationships.findall(f"{{{_PACKAGE_REL_NS}}}Relationship")
-            if relationship.get("TargetMode") != "External"
-        }
-        sheets = workbook.find(f"{main}sheets")
-        if sheets is None:
-            raise ValueError("The workbook has no worksheets.")
-
-        total_cell_count = 0
-        has_inflated_sparse_range = False
-        for sheet in sheets:
-            target = targets.get(sheet.get(f"{{{_REL_NS}}}id"))
-            if not target:
-                continue
-            worksheet_path = posixpath.normpath(
-                target.lstrip("/") if target.startswith("/") else posixpath.join("xl", target)
-            )
-            if not worksheet_path.startswith("xl/"):
-                raise ValueError("The workbook contains an invalid worksheet reference.")
-
-            dimension_ref = "A1"
-            stored_cell_count = 0
-            with package.open(worksheet_path) as worksheet_xml:
-                for _, element in ET.iterparse(worksheet_xml, events=("end",)):
-                    if element.tag == f"{main}dimension":
-                        dimension_ref = element.get("ref", "A1")
-                        element.clear()
-                    elif element.tag == f"{main}c":
-                        stored_cell_count += 1
-                        element.clear()
-                        if total_cell_count + stored_cell_count > MAX_CELLS_SCANNED:
-                            return MAX_CELLS_SCANNED + 1, has_inflated_sparse_range
-
-            min_column, min_row, max_column, max_row = range_boundaries(dimension_ref)
-            dimension_area = (max_column - min_column + 1) * (max_row - min_row + 1)
-            if (
-                dimension_area >= SPARSE_DIMENSION_MIN_AREA
-                and dimension_area >= max(1, stored_cell_count) * SPARSE_DIMENSION_RATIO
-            ):
-                has_inflated_sparse_range = True
-            total_cell_count += stored_cell_count
-        return total_cell_count, has_inflated_sparse_range
+    profile = _inspect_workbook(workbook_bytes)
+    return profile.stored_cell_count, profile.has_inflated_sparse_range
 
 
 def _should_use_in_memory_mode(candidate_bytes: bytes, template_bytes: bytes) -> bool:
@@ -415,6 +413,28 @@ def _workbook_profiles_within_limits(
     profiles = (
         _workbook_scan_profile(candidate_bytes),
         _workbook_scan_profile(template_bytes),
+    )
+    for profile, label, field in zip(
+        profiles,
+        ("final Excel workbook", "Excel template"),
+        ("candidate_upload", "template_upload"),
+    ):
+        if profile[0] > MAX_CELLS_SCANNED:
+            raise BasicValidationInputError(
+                f"The {label} contains too many populated cells to process safely. "
+                f"Each workbook must have no more than {MAX_CELLS_SCANNED:,} populated cells.",
+                field,
+            )
+    return profiles
+
+
+def _validate_workbook_profiles(
+    candidate_profile: _WorkbookProfile,
+    template_profile: _WorkbookProfile,
+) -> tuple[tuple[int, bool], tuple[int, bool]]:
+    profiles = tuple(
+        (profile.stored_cell_count, profile.has_inflated_sparse_range)
+        for profile in (candidate_profile, template_profile)
     )
     for profile, label, field in zip(
         profiles,
@@ -604,12 +624,18 @@ def validate_basic_workbooks(
 ) -> BasicValidationResult:
     """Run selected DataPrepKit checks; upload bytes are deleted when this call returns."""
     selected, candidate_bytes, template_bytes = _validate_basic_request_inputs(request)
-    candidate_sheet_names = _worksheet_names(candidate_bytes)
-    template_sheet_names = _worksheet_names(template_bytes)
-    input_colours = _template_input_colours(template_bytes) if "unexpected_formula" in selected else []
-    use_in_memory_mode = _should_use_in_memory_mode(
-        candidate_bytes,
+    candidate_profile = _inspect_workbook(candidate_bytes)
+    template_profile = _inspect_workbook(
         template_bytes,
+        collect_input_colours="unexpected_formula" in selected,
+    )
+    candidate_sheet_names = candidate_profile.sheet_names
+    template_sheet_names = template_profile.sheet_names
+    input_colours = list(template_profile.input_colours)
+    profiles = _validate_workbook_profiles(candidate_profile, template_profile)
+    use_in_memory_mode = all(
+        cell_count <= MAX_IN_MEMORY_CELLS_PER_WORKBOOK
+        for cell_count, _is_sparse in profiles
     )
 
     try:
