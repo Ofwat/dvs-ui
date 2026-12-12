@@ -714,7 +714,7 @@ class PublicFlowTests(unittest.TestCase):
         self.assertIn("govuk-notification-banner--success", markup)
         self.assertIn("final.xlsx passed all four validation checks", markup)
         self.assertIn("Check status", markup)
-        self.assertIn("Items checked", markup)
+        self.assertNotIn("Items checked", markup)
         self.assertNotIn("Cells checked", markup)
         self.assertIn("Formula difference", markup)
         self.assertNotIn("File checked", markup)
@@ -800,7 +800,6 @@ class PublicFlowTests(unittest.TestCase):
             (
                 "sheet_structure",
                 "Structure difference",
-                "Items checked",
                 [
                     {
                         "type": "error", "sheet_name": "G1", "cell_reference": None,
@@ -828,7 +827,6 @@ class PublicFlowTests(unittest.TestCase):
             (
                 "formula_error",
                 "Formula error",
-                "Cells checked",
                 [
                     {
                         "type": "error", "sheet_name": "A1", "cell_reference": "B1",
@@ -850,7 +848,6 @@ class PublicFlowTests(unittest.TestCase):
             (
                 "formula_difference",
                 "Formula difference",
-                "Cells checked",
                 [
                     {"type": "error", "sheet_name": "A1", "cell_reference": "B2", "expected_value": "=SUM(A1:A2)", "actual_value": "=A1+A2", "description": "Formula changed"},
                     {"type": "error", "sheet_name": "A3", "cell_reference": "F4", "expected_value": "=A1", "actual_value": "15", "description": "Formula removed"},
@@ -866,7 +863,6 @@ class PublicFlowTests(unittest.TestCase):
             (
                 "unexpected_formula",
                 "Unexpected formula",
-                "Cells checked",
                 [
                     {
                         "type": "error", "sheet_name": "Inputs", "cell_reference": "H13",
@@ -879,7 +875,7 @@ class PublicFlowTests(unittest.TestCase):
             ),
         )
 
-        for rule_code, label, items_header, events, expected_headers, expected_rows in cases:
+        for rule_code, label, events, expected_headers, expected_rows in cases:
             with self.subTest(rule_code=rule_code):
                 result = {
                     "status": "failed",
@@ -897,7 +893,7 @@ class PublicFlowTests(unittest.TestCase):
                 page = build_public_flow_page(f"results/{rule_code}", context, result)
                 status_table = page.children[4]
                 findings_table = page.children[6]
-                self.assertEqual(_table_headers(status_table)[-1], items_header)
+                self.assertEqual(_table_headers(status_table), ["Status", "Issues"])
                 self.assertEqual(_table_headers(findings_table), expected_headers)
                 self.assertEqual(_table_rows(findings_table), expected_rows)
 

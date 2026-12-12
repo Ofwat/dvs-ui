@@ -173,7 +173,8 @@ class BasicValidationTests(unittest.TestCase):
 
         self.assertIn("1 issue found", markup)
         self.assertIn("Check status", markup)
-        self.assertIn("Items checked", markup)
+        self.assertNotIn("Items checked", markup)
+        self.assertNotIn("Cells checked", markup)
         self.assertIn("#basic-validation-detail-formula_difference", markup)
         self.assertNotIn("=SUM(A1:A2)", markup)
         self.assertNotIn("Findings", markup)
@@ -417,17 +418,28 @@ class BasicValidationTests(unittest.TestCase):
         workbook = load_workbook(BytesIO(result_bytes), data_only=False)
         self.assertEqual(workbook.sheetnames, ["Summary", "Formula differences", "Formula errors"])
         summary_rows = list(workbook["Summary"].values)
-        self.assertEqual(summary_rows[7], ("Check", "Status", "Issues", "Items checked"))
-        self.assertEqual(summary_rows[8], ("Formula difference", "Issues found", 1, 1))
+        self.assertEqual(summary_rows[7], ("Check", "Status", "Issues"))
+        self.assertEqual(summary_rows[8], ("Formula difference", "Issues found", 1))
+        self.assertNotIn("Items checked", [cell for row in summary_rows for cell in row if cell])
+        self.assertNotIn("Items checked", [cell for row in workbook["Formula differences"].values for cell in row if cell])
         formula_rows = list(workbook["Formula differences"].values)
-        self.assertEqual(formula_rows[5], ("Sheet", "Cell", "Expected", "Found", "Explanation"))
-        self.assertEqual(formula_rows[6], ("Data", "A1", "=SUM(2,3)", "=SUM(1,2)", "Formula changed."))
-        self.assertEqual(workbook["Formula differences"]["D7"].data_type, "s")
+        self.assertEqual(formula_rows[4], ("Sheet", "Cell", "Expected", "Found", "Explanation"))
+        self.assertEqual(formula_rows[5], ("Data", "A1", "=SUM(2,3)", "=SUM(1,2)", "Formula changed."))
+        self.assertEqual(workbook["Formula differences"]["D6"].data_type, "s")
         formula_error_rows = list(workbook["Formula errors"].values)
-        self.assertEqual(formula_error_rows[5], ("Sheet", "Cell", "Error", "Explanation"))
-        self.assertEqual(formula_error_rows[6], ("Data", "A1", "No cached value", "Recalculate the workbook to update the formula output."))
-        self.assertEqual(workbook["Formula differences"].freeze_panes, "A6")
-        self.assertEqual(workbook["Formula differences"].auto_filter.ref, "A6:E7")
+        self.assertEqual(formula_error_rows[4], ("Sheet", "Cell", "Error", "Explanation"))
+        self.assertEqual(formula_error_rows[5], ("Data", "A1", "No cached value", "Recalculate the workbook to update the formula output."))
+        exported_text = " ".join(
+            str(cell)
+            for worksheet in workbook.worksheets
+            for row in worksheet.values
+            for cell in row
+            if cell is not None
+        )
+        self.assertNotIn("Items checked", exported_text)
+        self.assertNotIn("Cells checked", exported_text)
+        self.assertEqual(workbook["Formula differences"].freeze_panes, "A5")
+        self.assertEqual(workbook["Formula differences"].auto_filter.ref, "A5:E6")
         self.assertEqual(
             build_results_filename(r"C:\\uploads\\AFW_2025-26.xlsx"),
             "AFW_2025-26-validation-results.xlsx",

@@ -1026,7 +1026,7 @@ def build_validation_results(
         status_table
         if status_table is not None
         else build_data_table(
-            ["Check", "Status", "Issues", "Items checked"],
+            ["Check", "Status", "Issues"],
             outcome_rows,
             caption="Validation check results",
             first_column_is_row_header=True,
@@ -1071,11 +1071,10 @@ def build_validation_check_status_table(
                 check,
                 status_labels.get(outcome.get("status"), "Not run"),
                 str(outcome.get("issue_count", 0)),
-                str(outcome.get("processed_count", 0)),
             ]
         )
     return build_data_table(
-        ["Check", "Status", "Issues", "Items checked"],
+        ["Check", "Status", "Issues"],
         rows,
         caption=caption,
         first_column_is_row_header=True,

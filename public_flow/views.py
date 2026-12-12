@@ -190,7 +190,7 @@ def _result_detail_page(
         html.P(message, className="govuk-body"),
         html.H2("Check status", className="govuk-heading-m"),
         build_data_table(
-            ["Status", "Issues", "Items checked" if rule_code == "sheet_structure" else "Cells checked"],
+            ["Status", "Issues"],
             [[
                 {
                     "passed": "Passed",
@@ -199,7 +199,6 @@ def _result_detail_page(
                     "not_run": "Not run",
                 }.get(outcome["status"], "Not run"),
                 str(outcome["issue_count"]),
-                str(outcome["processed_count"]),
             ]],
             caption=f"{outcome['label']} check status",
         ),

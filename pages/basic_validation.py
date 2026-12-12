@@ -218,7 +218,6 @@ def build_basic_validation_detail(rule_code: str, result: dict):
     else:
         message = f"No issues were found for {result['candidate_filename']}."
 
-    checked_label = "Items checked" if rule_code == "sheet_structure" else "Cells checked"
     children = [
         dcc.Link(
             "Back to validation results",
@@ -229,7 +228,7 @@ def build_basic_validation_detail(rule_code: str, result: dict):
         html.P(message, className="govuk-body"),
         html.H2("Check status", className="govuk-heading-m"),
         build_data_table(
-            ["Status", "Issues", checked_label],
+            ["Status", "Issues"],
             [[
                 {
                     "passed": "Passed",
@@ -238,7 +237,6 @@ def build_basic_validation_detail(rule_code: str, result: dict):
                     "not_run": "Not run",
                 }.get(outcome["status"], "Not run"),
                 str(outcome["issue_count"]),
-                str(outcome["processed_count"]),
             ]],
             caption=f"{outcome['label']} check status",
         ),

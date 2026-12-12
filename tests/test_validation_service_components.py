@@ -168,7 +168,7 @@ class ValidationServiceComponentTests(unittest.TestCase):
             "Validation complete",
             "No issues were found in the selected checks.",
             "final.xlsx",
-            [["Formula difference", "Passed", "0", "12"]],
+            [["Formula difference", "Passed", "0"]],
             download_button_id="download-results",
             section_id="validation-results",
             heading_id="validation-results-heading",
@@ -192,7 +192,8 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertIsNotNone(find_by_id(component, "validation-results-heading"))
         self.assertIsNotNone(find_by_id(component, "download-results"))
         self.assertIn("Check status", str(component.children))
-        self.assertIn("Items checked", str(component.children))
+        self.assertNotIn("Items checked", str(component.children))
+        self.assertNotIn("Cells checked", str(component.children))
         self.assertNotIn("Invalid formula", str(component.children))
 
     def test_check_status_table_has_one_row_per_check_and_links_only_checks_with_details(self):
@@ -214,6 +215,7 @@ class ValidationServiceComponentTests(unittest.TestCase):
         rows = table.children.children[2].children
 
         self.assertEqual(len(rows), 4)
+        self.assertTrue(all(len(row.children) == 3 for row in rows))
         self.assertEqual(rows[0].children[0].children.children, "Formula difference")
         self.assertEqual(rows[1].children[0].children, "Structure difference")
         self.assertEqual(rows[2].children[0].children, "Formula error")

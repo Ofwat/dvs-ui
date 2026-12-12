@@ -41,8 +41,8 @@ class PublicFlowDownloadTests(unittest.TestCase):
         workbook = load_workbook(BytesIO(base64.b64decode(payload["content"])), data_only=True)
         self.assertEqual(workbook.sheetnames, ["Summary", "Structure differences"])
         self.assertEqual(workbook["Summary"]["A9"].value, "Structure difference")
-        self.assertEqual(workbook["Structure differences"]["A7"].value, "Data")
-        self.assertEqual(workbook["Structure differences"]["D7"].value, "Expected sheet was removed")
+        self.assertEqual(workbook["Structure differences"]["A6"].value, "Data")
+        self.assertEqual(workbook["Structure differences"]["D6"].value, "Expected sheet was removed")
 
 
 if __name__ == "__main__":

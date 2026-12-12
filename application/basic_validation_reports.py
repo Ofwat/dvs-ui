@@ -46,7 +46,7 @@ def build_results_xlsx(result: BasicValidationResult) -> bytes:
         ["Issues found", result.error_count],
         ["Warnings", result.warning_count],
         [],
-        ["Check", "Status", "Issues", "Items checked"],
+        ["Check", "Status", "Issues"],
     ]
     summary_row_count = 0
     for index, row in enumerate(summary_rows, start=1):
@@ -59,25 +59,23 @@ def build_results_xlsx(result: BasicValidationResult) -> bytes:
                 outcome.label,
                 _STATUS_LABELS.get(outcome.status, "Not run"),
                 outcome.issue_count,
-                outcome.processed_count,
             ],
             summary_widths,
         )
         summary_row_count += 1
     _set_column_widths(summary, summary_widths)
-    summary.auto_filter.ref = f"A8:D{max(8, summary_row_count)}"
+    summary.auto_filter.ref = f"A8:C{max(8, summary_row_count)}"
 
     for outcome in result.outcomes:
         title = _SHEET_TITLES.get(outcome.rule_code, outcome.label[:31])[:31]
         sheet = workbook.create_sheet(title=title)
-        sheet.freeze_panes = "A6"
+        sheet.freeze_panes = "A5"
         widths: dict[int, int] = {}
         row_count = 0
         for row in (
             ["Check", outcome.label],
             ["Status", _STATUS_LABELS.get(outcome.status, "Not run")],
             ["Issues", outcome.issue_count],
-            ["Items checked", outcome.processed_count],
             [],
             rule_finding_headers(outcome.rule_code),
         ):
@@ -132,7 +130,7 @@ def build_results_xlsx(result: BasicValidationResult) -> bytes:
 
         _set_column_widths(sheet, widths)
         sheet.auto_filter.ref = (
-            f"A6:{_column_letter(len(rule_finding_headers(outcome.rule_code)))}{max(6, row_count)}"
+            f"A5:{_column_letter(len(rule_finding_headers(outcome.rule_code)))}{max(5, row_count)}"
         )
 
     workbook.save(output)
