@@ -134,6 +134,26 @@ class AppStartupTests(unittest.TestCase):
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)
 
+    def test_protected_routes_keep_the_requested_destination_on_sign_in(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            previous_environment = module.APP_ENV
+            module.APP_ENV = "production"
+            admin = module.render_page("/admin/submissions", "?page=2", None)
+            logs = module.render_page("/developer/logs", "?range=30d&page=3", None)
+            public_flow = module.render_page("/public-flow/submission-id", "?ref=invite", None)
+
+            self.assertIn("/auth/local?next=%2Fadmin%2Fsubmissions%3Fpage%3D2", str(admin[4]))
+            self.assertIn("/auth/local?next=%2Fdeveloper%2Flogs%3Frange%3D30d%26page%3D3", str(logs[4]))
+            self.assertIn("/auth/local?next=%2Fpublic-flow%2Fsubmission-id%3Fref%3Dinvite", str(public_flow[4]))
+            module.APP_ENV = previous_environment
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
     def test_basic_validation_page_is_hidden_outside_local_mode(self):
         refactor_dir = Path(__file__).resolve().parents[1]
         sys.path.insert(0, str(refactor_dir))

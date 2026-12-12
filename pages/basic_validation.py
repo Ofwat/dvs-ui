@@ -19,6 +19,7 @@ from components.validation_service import (
     build_progress_region,
     build_validation_results,
     build_validation_check_status_table,
+    validation_progress_message,
 )
 from application.basic_validation_models import DEFAULT_BASIC_CHECKS
 
@@ -111,7 +112,7 @@ def build_basic_validation_content():
             html.Div(id="basic-validation-error-summary"),
             html.Div(id="basic-validation-form", children=build_basic_validation_form()),
             build_progress_region(
-                "Preparing validation",
+                validation_progress_message("checking_workbooks"),
                 value=0,
                 element_id="basic-validation-progress",
                 interval_ms=1000,

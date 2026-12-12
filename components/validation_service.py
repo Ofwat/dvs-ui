@@ -893,6 +893,13 @@ def build_progress_indicator(
     )
 
 
+def validation_progress_message(stage: str) -> str:
+    """Map a validation stage to its shared user-facing progress message."""
+    if stage == "running_checks":
+        return "Running validation checks"
+    return "Checking your Excel workbooks"
+
+
 def build_progress_region(
     label: str,
     *,

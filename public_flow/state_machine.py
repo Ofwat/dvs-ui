@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass, replace
 from enum import Enum
 from typing import Any
 
+from application.basic_validation_models import BasicValidationStage, CHECKING_WORKBOOKS, RUNNING_CHECKS
+
 
 class FlowState(str, Enum):
     START = "start"
@@ -60,6 +62,7 @@ class FlowContext:
     error: str = ""
     validation_job_id: str = ""
     admin_test: bool = False
+    validation_stage: BasicValidationStage = CHECKING_WORKBOOKS
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -70,6 +73,7 @@ class FlowContext:
             "error": self.error,
             "validation_job_id": self.validation_job_id,
             "admin_test": self.admin_test,
+            "validation_stage": self.validation_stage,
         }
 
     @classmethod
@@ -115,16 +119,18 @@ class FlowContext:
             error = data.get("error", "")
             validation_job_id = data.get("validation_job_id", "")
             admin_test = data.get("admin_test", False)
+            validation_stage = data.get("validation_stage", CHECKING_WORKBOOKS)
             if (
                 any(not isinstance(value, str) for value in (submission_id, workbook_filename, error, validation_job_id))
                 or not isinstance(admin_test, bool)
+                or validation_stage not in {CHECKING_WORKBOOKS, RUNNING_CHECKS}
                 or len(submission_id) > 255
                 or len(workbook_filename) > 255
                 or len(error) > 4000
                 or len(validation_job_id) > 255
             ):
                 return cls()
-            return cls(state, submission_id, submission, workbook_filename, error, validation_job_id, admin_test)
+            return cls(state, submission_id, submission, workbook_filename, error, validation_job_id, admin_test, validation_stage)
         except (TypeError, ValueError, KeyError):
             # Browser session storage is client-controlled; invalid or stale
             # serialized state must not turn a direct link into a server error.

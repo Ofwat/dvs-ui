@@ -22,6 +22,7 @@ from components.validation_service import (
     build_paginated_data_table,
     build_text_input,
     build_validation_check_status_table,
+    validation_progress_message,
 )
 
 from .state_machine import FlowContext, FlowState
@@ -303,7 +304,7 @@ def build_public_flow_page(
         return html.Div(
             [
                 *([back_link] if back_link else []),
-                build_page_heading("Checking your workbook", hint="We are running the validation checks for this submission."),
+                build_page_heading("Checking your workbook", hint="We check the workbook before running the validation rules."),
                 *(
                     [
                         build_notification_banner(
@@ -316,7 +317,7 @@ def build_public_flow_page(
                     else []
                 ),
                 build_progress_region(
-                    "Checking your workbook",
+                    validation_progress_message(context.validation_stage),
                     value=None,
                     element_id="public-validation-progress",
                     interval_ms=1000,

@@ -9,7 +9,7 @@ import posixpath
 import tempfile
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree as ET
 import zlib
@@ -20,8 +20,10 @@ from application.basic_validation_models import (
     BasicValidationFieldError,
     BasicValidationFinding,
     BasicValidationInputError,
+    BasicValidationStage,
     BasicValidationRequest,
     BasicValidationResult,
+    RUNNING_CHECKS,
 )
 
 
@@ -598,6 +600,7 @@ def validate_basic_workbooks(
     request: BasicValidationRequest,
     *,
     working_directory: str | Path | None = None,
+    progress_callback: Callable[[BasicValidationStage], None] | None = None,
 ) -> BasicValidationResult:
     """Run selected DataPrepKit checks; upload bytes are deleted when this call returns."""
     selected, candidate_bytes, template_bytes = _validate_basic_request_inputs(request)
@@ -635,6 +638,8 @@ def validate_basic_workbooks(
                 read_only=not use_in_memory_mode,
             )
         )
+        if progress_callback is not None:
+            progress_callback(RUNNING_CHECKS)
         result = validate_excel(
             candidate_path=candidate_path,
             reference_path=template_path,
@@ -653,11 +658,13 @@ def validate_basic_workbooks(
 
 
 def validate_basic_request(request: BasicValidationRequest) -> None:
-    """Validate fields and upload encodings before the web adapter clears them."""
-    # Reject files over the measured cell budget before the Dash adapter clears
-    # the upload controls. The worker repeats this check before invoking parsers.
-    _, candidate, template = _validate_basic_request_inputs(request, scan_all_xml=False)
-    _workbook_profiles_within_limits(candidate, template)
+    """Check request fields and package safety before accepting a background job.
+
+    The populated-cell scan runs inside the isolated worker, where progress can be
+    reported and where the worker enforces the same budget before DataPrepKit loads
+    either workbook.
+    """
+    _validate_basic_request_inputs(request, scan_all_xml=False)
 
 
 def _validate_basic_request_inputs(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import wraps
 from typing import Any, Callable, TypeVar
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 
 from flask import Blueprint, current_app, redirect, request, session
@@ -64,6 +64,11 @@ def safe_local_path(value: str | None, fallback: str = "/") -> str:
     return value
 
 
+def _sign_in_error_path(error: str, next_path: str) -> str:
+    """Keep the protected destination when sign-in needs to be retried."""
+    return f"/auth?{urlencode({'error': error, 'next': safe_local_path(next_path)})}"
+
+
 def _store_principal(principal: Principal) -> None:
     session.clear()
     session.permanent = True
@@ -90,7 +95,7 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
 
             record_request_event("login_failed", status="expired_auth_flow")
             session.clear()
-            return redirect("/auth?error=expired")
+            return redirect(_sign_in_error_path("expired", next_path))
         try:
             principal = identity.complete_sign_in(flow, request.args.to_dict(flat=True))
         except AuthenticationError:
@@ -99,14 +104,14 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
             record_request_event("login_failed", status="authentication_error")
             session.clear()
             current_app.logger.info("Microsoft sign-in did not complete successfully")
-            return redirect("/auth?error=signin")
+            return redirect(_sign_in_error_path("signin", next_path))
         except Exception as exc:
             from web.audit_log import record_request_event
 
             record_request_event("login_failed", status=type(exc).__name__)
             session.clear()
             current_app.logger.warning("Microsoft sign-in callback failed (%s)", type(exc).__name__)
-            return redirect("/auth?error=signin")
+            return redirect(_sign_in_error_path("signin", next_path))
 
         _store_principal(principal)
         return redirect(next_path)
@@ -145,13 +150,13 @@ def register_identity_routes(server, identity: IdentityApplicationPort) -> None:
             from web.audit_log import record_request_event
 
             record_request_event("login_failed", status="authentication_error")
-            return redirect("/auth?error=signin")
+            return redirect(_sign_in_error_path("signin", next_path))
         except Exception as exc:
             from web.audit_log import record_request_event
 
             record_request_event("login_failed", status=type(exc).__name__)
             current_app.logger.warning("Could not start Microsoft sign-in (%s)", type(exc).__name__)
-            return redirect("/auth?error=signin")
+            return redirect(_sign_in_error_path("signin", next_path))
 
         if isinstance(result, AuthenticatedSignIn):
             _store_principal(result.principal)

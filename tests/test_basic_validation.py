@@ -32,6 +32,7 @@ from application.basic_validation_models import (
     BasicValidationPoll,
     BasicValidationRequest,
     BasicValidationResult,
+    RUNNING_CHECKS,
 )
 from services.basic_validation import (
     _template_input_colours,
@@ -242,10 +243,19 @@ class BasicValidationTests(unittest.TestCase):
         restored = _restore_validation_display(api, "browser:alice", {"job_id": "job-1"})
 
         self.assertEqual(api.request, ("browser:alice", "job-1"))
-        self.assertEqual(restored[:4], (False, None, "Checking your workbooks", False))
+        self.assertEqual(restored[:4], (False, None, "Checking your Excel workbooks", False))
         self.assertIsNotNone(restored[4])
         self.assertIsNone(restored[5])
         self.assertTrue(restored[6])
+
+    def test_reentering_page_restores_current_validation_stage(self):
+        class PendingApi:
+            def poll(self, owner_id, job_id):
+                return BasicValidationPoll(complete=False, stage=RUNNING_CHECKS)
+
+        restored = _restore_validation_display(PendingApi(), "browser:alice", {"job_id": "job-1"})
+
+        self.assertEqual(restored[2], "Running validation checks")
 
     def test_reentering_page_restores_completed_result_from_job_api(self):
         result = BasicValidationResult(
@@ -689,6 +699,7 @@ class BasicValidationTests(unittest.TestCase):
         candidate.active["A2"] = "Anchor"
         candidate.active["B1"] = "=SUM(2,3)"
 
+        progress_stages = []
         result = validate_basic_workbooks(
             BasicValidationRequest(
                 candidate_contents=_upload(candidate),
@@ -696,7 +707,8 @@ class BasicValidationTests(unittest.TestCase):
                 template_contents=_upload(template),
                 template_filename="template.xlsx",
                 selected_checks=("formula_difference", "sheet_structure"),
-            )
+            ),
+            progress_callback=progress_stages.append,
         )
 
         outcomes = {outcome.rule_code: outcome for outcome in result.outcomes}
@@ -704,6 +716,7 @@ class BasicValidationTests(unittest.TestCase):
         self.assertEqual(outcomes["formula_difference"].status, "issues")
         self.assertTrue(any(event.rule_code == "formula_difference" for event in result.events))
         self.assertEqual(result.candidate_filename, "final.xlsx")
+        self.assertEqual(progress_stages, [RUNNING_CHECKS])
 
     def test_mismatched_workbook_tabs_fail_structure_and_do_not_pass_uncomparable_checks(self):
         template = Workbook()
@@ -847,7 +860,7 @@ class BasicValidationTests(unittest.TestCase):
             with self.assertRaises(BasicValidationInputError):
                 _should_use_in_memory_mode(b"candidate", b"template")
 
-    def test_request_preflight_rejects_over_budget_workbooks_before_starting_a_job(self):
+    def test_request_preflight_leaves_populated_cell_scan_to_the_worker(self):
         workbook = Workbook()
         workbook.active["A1"] = "first"
         workbook.active["A2"] = "second"
@@ -861,8 +874,14 @@ class BasicValidationTests(unittest.TestCase):
         )
 
         with patch("services.basic_validation.MAX_CELLS_SCANNED", 1):
-            with self.assertRaises(BasicValidationInputError) as error:
-                validate_basic_request(request)
+            validate_basic_request(request)
+
+            with patch(
+                "services.basic_validation._workbook_scan_profile",
+                side_effect=[(2, False), (2, False)],
+            ):
+                with self.assertRaises(BasicValidationInputError) as error:
+                    validate_basic_workbooks(request)
 
         self.assertEqual(error.exception.field, "candidate_upload")
         self.assertIn("no more than 1 populated cells", str(error.exception))

@@ -5,6 +5,7 @@ import unittest
 from flask import Flask
 
 from services.identity.application import SignInOptions
+from services.identity.errors import AuthenticationError
 from services.identity.models import Principal
 from services.identity.views import build_sign_in_page
 from services.identity.web import register_identity_routes
@@ -98,6 +99,62 @@ class IdentityWebTests(unittest.TestCase):
         response = self.client.get("/auth/local?next=https%3A%2F%2Fevil.example")
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers["Location"], "/flow-preview/manage-submissions")
+
+    def test_sign_in_failure_keeps_the_requested_page_for_retry(self):
+        class FailingIdentity(_Identity):
+            def begin_sign_in(self):
+                raise AuthenticationError("not configured")
+
+        server = Flask(__name__)
+        server.secret_key = "test-only-session-secret"
+        server.config.update(APP_ENV="local", LOCAL_AUTH_REDIRECT_URI="http://localhost:8050")
+        register_identity_routes(server, FailingIdentity())
+
+        response = server.test_client().get(
+            "/auth/login?next=%2Fbasic-validation",
+            base_url="http://localhost:8050",
+        )
+
+        self.assertEqual(
+            response.headers["Location"],
+            "/auth?error=signin&next=%2Fbasic-validation",
+        )
+
+    def test_failed_callback_keeps_the_requested_page_for_retry(self):
+        start = self.client.get(
+            "/auth/login?next=%2Fpublic-flow%2Fsubmission-id",
+            base_url="http://localhost:8050",
+        )
+        self.assertEqual(start.status_code, 302)
+
+        callback = self.client.get(
+            "/?code=authorization-code&state=wrong-state",
+            base_url="http://localhost:8050",
+        )
+
+        self.assertEqual(
+            callback.headers["Location"],
+            "/auth?error=signin&next=%2Fpublic-flow%2Fsubmission-id",
+        )
+
+    def test_expired_callback_keeps_the_requested_page_for_retry(self):
+        start = self.client.get(
+            "/auth/login?next=%2Fadmin%2Fsubmissions%3Fpage%3D2",
+            base_url="http://localhost:8050",
+        )
+        self.assertEqual(start.status_code, 302)
+        with self.client.session_transaction() as state:
+            state.pop("entra_auth_flow", None)
+
+        callback = self.client.get(
+            "/?code=authorization-code&state=test-state",
+            base_url="http://localhost:8050",
+        )
+
+        self.assertEqual(
+            callback.headers["Location"],
+            "/auth?error=expired&next=%2Fadmin%2Fsubmissions%3Fpage%3D2",
+        )
 
     def test_local_sign_in_canonicalizes_to_registered_loopback_host(self):
         response = self.client.get(

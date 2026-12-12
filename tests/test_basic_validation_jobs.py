@@ -13,8 +13,10 @@ from application.basic_validation_models import (
     BasicValidationInputError,
     BasicValidationJobError,
     BasicValidationPoll,
+    BasicValidationProgress,
     BasicValidationRequest,
     BasicValidationResult,
+    RUNNING_CHECKS,
 )
 from services.local_basic_validation_jobs import LocalBasicValidationJobs, _stop_process
 
@@ -532,6 +534,18 @@ class LocalBasicValidationJobTests(unittest.TestCase):
 
         self.assertTrue(context.processes[0].terminated)
         self.assertIsNone(jobs._jobs[job_id].working_directory)
+
+    def test_poll_returns_the_latest_worker_progress_stage(self):
+        context = FakeProcessContext()
+        jobs = self.create_jobs(context)
+        job_id = jobs.submit("browser:alice", BasicValidationRequest(None, None, None, None, ()))
+        self.wait_for_start(jobs, job_id)
+        context.pipes[0].payload = BasicValidationProgress(RUNNING_CHECKS)
+
+        poll = jobs.poll("browser:alice", job_id)
+
+        self.assertFalse(poll.complete)
+        self.assertEqual(poll.stage, RUNNING_CHECKS)
 
 
 if __name__ == "__main__":

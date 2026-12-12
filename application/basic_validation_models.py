@@ -13,6 +13,10 @@ DEFAULT_BASIC_CHECKS = (
     "unexpected_formula",
 )
 
+CHECKING_WORKBOOKS = "checking_workbooks"
+RUNNING_CHECKS = "running_checks"
+BasicValidationStage = Literal["checking_workbooks", "running_checks"]
+
 
 @dataclass(frozen=True)
 class BasicValidationFieldError:
@@ -120,12 +124,20 @@ class BasicValidationJobError:
 
 
 @dataclass(frozen=True)
+class BasicValidationProgress:
+    """Internal worker progress event passed across the process boundary."""
+
+    stage: BasicValidationStage
+
+
+@dataclass(frozen=True)
 class BasicValidationPoll:
     """Typed outcome of one owner-scoped validation job poll."""
 
     complete: bool
     result: BasicValidationResult | None = None
     error: BasicValidationJobError | None = None
+    stage: BasicValidationStage = CHECKING_WORKBOOKS
 
     def __post_init__(self) -> None:
         if self.result is not None and self.error is not None:
@@ -134,3 +146,5 @@ class BasicValidationPoll:
             raise ValueError("A completed poll must contain a result or error.")
         if not self.complete and (self.result is not None or self.error is not None):
             raise ValueError("A pending poll cannot contain a result or error.")
+        if self.stage not in {CHECKING_WORKBOOKS, RUNNING_CHECKS}:
+            raise ValueError("A validation poll has an unknown progress stage.")

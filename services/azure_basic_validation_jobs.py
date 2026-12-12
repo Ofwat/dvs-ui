@@ -21,6 +21,8 @@ from application.basic_validation_models import (
     BasicValidationPoll,
     BasicValidationRequest,
     BasicValidationResult,
+    CHECKING_WORKBOOKS,
+    RUNNING_CHECKS,
 )
 from services.basic_validation import validate_basic_request
 
@@ -124,10 +126,14 @@ class AzureBasicValidationJobs(BasicValidationJobs):
             "status varchar(16) NOT NULL, candidate_blob nvarchar(256) NOT NULL, "
             "template_blob nvarchar(256) NOT NULL, candidate_filename nvarchar(260) NOT NULL, "
             "template_filename nvarchar(260) NOT NULL, selected_checks nvarchar(max) NOT NULL, "
+            "progress_stage varchar(32) NOT NULL DEFAULT 'checking_workbooks', "
             "result_json nvarchar(max) NULL, error_code varchar(32) NULL, error_message nvarchar(500) NULL, "
             "created_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), "
             "updated_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), "
             "expires_at datetime2 NULL);",
+            "IF COL_LENGTH('dbo.validation_jobs','progress_stage') IS NULL "
+            "ALTER TABLE dbo.validation_jobs ADD progress_stage varchar(32) "
+            "NOT NULL CONSTRAINT df_validation_jobs_progress_stage DEFAULT 'checking_workbooks';",
             "IF OBJECT_ID('dbo.validation_job_outbox', 'U') IS NULL CREATE TABLE dbo.validation_job_outbox ("
             "job_id varchar(32) NOT NULL PRIMARY KEY, created_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME());",
             "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.validation_jobs') "
@@ -222,8 +228,8 @@ class AzureBasicValidationJobs(BasicValidationJobs):
                 raise BasicValidationBusyError("The validation service is busy. Try again shortly.")
             connection.execute(text(
                 "INSERT INTO dbo.validation_jobs(job_id,owner_id,status,candidate_blob,template_blob,"
-                "candidate_filename,template_filename,selected_checks) VALUES "
-                "(:job,:owner,'uploading',:candidate,:template,:candidate_name,:template_name,:checks)"
+                "candidate_filename,template_filename,selected_checks,progress_stage) VALUES "
+                "(:job,:owner,'uploading',:candidate,:template,:candidate_name,:template_name,:checks,'checking_workbooks')"
             ), {
                 "job": job_id, "owner": owner_id, "candidate": candidate_blob, "template": template_blob,
                 "candidate_name": request.candidate_filename or "final workbook.xlsx",
@@ -270,7 +276,7 @@ class AzureBasicValidationJobs(BasicValidationJobs):
         from sqlalchemy import text
         with self._engine.connect() as connection:
             row = connection.execute(text(
-                "SELECT status,result_json,error_code,error_message,"
+                "SELECT status,result_json,error_code,error_message,progress_stage,"
                 "CASE WHEN expires_at IS NOT NULL AND expires_at<=SYSUTCDATETIME() THEN 1 ELSE 0 END "
                 "FROM dbo.validation_jobs "
                 "WHERE job_id=:job AND owner_id=:owner"
@@ -279,24 +285,25 @@ class AzureBasicValidationJobs(BasicValidationJobs):
             return BasicValidationPoll(complete=True, error=BasicValidationJobError(
                 "service_error", "We could not find this validation. Upload your workbooks and try again."
             ))
-        status, result_json, error_code, error_message, is_expired = row
+        status, result_json, error_code, error_message, progress_stage, is_expired = row
         if is_expired:
             return BasicValidationPoll(complete=True, error=BasicValidationJobError(
                 "service_error", "We could not find this validation. Upload your workbooks and try again."
             ))
+        stage = progress_stage if progress_stage in {CHECKING_WORKBOOKS, RUNNING_CHECKS} else CHECKING_WORKBOOKS
         if status in {"queued", "running"}:
             # Polling is also a recovery opportunity for a temporarily unavailable dispatcher.
             try:
                 self._dispatch_outbox()
             except Exception:
                 pass
-            return BasicValidationPoll(complete=False)
+            return BasicValidationPoll(complete=False, stage=stage)
         if status == "complete" and result_json:
-            return BasicValidationPoll(complete=True, result=BasicValidationResult.from_dict(json.loads(result_json)))
+            return BasicValidationPoll(complete=True, result=BasicValidationResult.from_dict(json.loads(result_json)), stage=stage)
         return BasicValidationPoll(complete=True, error=BasicValidationJobError(
             error_code if error_code in {"service_error", "input_error", "cancelled"} else "service_error",
             error_message or _SERVICE_ERROR.message,
-        ))
+        ), stage=stage)
 
     def cancel(self, owner_id: str, job_id: str) -> bool:
         from sqlalchemy import text

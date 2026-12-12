@@ -13,6 +13,7 @@ from application.basic_validation_models import (
     BasicValidationPoll,
     BasicValidationRequest,
     BasicValidationResult,
+    RUNNING_CHECKS,
 )
 from public_flow import (
     FlowContext,
@@ -332,6 +333,22 @@ class PublicFlowTests(unittest.TestCase):
         self.assertIn("keep trying", after_outage.error)
         self.assertEqual(after_recovery.state, FlowState.SUCCEEDED)
         self.assertEqual(after_recovery.validation_job_id, "job-123")
+
+    def test_managed_progress_stage_survives_flow_context_serialization(self):
+        running = FlowContext(
+            state=FlowState.VALIDATING,
+            submission_id="aaaa-bbbb-cccc-1234",
+            submission=SampleSubmissionRepository.SAMPLE,
+            validation_job_id="job-123",
+        )
+
+        updated = ManagedPublicFlow._context_for_poll(
+            running,
+            BasicValidationPoll(complete=False, stage=RUNNING_CHECKS),
+        )
+
+        self.assertEqual(updated.validation_stage, RUNNING_CHECKS)
+        self.assertEqual(FlowContext.from_dict(updated.to_dict()), updated)
 
     def test_start_now_resets_a_stale_upload_error_and_submission(self):
         stale_context = FlowContext(

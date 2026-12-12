@@ -300,7 +300,7 @@ class ManagedPublicFlow:
     def _context_for_poll(context: FlowContext, poll: BasicValidationPoll) -> FlowContext:
         """Apply one authoritative job poll to the flow state."""
         if not poll.complete:
-            return replace(context, error="") if context.error else context
+            return replace(context, error="", validation_stage=poll.stage)
         if poll.error is not None:
             if poll.error.code == "cancelled":
                 return transition(context, TransitionEvent.CANCEL_VALIDATION)

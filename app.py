@@ -528,7 +528,10 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
     if pathname and (pathname == "/admin" or pathname.startswith("/admin/")):
         principal = current_principal()
         if principal is None:
-            requested_path = safe_local_path(pathname, "/admin/submissions")
+            requested_path = safe_local_path(
+                f"{pathname.rstrip('/')}{search or ''}",
+                "/admin/submissions",
+            )
             return (
                 "govuk-service-navigation",
                 build_service_navigation([], class_name="govuk-service-navigation"),
@@ -572,7 +575,10 @@ def render_page(pathname: str | None, search: str | None, flow_context_data: dic
                 build_service_navigation([], class_name="govuk-service-navigation"),
                 build_phase(),
                 [],
-                build_sign_in_page(identity_service.sign_in_options(), next_path="/developer/logs"),
+                build_sign_in_page(
+                    identity_service.sign_in_options(),
+                    next_path=safe_local_path(f"/developer/logs{search or ''}", "/developer/logs"),
+                ),
                 build_service_footer(
                     help_href=f"{FLOW_PREVIEW_PATH}/help",
                     report_href=f"{FLOW_PREVIEW_PATH}/report-problem",

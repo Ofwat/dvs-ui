@@ -29,7 +29,14 @@ _HEARTBEAT_SECONDS = 300
 def _validate_in_child(request: BasicValidationRequest, working_directory: str, sender) -> None:
     """Run DataPrepKit in a killable, single-job child process."""
     try:
-        sender.send(("result", validate_basic_workbooks(request, working_directory=working_directory)))
+        def report_progress(stage):
+            sender.send(("progress", stage))
+
+        sender.send(("result", validate_basic_workbooks(
+            request,
+            working_directory=working_directory,
+            progress_callback=report_progress,
+        )))
     except BasicValidationInputError as exc:
         sender.send(("input_error", str(exc), exc.field))
     except Exception:
@@ -88,7 +95,7 @@ class AzureValidationWorker:
                 # A worker killed after claiming a row can be retried after the message
                 # visibility timeout. Long-running claims are not stolen prematurely.
                 claim = connection.execute(text(
-                    "UPDATE dbo.validation_jobs SET status='running',updated_at=SYSUTCDATETIME() "
+                    "UPDATE dbo.validation_jobs SET status='running',progress_stage='checking_workbooks',updated_at=SYSUTCDATETIME() "
                     "WHERE job_id=:job AND (status='queued' OR "
                     "(status='running' AND updated_at<DATEADD(hour,-1,SYSUTCDATETIME())))"
                 ), {"job": job_id})
@@ -186,7 +193,7 @@ class AzureValidationWorker:
             if isinstance(job_id, str):
                 with self._engine.begin() as connection:
                     connection.execute(text(
-                        "UPDATE dbo.validation_jobs SET status='queued',updated_at=SYSUTCDATETIME() "
+                        "UPDATE dbo.validation_jobs SET status='queued',progress_stage='checking_workbooks',updated_at=SYSUTCDATETIME() "
                         "WHERE job_id=:job AND status='running'"
                     ), {"job": job_id})
             # Leave the message in the queue. It will become visible after a short delay.
@@ -216,8 +223,23 @@ class AzureValidationWorker:
         try:
             process.start()
             sender.close()
-            while process.is_alive():
+            outcome = None
+            while process.is_alive() or receiver.poll():
                 if receiver.poll(0.5):
+                    message = receiver.recv()
+                    if isinstance(message, tuple) and message and message[0] == "progress":
+                        stage = message[1]
+                        if stage not in {"checking_workbooks", "running_checks"}:
+                            continue
+                        with self._engine.begin() as connection:
+                            connection.execute(text(
+                                "UPDATE dbo.validation_jobs SET progress_stage=:stage,updated_at=SYSUTCDATETIME() "
+                                "WHERE job_id=:job AND status='running'"
+                            ), {"stage": stage, "job": job_id})
+                        continue
+                    outcome = message
+                    continue
+                if not process.is_alive():
                     break
                 with self._engine.connect() as connection:
                     status = connection.execute(text(
@@ -231,9 +253,11 @@ class AzureValidationWorker:
                         process.join(timeout=3)
                     return ("cancelled",)
             process.join(timeout=1)
-            if receiver.poll():
-                return receiver.recv()
-            return ("service_error", _SERVICE_ERROR.message, None)
+            while receiver.poll():
+                message = receiver.recv()
+                if isinstance(message, tuple) and message and message[0] != "progress":
+                    outcome = message
+            return outcome or ("service_error", _SERVICE_ERROR.message, None)
         finally:
             if process.is_alive():
                 process.terminate()

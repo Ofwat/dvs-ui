@@ -15,6 +15,7 @@ from application.basic_validation_reports import build_results_xlsx, build_resul
 from application.basic_validation_models import (
     BasicValidationBusyError,
     BasicValidationInputError,
+    CHECKING_WORKBOOKS,
     BasicValidationRequest,
     BasicValidationResult,
 )
@@ -22,6 +23,7 @@ from components.validation_service import (
     build_error_summary,
     build_feedback_message,
     build_progress_cancel_action,
+    validation_progress_message,
 )
 from pages.basic_validation import (
     CHECK_OPTIONS,
@@ -122,7 +124,7 @@ def _poll_failure_state(job: object) -> tuple[dict[str, object], str]:
     """Track bounded display feedback while retaining the opaque active job ID."""
     job_id = _client_job_id(job)
     failures = min(_client_poll_failure_count(job) + 1, _POLL_FAILURE_LIMIT)
-    label = _POLL_RETRY_MESSAGE if failures >= _POLL_FAILURE_LIMIT else "Checking your workbooks"
+    label = _POLL_RETRY_MESSAGE if failures >= _POLL_FAILURE_LIMIT else validation_progress_message(CHECKING_WORKBOOKS)
     return {"job_id": job_id or "", "poll_failures": failures}, label
 
 
@@ -140,7 +142,7 @@ def _restore_validation_display(validation_api, owner_id, job):
         )
     if not poll_result.complete:
         return (
-            False, None, "Checking your workbooks", False,
+            False, None, validation_progress_message(poll_result.stage), False,
             build_progress_cancel_action("basic-validation-cancel"), None, True,
         )
     result = (
@@ -323,7 +325,7 @@ def register_basic_validation_callbacks(
             )
             if active_job and active_job.get("job_id"):
                 return (
-                    active_job, False, None, "Checking your workbooks", False,
+                    active_job, False, None, validation_progress_message(CHECKING_WORKBOOKS), False,
                     build_progress_cancel_action("basic-validation-cancel"),
                     None, True, None, None, None, None, None,
                     no_update,
@@ -373,7 +375,7 @@ def register_basic_validation_callbacks(
             status="queued", checks_selected=selected_check_ids, correlation_id=job_id,
         )
         return (
-            {"job_id": job_id}, False, None, "Preparing validation", False,
+            {"job_id": job_id}, False, None, validation_progress_message(CHECKING_WORKBOOKS), False,
             build_progress_cancel_action("basic-validation-cancel"),
             None, True, None, None, None, None, None,
             no_update,
@@ -467,11 +469,7 @@ def register_basic_validation_callbacks(
                 _next_reset_count(final_reset_count),
                 _next_reset_count(template_reset_count),
             )
-        label = (
-            "Checking your workbooks"
-            if (tick or 0) < 40
-            else "This may take a few minutes for large workbooks. Keep this page open."
-        )
+        label = validation_progress_message(poll_result.stage)
         updated_job = (
             {"job_id": job_id, "poll_failures": 0}
             if _client_poll_failure_count(job)

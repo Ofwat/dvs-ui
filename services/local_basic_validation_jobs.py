@@ -21,8 +21,11 @@ from application.basic_validation_models import (
     BasicValidationInputError,
     BasicValidationJobError,
     BasicValidationPoll,
+    BasicValidationProgress,
     BasicValidationRequest,
     BasicValidationResult,
+    BasicValidationStage,
+    CHECKING_WORKBOOKS,
 )
 from services.basic_validation import validate_basic_request, validate_basic_workbooks
 
@@ -46,6 +49,7 @@ _OWNER_PID_FILENAME = ".dvs-owner-pid"
 @dataclass
 class _LocalJob:
     owner_id: str
+    stage: BasicValidationStage = CHECKING_WORKBOOKS
     submitted_at: float = field(default_factory=monotonic)
     process: Any | None = None
     starter: Thread | None = None
@@ -161,10 +165,15 @@ def _cleanup_orphaned_workdirs(root: str | Path | None = None) -> None:
         _LOGGER.warning("Could not scan local validation temporary folders")
 
 
-def _run_validation(request: BasicValidationRequest, working_directory: str) -> BasicValidationResult:
+def _run_validation(
+    request: BasicValidationRequest,
+    working_directory: str,
+    progress_callback=None,
+) -> BasicValidationResult:
     return validate_basic_workbooks(
         request,
         working_directory=working_directory,
+        progress_callback=progress_callback,
     )
 
 
@@ -177,7 +186,13 @@ def _run_validation_process(
     result: BasicValidationResult | BasicValidationJobError = _SERVICE_ERROR
     try:
         try:
-            result = _run_validation(request, working_directory)
+            def report_progress(stage: BasicValidationStage) -> None:
+                try:
+                    result_sender.send(BasicValidationProgress(stage))
+                except (BrokenPipeError, EOFError, OSError):
+                    _LOGGER.debug("Validation progress receiver closed before the worker finished")
+
+            result = _run_validation(request, working_directory, report_progress)
         except BasicValidationInputError as exc:
             result = BasicValidationJobError("input_error", str(exc), exc.field)
         except Exception:
@@ -317,23 +332,20 @@ class LocalBasicValidationJobs(BasicValidationJobs):
         connection = job.connection
         process = job.process
         try:
-            result_available = connection is not None and connection.poll()
+            while connection is not None and connection.poll():
+                message = connection.recv()
+                if isinstance(message, BasicValidationProgress):
+                    job.stage = message.stage
+                    continue
+                self._retain_result(
+                    job,
+                    message if isinstance(message, (BasicValidationResult, BasicValidationJobError)) else _SERVICE_ERROR,
+                )
+                return True
         except Exception:
             if process is not None and not _stop_process(process):
                 raise RuntimeError("A failed validation worker could not be stopped safely.")
             self._retain_result(job, _SERVICE_ERROR)
-            return True
-        if result_available:
-            try:
-                result = connection.recv()
-            except Exception:
-                if process is not None and not _stop_process(process):
-                    raise RuntimeError("A failed validation worker could not be stopped safely.")
-                result = _SERVICE_ERROR
-            self._retain_result(
-                job,
-                result if isinstance(result, (BasicValidationResult, BasicValidationJobError)) else _SERVICE_ERROR,
-            )
             return True
 
         try:
@@ -502,14 +514,14 @@ class LocalBasicValidationJobs(BasicValidationJobs):
             if job.result is not None:
                 result = job.result
                 if isinstance(result, BasicValidationJobError):
-                    return BasicValidationPoll(complete=True, error=result)
-                return BasicValidationPoll(complete=True, result=result)
+                    return BasicValidationPoll(complete=True, error=result, stage=job.stage)
+                return BasicValidationPoll(complete=True, result=result, stage=job.stage)
             if self._collect_result(job):
                 result = job.result
                 if isinstance(result, BasicValidationJobError):
-                    return BasicValidationPoll(complete=True, error=result)
-                return BasicValidationPoll(complete=True, result=result)
-            return BasicValidationPoll(complete=False)
+                    return BasicValidationPoll(complete=True, error=result, stage=job.stage)
+                return BasicValidationPoll(complete=True, result=result, stage=job.stage)
+            return BasicValidationPoll(complete=False, stage=job.stage)
 
     def cancel(self, owner_id: str, job_id: str) -> bool:
         """Stop an active owner's isolated process and remove its temporary files."""
