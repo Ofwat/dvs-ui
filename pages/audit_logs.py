@@ -42,7 +42,12 @@ def _size_label(size: int | None) -> str:
 def _event_details(event) -> str:
     details = []
     if event.target_id:
-        details.append(f"Control: {event.target_id}")
+        label = f" ({event.target_label})" if event.target_label else ""
+        details.append(f"Control: {event.target_id}{label}")
+    if event.input_value:
+        details.append(f"Entered: {event.input_value}")
+    if event.error_message:
+        details.append(f"Shown to user: {event.error_message}")
     if event.session_id:
         details.append(f"Session: {event.session_id[:12]}")
     if event.user_agent:
@@ -104,7 +109,7 @@ def build_audit_logs_page(log_page: AuditLogPage):
         build_page_heading(
             "Activity logs",
             intro=f"Recent user and service activity for the selected period. Logs are retained for 30 days. Selected period: {_RANGE_LABELS.get(log_page.range_key, _RANGE_LABELS[DEFAULT_TIME_RANGE])}.",
-            hint="Files are identified by name, size and SHA-256 hash. Workbook contents and field values are not recorded.",
+            hint="Logs include ordinary text entered in selected fields and errors shown to users. Email addresses, submission IDs and credential-like values are redacted. Workbook contents and cell values are not recorded.",
         ),
         html.Form(
             [

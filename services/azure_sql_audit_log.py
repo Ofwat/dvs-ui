@@ -27,6 +27,9 @@ class AzureSqlAuditLogRepository:
                         page_path NVARCHAR(240) NOT NULL,
                         target_id NVARCHAR(128) NOT NULL,
                         target_type NVARCHAR(80) NOT NULL,
+                        target_label NVARCHAR(160) NOT NULL DEFAULT '',
+                        input_value NVARCHAR(500) NOT NULL DEFAULT '',
+                        error_message NVARCHAR(500) NOT NULL DEFAULT '',
                         filename NVARCHAR(255) NOT NULL,
                         file_size_bytes BIGINT NULL,
                         file_sha256 NVARCHAR(64) NOT NULL,
@@ -44,6 +47,12 @@ class AzureSqlAuditLogRepository:
                     ALTER TABLE dbo.audit_events ADD checks_selected_json NVARCHAR(MAX) NOT NULL CONSTRAINT df_audit_checks DEFAULT '[]';
                 IF COL_LENGTH('dbo.audit_events', 'application_version') IS NULL
                     ALTER TABLE dbo.audit_events ADD application_version NVARCHAR(80) NOT NULL CONSTRAINT df_audit_app_version DEFAULT '';
+                IF COL_LENGTH('dbo.audit_events', 'target_label') IS NULL
+                    ALTER TABLE dbo.audit_events ADD target_label NVARCHAR(160) NOT NULL CONSTRAINT df_audit_target_label DEFAULT '';
+                IF COL_LENGTH('dbo.audit_events', 'input_value') IS NULL
+                    ALTER TABLE dbo.audit_events ADD input_value NVARCHAR(500) NOT NULL CONSTRAINT df_audit_input_value DEFAULT '';
+                IF COL_LENGTH('dbo.audit_events', 'error_message') IS NULL
+                    ALTER TABLE dbo.audit_events ADD error_message NVARCHAR(500) NOT NULL CONSTRAINT df_audit_error_message DEFAULT '';
                 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name='ix_audit_events_time' AND object_id=OBJECT_ID('dbo.audit_events'))
                     CREATE INDEX ix_audit_events_time ON dbo.audit_events(occurred_at DESC, event_id DESC);
             """)
@@ -63,12 +72,12 @@ class AzureSqlAuditLogRepository:
                 IF NOT EXISTS (SELECT 1 FROM dbo.audit_events WHERE event_id=:event_id)
                 INSERT INTO dbo.audit_events (
                     event_id, occurred_at, event_type, actor_id, actor_email, session_id,
-                    page_path, target_id, target_type, filename, file_size_bytes,
+                    page_path, target_id, target_type, target_label, input_value, error_message, filename, file_size_bytes,
                     file_sha256, status, checks_selected_json, error_counts_json, correlation_id, user_agent,
                     application_version
                 ) VALUES (
                     :event_id, :occurred_at, :event_type, :actor_id, :actor_email, :session_id,
-                    :page_path, :target_id, :target_type, :filename, :file_size_bytes,
+                    :page_path, :target_id, :target_type, :target_label, :input_value, :error_message, :filename, :file_size_bytes,
                     :file_sha256, :status, :checks_selected_json, :error_counts_json, :correlation_id, :user_agent,
                     :application_version
                 )
@@ -77,7 +86,9 @@ class AzureSqlAuditLogRepository:
                 "event_type": event.event_type, "actor_id": event.actor_id,
                 "actor_email": event.actor_email, "session_id": event.session_id,
                 "page_path": event.page_path, "target_id": event.target_id,
-                "target_type": event.target_type, "filename": event.filename,
+                "target_type": event.target_type, "target_label": event.target_label,
+                "input_value": event.input_value, "error_message": event.error_message,
+                "filename": event.filename,
                 "file_size_bytes": event.file_size_bytes, "file_sha256": event.file_sha256,
                 "status": event.status,
                 "checks_selected_json": json.dumps(event.checks_selected, separators=(",", ":")),
@@ -96,6 +107,7 @@ class AzureSqlAuditLogRepository:
             event_id=row["event_id"], occurred_at=row["occurred_at"], event_type=row["event_type"],
             actor_id=row["actor_id"], actor_email=row["actor_email"], session_id=row["session_id"],
             page_path=row["page_path"], target_id=row["target_id"], target_type=row["target_type"],
+            target_label=row["target_label"], input_value=row["input_value"], error_message=row["error_message"],
             filename=row["filename"], file_size_bytes=row["file_size_bytes"],
             file_sha256=row["file_sha256"], status=row["status"], error_counts=counts,
             checks_selected=tuple(json.loads(row["checks_selected_json"] or "[]")),

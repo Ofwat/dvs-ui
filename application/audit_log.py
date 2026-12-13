@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Mapping, Protocol
 from uuid import uuid4
 
@@ -18,11 +19,25 @@ TIME_RANGE_PRESETS = {
     "30d": timedelta(days=30),
 }
 _EVENT_TYPES = {
-    "click", "control_change", "page_view", "login_succeeded", "login_failed",
+    "click", "control_change", "user_error_displayed", "page_view", "login_succeeded", "login_failed",
     "signed_out", "admin_change", "validation_started", "validation_rejected",
     "validation_completed", "validation_cancelled", "validation_service_error",
 }
 _RULE_CODES = {"formula_difference", "sheet_structure", "formula_error", "unexpected_formula"}
+_EMAIL_VALUE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+_BEARER_VALUE = re.compile(r"(?i)\b(?:bearer\s+)?(?:eyJ[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]{32,})\b")
+_NAMED_SECRET_VALUE = re.compile(
+    r"(?i)\b(password|passwd|token|secret|api[_ -]?key|client[_ -]?secret)\s*[:=]\s*[^\s,;]+"
+)
+_SENSITIVE_CONTROL_IDS = {
+    "submission-id", "problem-email", "new-company-email", "edit-company-email",
+    "admin-email-pattern", "admin-existing-email-pattern", "admin-edit-email-pattern",
+}
+_LOGGABLE_TEXT_CONTROL_IDS = {
+    "new-process-name", "new-submission-period", "new-company-name", "edit-company-name",
+    "admin-process-name", "admin-period", "admin-company-name", "admin-existing-company-name",
+    "admin-edit-process-name", "admin-edit-period", "admin-edit-company-name",
+}
 
 
 @dataclass(frozen=True)
@@ -34,6 +49,9 @@ class AuditEvent:
     page_path: str = ""
     target_id: str = ""
     target_type: str = ""
+    target_label: str = ""
+    input_value: str = ""
+    error_message: str = ""
     filename: str = ""
     file_size_bytes: int | None = None
     file_sha256: str = ""
@@ -124,6 +142,21 @@ def _bounded_text(value: object, limit: int) -> str:
     return "".join(character for character in value if ord(character) >= 32 and ord(character) != 127)[:limit]
 
 
+def _safe_user_text(value: object, limit: int) -> str:
+    text = _bounded_text(value, limit)
+    text = _EMAIL_VALUE.sub("[email redacted]", text)
+    text = _BEARER_VALUE.sub("[credential redacted]", text)
+    return _NAMED_SECRET_VALUE.sub(lambda match: f"{match.group(1)}=[credential redacted]", text)
+
+
+def _safe_input_value(target_id: str, target_type: str, value: object) -> str:
+    if target_id in _SENSITIVE_CONTROL_IDS:
+        return "[redacted]" if isinstance(value, str) and value else ""
+    if target_id not in _LOGGABLE_TEXT_CONTROL_IDS or target_type not in {"input:text", "textarea"}:
+        return ""
+    return _safe_user_text(value, 500)
+
+
 def _normalize_event(event: AuditEvent) -> AuditEvent:
     if not isinstance(event, AuditEvent) or event.event_type not in _EVENT_TYPES:
         raise ValueError("Unrecognised audit event.")
@@ -153,6 +186,13 @@ def _normalize_event(event: AuditEvent) -> AuditEvent:
         page_path=path,
         target_id=_bounded_text(event.target_id, 128),
         target_type=_bounded_text(event.target_type, 80),
+        target_label=_safe_user_text(event.target_label, 160),
+        input_value=_safe_input_value(
+            _bounded_text(event.target_id, 128),
+            _bounded_text(event.target_type, 80),
+            event.input_value,
+        ),
+        error_message=_safe_user_text(event.error_message, 500),
         filename=filename,
         file_size_bytes=file_size,
         file_sha256=digest,

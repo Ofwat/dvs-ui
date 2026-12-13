@@ -34,6 +34,9 @@ class SQLiteAuditLogRepository:
                     page_path TEXT NOT NULL,
                     target_id TEXT NOT NULL,
                     target_type TEXT NOT NULL,
+                    target_label TEXT NOT NULL DEFAULT '',
+                    input_value TEXT NOT NULL DEFAULT '',
+                    error_message TEXT NOT NULL DEFAULT '',
                     filename TEXT NOT NULL,
                     file_size_bytes INTEGER,
                     file_sha256 TEXT NOT NULL,
@@ -53,6 +56,9 @@ class SQLiteAuditLogRepository:
                 self._connection.execute("ALTER TABLE audit_events ADD COLUMN checks_selected_json TEXT NOT NULL DEFAULT '[]'")
             if "application_version" not in columns:
                 self._connection.execute("ALTER TABLE audit_events ADD COLUMN application_version TEXT NOT NULL DEFAULT ''")
+            for column in ("target_label", "input_value", "error_message"):
+                if column not in columns:
+                    self._connection.execute(f"ALTER TABLE audit_events ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             self._prune()
 
     def _prune(self) -> None:
@@ -66,7 +72,8 @@ class SQLiteAuditLogRepository:
         return (
             event.event_id, event.occurred_at, event.event_type, event.actor_id,
             event.actor_email, event.session_id, event.page_path, event.target_id,
-            event.target_type, event.filename, event.file_size_bytes, event.file_sha256,
+            event.target_type, event.target_label, event.input_value, event.error_message,
+            event.filename, event.file_size_bytes, event.file_sha256,
             event.status, json.dumps(event.checks_selected, separators=(",", ":")),
             json.dumps(dict(event.error_counts), separators=(",", ":")),
             event.correlation_id, event.user_agent, event.application_version,
@@ -78,10 +85,10 @@ class SQLiteAuditLogRepository:
             self._connection.execute(
                 """INSERT OR IGNORE INTO audit_events (
                     event_id, occurred_at, event_type, actor_id, actor_email, session_id,
-                    page_path, target_id, target_type, filename, file_size_bytes,
-                    file_sha256, status, checks_selected_json, error_counts_json, correlation_id, user_agent,
-                    application_version
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    page_path, target_id, target_type, target_label, input_value, error_message,
+                    filename, file_size_bytes, file_sha256, status, checks_selected_json,
+                    error_counts_json, correlation_id, user_agent, application_version
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 self._values(event),
             )
 
@@ -95,6 +102,7 @@ class SQLiteAuditLogRepository:
             event_id=row["event_id"], occurred_at=row["occurred_at"], event_type=row["event_type"],
             actor_id=row["actor_id"], actor_email=row["actor_email"], session_id=row["session_id"],
             page_path=row["page_path"], target_id=row["target_id"], target_type=row["target_type"],
+            target_label=row["target_label"], input_value=row["input_value"], error_message=row["error_message"],
             filename=row["filename"], file_size_bytes=row["file_size_bytes"],
             file_sha256=row["file_sha256"], status=row["status"], error_counts=counts,
             checks_selected=tuple(json.loads(row["checks_selected_json"] or "[]")),

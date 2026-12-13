@@ -63,6 +63,25 @@ class AuditLogTests(unittest.TestCase):
         self.assertIn("Application version: v0.3.1", _event_details(stored))
         self.assertEqual(event.event_id, stored.event_id)
 
+    def test_application_api_also_redacts_sensitive_details_and_ignores_unknown_fields(self):
+        sensitive = self.audit.record(AuditEvent(
+            event_type="control_change", target_id="submission-id", target_type="input:text",
+            input_value="aaaa-bbbb-cccc-1234", error_message="Contact person@example.test",
+        ))
+        unknown = self.audit.record(AuditEvent(
+            event_type="control_change", target_id="unknown-control", target_type="input:text",
+            input_value="must not be stored",
+        ))
+        self.assertEqual(sensitive.input_value, "[redacted]")
+        self.assertEqual(sensitive.error_message, "Contact [email redacted]")
+        self.assertEqual(unknown.input_value, "")
+
+        ordinary = self.audit.record(AuditEvent(
+            event_type="control_change", target_id="admin-process-name", target_type="input:text",
+            input_value="password=example-value",
+        ))
+        self.assertEqual(ordinary.input_value, "password=[credential redacted]")
+
     def test_log_storage_survives_repository_recreation(self):
         self.audit.record(AuditEvent(event_type="page_view", page_path="/"))
         reopened = SQLiteAuditLogRepository(self.database_path)
@@ -82,6 +101,16 @@ class AuditLogTests(unittest.TestCase):
 
         self.assertEqual(page.events[0].application_version, "v2.0.0")
         self.assertEqual(stored.application_version, "v2.0.0")
+
+    def test_existing_sqlite_logs_gain_interaction_detail_columns(self):
+        for column in ("target_label", "input_value", "error_message"):
+            self.repository._connection.execute(f"ALTER TABLE audit_events DROP COLUMN {column}")
+        self.repository._connection.close()
+        self.repository = SQLiteAuditLogRepository(self.database_path)
+        self.audit = AuditLogApplication(self.repository)
+        self.audit.record(AuditEvent(event_type="click", target_id="submit", target_label="Continue"))
+        stored = self.audit.list_events(actor_role="admin").events[0]
+        self.assertEqual(stored.target_label, "Continue")
 
     def test_retention_removes_events_older_than_30_days(self):
         self.audit.record(AuditEvent(event_type="page_view", page_path="/"))
@@ -165,25 +194,62 @@ class AuditLogTests(unittest.TestCase):
             ).to_session()
         headers = {"Origin": "http://localhost", "Referer": "http://localhost/basic-validation?token=must-not-be-recorded"}
         first = client.post("/audit/interaction", json={
-            "event_type": "click", "page_path": "/basic-validation?token=must-not-be-recorded", "target_id": "submit", "target_type": "button",
+            "event_type": "click", "page_path": "/basic-validation?token=must-not-be-recorded", "target_id": "submit", "target_type": "button", "target_label": "Start validation",
             "actor_email": "forged@example.test", "file_sha256": "f" * 64,
         }, headers=headers, base_url="http://localhost")
         second = client.post("/audit/interaction", json={
             "event_type": "control_change", "target_id": "file", "target_type": "input:file",
             "filename": "candidate.xlsx", "file_size_bytes": 20,
         }, headers=headers, base_url="http://localhost")
-        self.assertEqual((first.status_code, second.status_code), (202, 202))
+        third = client.post("/audit/interaction", json={
+            "event_type": "control_change", "target_id": "new-process-name", "target_type": "input:text",
+            "input_value": "Annual Performance Review", "target_label": "Process name",
+        }, headers=headers, base_url="http://localhost")
+        fourth = client.post("/audit/interaction", json={
+            "event_type": "user_error_displayed", "target_id": "error-summary", "target_type": "div",
+            "error_message": "Enter a valid submission ID.",
+        }, headers=headers, base_url="http://localhost")
+        self.assertEqual((first.status_code, second.status_code, third.status_code, fourth.status_code), (202, 202, 202, 202))
         page = self.audit.list_events(actor_role="admin")
-        events = {event.event_type: event for event in page.events}
-        self.assertEqual(events["click"].actor_email, "actual@example.test")
-        self.assertEqual(events["click"].page_path, "/basic-validation")
-        self.assertNotEqual(events["click"].actor_email, "forged@example.test")
-        self.assertEqual(events["control_change"].filename, "candidate.xlsx")
-        self.assertEqual(events["control_change"].file_size_bytes, 20)
-        self.assertEqual(events["click"].session_id, events["control_change"].session_id)
-        self.assertEqual(events["click"].application_version, "v-test")
-        self.assertEqual(events["control_change"].application_version, "v-test")
-        self.assertFalse(events["control_change"].file_sha256)
+        events = {(event.event_type, event.target_id): event for event in page.events}
+        click = events[("click", "submit")]
+        upload = events[("control_change", "file")]
+        text_entry = events[("control_change", "new-process-name")]
+        error = events[("user_error_displayed", "error-summary")]
+        self.assertEqual(click.actor_email, "actual@example.test")
+        self.assertEqual(click.target_label, "Start validation")
+        self.assertEqual(click.page_path, "/basic-validation")
+        self.assertNotEqual(click.actor_email, "forged@example.test")
+        self.assertEqual(upload.filename, "candidate.xlsx")
+        self.assertEqual(upload.file_size_bytes, 20)
+        self.assertEqual(click.session_id, upload.session_id)
+        self.assertEqual(click.application_version, "v-test")
+        self.assertEqual(upload.application_version, "v-test")
+        self.assertFalse(upload.file_sha256)
+        self.assertEqual(text_entry.input_value, "Annual Performance Review")
+        self.assertEqual(text_entry.target_label, "Process name")
+        self.assertEqual(error.error_message, "Enter a valid submission ID.")
+
+    def test_interaction_route_redacts_sensitive_and_unapproved_field_values(self):
+        app = Flask(__name__)
+        app.secret_key = "test-only"
+        app.extensions["audit_log_api"] = self.audit
+        register_audit_routes(app)
+        client = app.test_client()
+        headers = {"Origin": "http://localhost"}
+        events = [
+            {"event_type": "control_change", "target_id": "new-process-name", "target_type": "input:text", "input_value": "contact person@example.test"},
+            {"event_type": "control_change", "target_id": "submission-id", "target_type": "input:text", "input_value": "aaaa-bbbb-cccc-1234"},
+            {"event_type": "control_change", "target_id": "unknown-control", "target_type": "input:text", "input_value": "unapproved value"},
+            {"event_type": "user_error_displayed", "error_message": "Sign in as person@example.test using Bearer eyJabcdefghijklmno1234567890"},
+        ]
+        for payload in events:
+            self.assertEqual(client.post("/audit/interaction", json=payload, headers=headers, base_url="http://localhost").status_code, 202)
+        stored = {(event.event_type, event.target_id): event for event in self.audit.list_events(actor_role="admin").events}
+        self.assertEqual(stored[("user_error_displayed", "")].error_message, "Sign in as [email redacted] using [credential redacted]")
+        self.assertEqual(stored[("control_change", "submission-id")].input_value, "[redacted]")
+        self.assertEqual(stored[("control_change", "unknown-control")].input_value, "")
+        self.assertEqual(stored[("control_change", "new-process-name")].input_value, "contact [email redacted]")
 
     def test_interaction_route_rejects_cross_origin_and_service_events(self):
         app = Flask(__name__)
@@ -245,10 +311,21 @@ class AuditLogTests(unittest.TestCase):
 
     def test_logs_page_uses_shared_pagination_and_does_not_expose_workbook_contents(self):
         self.audit.record(AuditEvent(event_type="validation_completed", filename="final.xlsx", file_sha256="a" * 64))
+        self.audit.record(AuditEvent(
+            event_type="control_change", target_id="admin-process-name", target_label="Process name",
+            target_type="input:text", input_value="Annual review",
+        ))
+        self.audit.record(AuditEvent(
+            event_type="user_error_displayed", target_id="error-summary",
+            error_message="Enter a valid period.",
+        ))
         page = build_audit_logs_page(self.audit.list_events(actor_role="admin"))
         serialized = json.dumps(page.to_plotly_json(), default=str)
         self.assertIn("Activity logs", serialized)
         self.assertIn("SHA-256", serialized)
+        self.assertIn("ordinary text entered", serialized)
+        self.assertIn("Entered: Annual review", serialized)
+        self.assertIn("Shown to user: Enter a valid period.", serialized)
         self.assertNotIn("workbook bytes", serialized)
 
     def test_logs_page_paginates_using_the_shared_navigation_component(self):

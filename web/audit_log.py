@@ -13,15 +13,13 @@ from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, current_app, has_app_context, has_request_context, jsonify, request, send_file, session
 
-from application.audit_log import AuditEvent, DEFAULT_TIME_RANGE, TIME_RANGE_PRESETS
+from application.audit_log import AuditEvent, DEFAULT_TIME_RANGE, TIME_RANGE_PRESETS, _safe_input_value, _safe_user_text
 from services.identity.web import current_principal
 
 
-_CLIENT_EVENT_TYPES = {"click", "control_change"}
+_CLIENT_EVENT_TYPES = {"click", "control_change", "user_error_displayed"}
 _MAX_EVENT_BODY_BYTES = 8 * 1024
 _HASH_CHUNK_CHARACTERS = 1024 * 1024  # divisible by 4 for base64 decoding
-
-
 def _session_id() -> str:
     value = session.get("audit_session_id")
     if not isinstance(value, str) or not value or len(value) > 64:
@@ -36,6 +34,9 @@ def record_request_event(
     page_path: str | None = None,
     target_id: str = "",
     target_type: str = "",
+    target_label: str = "",
+    input_value: str = "",
+    error_message: str = "",
     filename: str = "",
     file_size_bytes: int | None = None,
     file_sha256: str = "",
@@ -61,6 +62,9 @@ def record_request_event(
             page_path=page_path if page_path is not None else (request.path if has_request_context() else ""),
             target_id=target_id,
             target_type=target_type,
+            target_label=target_label,
+            input_value=input_value,
+            error_message=error_message,
             filename=filename,
             file_size_bytes=file_size_bytes,
             file_sha256=file_sha256,
@@ -140,6 +144,9 @@ def register_audit_routes(server) -> None:
                 ("page_path", pa.string()),
                 ("target_id", pa.string()),
                 ("target_type", pa.string()),
+                ("target_label", pa.string()),
+                ("input_value", pa.string()),
+                ("error_message", pa.string()),
                 ("filename", pa.string()),
                 ("file_size_bytes", pa.int64()),
                 ("file_sha256", pa.string()),
@@ -171,6 +178,9 @@ def register_audit_routes(server) -> None:
                                 "page_path": event.page_path,
                                 "target_id": event.target_id,
                                 "target_type": event.target_type,
+                                "target_label": event.target_label,
+                                "input_value": event.input_value,
+                                "error_message": event.error_message,
                                 "filename": event.filename,
                                 "file_size_bytes": event.file_size_bytes,
                                 "file_sha256": event.file_sha256,
@@ -245,11 +255,16 @@ def register_audit_routes(server) -> None:
         file_size = payload.get("file_size_bytes")
         if isinstance(file_size, bool) or not isinstance(file_size, int) or file_size < 0:
             file_size = None
+        target_id = payload.get("target_id", "") if isinstance(payload.get("target_id"), str) else ""
+        target_type = payload.get("target_type", "") if isinstance(payload.get("target_type"), str) else ""
         record_request_event(
             event_type,
             page_path=page_path,
-            target_id=payload.get("target_id", "") if isinstance(payload.get("target_id"), str) else "",
-            target_type=payload.get("target_type", "") if isinstance(payload.get("target_type"), str) else "",
+            target_id=target_id,
+            target_type=target_type,
+            target_label=payload.get("target_label", "") if isinstance(payload.get("target_label"), str) else "",
+            input_value=_safe_input_value(target_id, target_type, payload.get("input_value")),
+            error_message=_safe_user_text(payload.get("error_message", ""), 500),
             filename=payload.get("filename", "") if isinstance(payload.get("filename"), str) else "",
             file_size_bytes=file_size,
         )
