@@ -479,6 +479,7 @@ class PublicFlowTests(unittest.TestCase):
         validating = FlowContext(
             state=FlowState.VALIDATING,
             submission_id="aaaa-bbbb-cccc-1234",
+            submission=SampleSubmissionRepository.SAMPLE,
             workbook_filename="final.xlsx",
             validation_job_id="opaque-job-id",
             validation_started_at=1_800_000_000,
@@ -502,6 +503,29 @@ class PublicFlowTests(unittest.TestCase):
             {"state": "unknown-state"},
             {"state": "submission_found", "submission": []},
             {"state": "submission_found", "submission": {"unexpected": "field"}},
+            {"state": "submission_found", "submission_id": "id"},
+            {"state": "upload_workbook"},
+            {"state": "validating", "validation_job_id": "job"},
+            {
+                "state": "validating",
+                "submission_id": "id",
+                "submission": {**base_submission, "submission_id": "id"},
+                "validation_job_id": "",
+            },
+            {
+                "state": "succeeded",
+                "submission_id": "id",
+                "submission": {**base_submission, "submission_id": "id"},
+            },
+            {
+                "state": "submission_found",
+                "submission_id": "id",
+                "submission": {**base_submission, "submission_id": "id", "company_name": "x" * 256},
+            },
+            {"state": "looking_up_submission"},
+            {"state": "start", "submission_id": "bad\nidentifier"},
+            {"state": "start", "workbook_filename": "bad\ud800name.xlsx"},
+            {"state": "start", "validation_job_id": "bad\x00job"},
             {"state": "validating", "validation_job_id": 123},
             {"state": "validating", "validation_started_at": True},
             {"state": "validating", "validation_estimated_seconds": 1_000_000},
@@ -802,6 +826,22 @@ class PublicFlowTests(unittest.TestCase):
         self.assertIn("This check could not be run", str(not_run_detail))
         self.assertIn("No cached formula result is available.", str(not_run_detail))
         self.assertIn("Sheet Quarterly_Data: No cached formula result is available.", str(not_run_detail))
+
+    def test_unknown_result_detail_returns_to_canonical_success_route(self):
+        context = FlowContext(
+            state=FlowState.SUCCEEDED,
+            submission=SampleSubmissionRepository.SAMPLE,
+            workbook_filename="final.xlsx",
+        )
+        page = build_public_flow_page(
+            "results/unknown_check",
+            context,
+            {"status": "passed", "outcomes": [], "events": []},
+        )
+
+        markup = str(page)
+        self.assertIn("href='/public-flow/success'", markup)
+        self.assertNotIn("/public-flow/succeeded", markup)
 
     def test_rule_details_use_the_requested_findings_columns_and_explanations(self):
         context = FlowContext(

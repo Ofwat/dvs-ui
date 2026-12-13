@@ -188,30 +188,60 @@ def _restore_validation_display(validation_api, owner_id, job):
 
 def _result_view_for_fragment(result: dict | None, fragment: str | None):
     """Choose the summary by default and a check detail only for its explicit fragment."""
-    if not result:
+    if result is None:
         return None
-    if result.get("status") == "cancelled":
+    if not isinstance(result, dict) or not result:
         return build_feedback_message(
-            "Validation cancelled",
-            result.get("message") or "Validation was cancelled. Upload your workbook again to start a new validation.",
+            "Results are no longer available",
+            "Upload your workbooks again to run the validation checks.",
             inset=True,
         )
-    if result["status"] in {"service_error", "input_error"}:
+    status = result.get("status")
+    if status == "cancelled":
+        message = result.get("message")
+        return build_feedback_message(
+            "Validation cancelled",
+            message[:500] if isinstance(message, str) and message else "Validation was cancelled. Upload your workbook again to start a new validation.",
+            inset=True,
+        )
+    if status in {"service_error", "input_error"}:
+        message = result.get("message")
         return build_feedback_message(
             "Validation could not be completed"
-            if result["status"] == "service_error"
+            if status == "service_error"
             else "Workbook could not be processed",
-            result["message"],
+            message[:500] if isinstance(message, str) and message else "Upload your workbooks again and try the validation.",
             inset=True,
         )
 
-    detail_prefix = "#basic-validation-detail-"
-    if fragment and fragment.startswith(detail_prefix):
-        rule_code = unquote(fragment.removeprefix(detail_prefix))
-        has_event = any(event.get("rule_code") == rule_code for event in result.get("events", []))
-        if has_event:
-            return build_basic_validation_detail(rule_code, result)
-    return build_basic_validation_summary(result)
+    if (
+        status not in {"passed", "failed", "incomplete"}
+        or not isinstance(result.get("candidate_filename"), str)
+        or not isinstance(result.get("outcomes"), (list, tuple))
+        or not isinstance(result.get("events"), (list, tuple))
+    ):
+        return build_feedback_message(
+            "Results are no longer available",
+            "Upload your workbooks again to run the validation checks.",
+            inset=True,
+        )
+
+    try:
+        detail_prefix = "#basic-validation-detail-"
+        if fragment and fragment.startswith(detail_prefix):
+            rule_code = unquote(fragment.removeprefix(detail_prefix))
+            has_event = any(event.get("rule_code") == rule_code for event in result["events"])
+            if has_event:
+                return build_basic_validation_detail(rule_code, result)
+        return build_basic_validation_summary(result)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        # The result store is browser-controlled. Bad or stale serialized data
+        # should lead to a recovery path, not a failed Dash callback.
+        return build_feedback_message(
+            "Results are no longer available",
+            "Upload your workbooks again to run the validation checks.",
+            inset=True,
+        )
 
 
 def _should_preserve_result_view(triggered_properties, fragment: str | None) -> bool:

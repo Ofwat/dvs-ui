@@ -82,6 +82,8 @@ class AdminConfigurationFileValidator:
                 total_size = 0
                 names = set()
                 for entry in entries:
+                    if entry.filename in names:
+                        raise ValueError("The Excel template contains duplicate workbook parts and could not be opened.")
                     names.add(entry.filename)
                     total_size += entry.file_size
                     if (

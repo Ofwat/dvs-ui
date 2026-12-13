@@ -3,6 +3,7 @@ import base64
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from flask import Flask
 from dash import Dash, html
@@ -285,6 +286,38 @@ class AdminManagementTests(unittest.TestCase):
         with self.assertRaises(LookupError):
             public_flow.start_admin_test("admin:admin-object", self.submission.submission_id, "unconfigured-company")
 
+    def test_admin_test_back_navigation_returns_one_context_for_its_dash_output(self):
+        public_flow = ManagedPublicFlow(
+            SampleSubmissionRepository(),
+            SampleTemplateRepository(),
+            BasicValidationApplication(object()),
+        )
+        server = Flask("admin-test-navigation")
+        server.secret_key = "test-only-secret"
+        dash_app = Dash(__name__, server=server)
+        dash_app.layout = html.Div()
+        register_public_flow_callbacks(dash_app, public_flow, lambda: "admin:admin-object")
+        callback = next(
+            entry["callback"]
+            for key, entry in dash_app.callback_map.items()
+            if key.startswith("public-flow-context.data@")
+        )
+        while hasattr(callback, "__wrapped__"):
+            callback = callback.__wrapped__
+
+        context = public_flow.start_admin_test(
+            "admin:admin-object",
+            SampleSubmissionRepository.SAMPLE.submission_id,
+            "",
+        )
+        back_path = f"/admin/submissions/{context.submission_id}/test"
+        with patch("public_flow.dash_adapter.current_principal", return_value=ADMIN):
+            with server.test_request_context(back_path):
+                response = callback(back_path, context.to_dict())
+
+        self.assertIsInstance(response, dict)
+        self.assertEqual(FlowContext.from_dict(response), FlowContext())
+
     def test_two_admins_testing_different_companies_get_separate_owners_and_templates(self):
         class Jobs:
             def __init__(self):
@@ -511,6 +544,17 @@ class AdminManagementTests(unittest.TestCase):
             package.writestr("xl/workbook.xml", "<workbook>")
         with self.assertRaises(ValueError):
             validator.validate_template(malformed.getvalue())
+
+    def test_template_validator_rejects_duplicate_zip_parts(self):
+        from zipfile import ZipFile
+
+        workbook = BytesIO(xlsx_bytes("valid"))
+        with ZipFile(workbook, "a") as package:
+            original_workbook_xml = package.read("xl/workbook.xml")
+            package.writestr("xl/workbook.xml", original_workbook_xml)
+
+        with self.assertRaisesRegex(ValueError, "duplicate workbook parts"):
+            AdminConfigurationFileValidator().validate_template(workbook.getvalue())
 
     def test_admin_download_endpoints_require_admin_and_prevent_caching(self):
         submissions = ConfiguredSubmissionRepository(self.repository, SampleSubmissionRepository())

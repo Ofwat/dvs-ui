@@ -219,7 +219,10 @@ def register_audit_routes(server) -> None:
     @blueprint.post("/audit/interaction")
     def record_interaction():
         origin = request.headers.get("Origin", "")
-        parsed_origin = urlsplit(origin)
+        try:
+            parsed_origin = urlsplit(origin)
+        except ValueError:
+            return "", 400
         if (
             not origin
             or parsed_origin.netloc.casefold() != request.host.casefold()
@@ -232,10 +235,13 @@ def register_audit_routes(server) -> None:
         if not isinstance(payload, dict):
             return "", 400
         event_type = payload.get("event_type")
-        if event_type not in _CLIENT_EVENT_TYPES:
+        if not isinstance(event_type, str) or event_type not in _CLIENT_EVENT_TYPES:
             return "", 400
         candidate_page_path = payload.get("page_path", "")
-        parsed_page = urlsplit(candidate_page_path) if isinstance(candidate_page_path, str) else None
+        try:
+            parsed_page = urlsplit(candidate_page_path) if isinstance(candidate_page_path, str) else None
+        except ValueError:
+            parsed_page = None
         page_path = (
             parsed_page.path
             if parsed_page
@@ -246,10 +252,15 @@ def register_audit_routes(server) -> None:
             else ""
         )
         if not page_path:
-            referrer = urlsplit(request.headers.get("Referer", ""))
+            try:
+                referrer = urlsplit(request.headers.get("Referer", ""))
+            except ValueError:
+                referrer = None
             page_path = (
                 referrer.path
-                if referrer.netloc.casefold() == request.host.casefold() and referrer.path.startswith("/")
+                if referrer
+                and referrer.netloc.casefold() == request.host.casefold()
+                and referrer.path.startswith("/")
                 else ""
             )
         file_size = payload.get("file_size_bytes")

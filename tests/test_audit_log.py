@@ -263,6 +263,51 @@ class AuditLogTests(unittest.TestCase):
         self.assertEqual(forged_event.status_code, 400)
         self.assertEqual(self.audit.list_events(actor_role="admin").total, 0)
 
+    def test_interaction_route_rejects_malformed_event_and_origin_without_server_error(self):
+        app = Flask(__name__)
+        app.secret_key = "test-only"
+        app.extensions["audit_log_api"] = self.audit
+        register_audit_routes(app)
+        client = app.test_client()
+
+        malformed_event = client.post(
+            "/audit/interaction",
+            json={"event_type": ["click"]},
+            headers={"Origin": "http://localhost"},
+            base_url="http://localhost",
+        )
+        malformed_origin = client.post(
+            "/audit/interaction",
+            json={"event_type": "click"},
+            headers={"Origin": "http://["},
+            base_url="http://localhost",
+        )
+
+        self.assertEqual(malformed_event.status_code, 400)
+        self.assertEqual(malformed_origin.status_code, 400)
+        self.assertEqual(self.audit.list_events(actor_role="admin").total, 0)
+
+    def test_interaction_route_ignores_malformed_page_and_referrer_urls(self):
+        app = Flask(__name__)
+        app.secret_key = "test-only"
+        app.extensions["audit_log_api"] = self.audit
+        register_audit_routes(app)
+        client = app.test_client()
+
+        response = client.post(
+            "/audit/interaction",
+            json={"event_type": "click", "page_path": "http://["},
+            headers={"Origin": "http://localhost", "Referer": "http://["},
+            base_url="http://localhost",
+        )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(self.audit.list_events(actor_role="admin").events[0].page_path, "")
+
+    def test_audit_normalization_rejects_unhashable_event_type_cleanly(self):
+        with self.assertRaisesRegex(ValueError, "Unrecognised audit event"):
+            self.audit.record(AuditEvent(event_type=[]))
+
     def test_parquet_export_is_admin_only_and_contains_only_the_selected_period(self):
         app = Flask(__name__)
         app.secret_key = "test-only"

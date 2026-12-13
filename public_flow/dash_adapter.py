@@ -87,7 +87,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
             return flow.start(context, owner_id_provider()).to_dict()
         context = require_flow_access(context)
         if context.admin_test and context.state is FlowState.SUBMISSION_FOUND and is_back_navigation(context, pathname):
-            return pathname, FlowContext().to_dict()
+            return FlowContext().to_dict()
         if pathname == PUBLIC_FLOW_ENTRY_PATH and context.state is FlowState.START:
             return flow.start(context).to_dict()
         if is_back_navigation(context, pathname):

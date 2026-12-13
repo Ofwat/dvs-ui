@@ -27,7 +27,7 @@ from components.validation_service import (
 )
 
 from .state_machine import FlowContext, FlowState
-from .navigation import back_path_for_context
+from .navigation import back_path_for_context, path_for_context
 
 
 PUBLIC_FLOW_PATH = "/public-flow"
@@ -146,7 +146,7 @@ def _result_detail_page(
             [
                 build_page_heading("Check results not found"),
                 html.P("Return to the validation results and select a check.", className="govuk-body"),
-                build_back_link("Back to validation results", href=f"{PUBLIC_FLOW_PATH}/{context.state.value.replace('_', '-') }"),
+                build_back_link("Back to validation results", href=path_for_context(context)),
             ]
         )
 

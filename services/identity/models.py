@@ -33,7 +33,7 @@ class Principal:
         if value["role"] not in {"user", "admin"}:
             return None
         auth_method = value.get("auth_method", "entra")
-        if auth_method not in {"entra", "local"}:
+        if not isinstance(auth_method, str) or auth_method not in {"entra", "local"}:
             return None
         return cls(**{key: value[key] for key in required}, auth_method=auth_method)
 

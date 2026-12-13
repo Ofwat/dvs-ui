@@ -6,7 +6,7 @@ from dash.exceptions import PreventUpdate
 from flask import Flask, session
 
 from services.identity.models import Principal
-from web.basic_validation import require_local_authenticated_user
+from web.basic_validation import _result_view_for_fragment, require_local_authenticated_user
 
 
 class BasicValidationWebBoundaryTests(unittest.TestCase):
@@ -49,6 +49,19 @@ class BasicValidationWebBoundaryTests(unittest.TestCase):
             ).to_session()
             with self.assertRaises(PreventUpdate):
                 callback()
+
+    def test_tampered_result_store_renders_recovery_message_instead_of_callback_error(self):
+        malformed_results = (
+            [],
+            {"status": "unknown"},
+            {"status": "passed", "candidate_filename": "final.xlsx", "outcomes": [None], "events": []},
+            {"status": "failed", "candidate_filename": "final.xlsx", "outcomes": [], "events": [None]},
+        )
+
+        for result in malformed_results:
+            with self.subTest(result=result):
+                page = _result_view_for_fragment(result, "#basic-validation-detail-formula_error")
+                self.assertIn("Results are no longer available", str(page))
 
 
 if __name__ == "__main__":

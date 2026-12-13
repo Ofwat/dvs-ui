@@ -74,6 +74,8 @@ class DesktopUpdateApplication:
 
     def __post_init__(self) -> None:
         self._available: DesktopUpdate | None = None
+        self._download_job_id: str | None = None
+        self._restart_requested = False
         self._lock = Lock()
 
     def check_for_update(self) -> dict | None:
@@ -86,22 +88,40 @@ class DesktopUpdateApplication:
 
     def start_download(self) -> str:
         with self._lock:
+            if self._download_job_id:
+                try:
+                    status = self.jobs.poll(self._download_job_id).get("status")
+                except Exception as exc:
+                    raise RuntimeError("The current update status is unavailable. Try again shortly.") from exc
+                if status != "failed":
+                    raise RuntimeError("An update download has already started.")
             update = self._available
-        if update is None:
-            raise RuntimeError("There is no verified desktop update available.")
-        return self.jobs.start(
-            update, self.target_executable, self.gateway.download,
-            lambda downloaded: self.prepare_download(downloaded, self.target_executable),
-        )
+            if update is None:
+                raise RuntimeError("There is no verified desktop update available.")
+            job_id = self.jobs.start(
+                update, self.target_executable, self.gateway.download,
+                lambda downloaded: self.prepare_download(downloaded, self.target_executable),
+            )
+            self._download_job_id = job_id
+            return job_id
 
     def poll_download(self, job_id: str) -> dict:
         return self.jobs.poll(job_id)
 
     def install(self, job_id: str) -> None:
-        downloaded = self.jobs.result(job_id)
-        if downloaded is None:
-            raise RuntimeError("The desktop update has not finished downloading.")
-        self.restart.request_restart(downloaded, self.target_executable)
+        with self._lock:
+            if self._restart_requested:
+                raise RuntimeError("The dashboard restart has already been requested.")
+            downloaded = self.jobs.result(job_id)
+            if downloaded is None:
+                raise RuntimeError("The desktop update has not finished downloading.")
+            self._restart_requested = True
+        try:
+            self.restart.request_restart(downloaded, self.target_executable)
+        except Exception:
+            with self._lock:
+                self._restart_requested = False
+            raise
 
     def should_shutdown(self) -> bool:
         """Tell the launcher when the web server can close for replacement."""

@@ -54,11 +54,14 @@ def current_session_scope() -> str:
 
 
 def safe_local_path(value: str | None, fallback: str = "/") -> str:
-    if not value:
+    if not isinstance(value, str) or not value:
         return fallback
     if "\\" in value or any(ord(character) < 32 for character in value):
         return fallback
-    parsed = urlsplit(value)
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return fallback
     if parsed.scheme or parsed.netloc or not parsed.path.startswith("/") or parsed.path.startswith("//"):
         return fallback
     return value

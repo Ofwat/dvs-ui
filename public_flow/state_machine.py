@@ -58,6 +58,15 @@ class Submission:
     selected_checks: tuple[str, ...] = ()
 
 
+def _has_unsafe_text_character(value: str) -> bool:
+    return any(
+        ord(character) < 32
+        or ord(character) == 127
+        or 0xD800 <= ord(character) <= 0xDFFF
+        for character in value
+    )
+
+
 @dataclass(frozen=True)
 class FlowContext:
     state: FlowState = FlowState.START
@@ -112,14 +121,23 @@ class FlowContext:
                 submission_data = dict(raw_submission)
                 submission_data["selected_checks"] = tuple(selected_checks)
                 submission = Submission(**submission_data)
+                submission_text = (
+                    submission.submission_id,
+                    submission.process_name,
+                    submission.period,
+                    submission.company_name,
+                    submission.template_filename,
+                    submission.status,
+                    submission.company_id,
+                )
                 if any(
                     not isinstance(value, str)
-                    for value in (
-                        submission.submission_id, submission.process_name, submission.period,
-                        submission.company_name, submission.template_filename, submission.status,
-                        submission.company_id,
-                    )
+                    or len(value) > 255
+                    or _has_unsafe_text_character(value)
+                    for value in submission_text
                 ):
+                    return cls()
+                if submission.status.casefold() not in {"open", "closed"}:
                     return cls()
 
             state = FlowState(data.get("state", FlowState.START.value))
@@ -145,7 +163,28 @@ class FlowContext:
                 or len(workbook_filename) > 255
                 or len(error) > 4000
                 or len(validation_job_id) > 255
+                or any(
+                    _has_unsafe_text_character(value)
+                    for value in (submission_id, workbook_filename, error, validation_job_id)
+                )
             ):
+                return cls()
+            states_with_submission = {
+                FlowState.SUBMISSION_FOUND,
+                FlowState.SUBMISSION_CLOSED,
+                FlowState.UPLOAD_WORKBOOK,
+                FlowState.VALIDATING,
+                FlowState.SUCCEEDED,
+                FlowState.NEEDS_CHANGES,
+                FlowState.SERVICE_ERROR,
+            }
+            if state in states_with_submission and (submission is None or not submission_id):
+                return cls()
+            if state is FlowState.LOOKING_UP_SUBMISSION and not submission_id:
+                return cls()
+            if state in {FlowState.VALIDATING, FlowState.SUCCEEDED, FlowState.NEEDS_CHANGES} and not validation_job_id:
+                return cls()
+            if admin_test and submission is None:
                 return cls()
             return cls(
                 state=state,

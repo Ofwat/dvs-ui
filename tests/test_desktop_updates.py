@@ -87,9 +87,18 @@ class DesktopUpdateApplicationTests(unittest.TestCase):
         self.jobs.downloaded = downloaded
         self.application.install(job_id)
         self.assertEqual(self.restart.request, (downloaded, "C:/app/ValidationService.exe"))
+        with self.assertRaisesRegex(RuntimeError, "already been requested"):
+            self.application.install(job_id)
         self.assertFalse(self.application.should_shutdown())
         self.restart.shutdown = True
         self.assertTrue(self.application.should_shutdown())
+
+    def test_repeated_download_action_does_not_start_a_second_job(self):
+        self.application.check_for_update()
+        self.application.start_download()
+
+        with self.assertRaisesRegex(RuntimeError, "already started"):
+            self.application.start_download()
 
     def test_disabled_update_check_does_not_call_gateway(self):
         self.application.enabled = False

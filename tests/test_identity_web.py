@@ -8,7 +8,7 @@ from services.identity.application import SignInOptions
 from services.identity.errors import AuthenticationError
 from services.identity.models import Principal
 from services.identity.views import build_sign_in_page
-from services.identity.web import register_identity_routes
+from services.identity.web import register_identity_routes, safe_local_path
 
 
 class _Identity:
@@ -99,6 +99,24 @@ class IdentityWebTests(unittest.TestCase):
         response = self.client.get("/auth/local?next=https%3A%2F%2Fevil.example")
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers["Location"], "/flow-preview/manage-submissions")
+
+    def test_local_account_rejects_malformed_next_path(self):
+        response = self.client.get("/auth/local?next=http%3A%2F%2F%5B")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/flow-preview/manage-submissions")
+        self.assertEqual(safe_local_path("http://[", "/fallback"), "/fallback")
+        self.assertEqual(safe_local_path([], "/fallback"), "/fallback")
+
+    def test_malformed_session_identity_does_not_break_sign_out(self):
+        principal = _Identity().create_local_account().to_session()
+        principal["auth_method"] = []
+        with self.client.session_transaction() as state:
+            state["identity_principal"] = principal
+
+        response = self.client.get("/auth/logout")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/")
 
     def test_sign_in_failure_keeps_the_requested_page_for_retry(self):
         class FailingIdentity(_Identity):

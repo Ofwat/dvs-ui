@@ -158,12 +158,16 @@ def _safe_input_value(target_id: str, target_type: str, value: object) -> str:
 
 
 def _normalize_event(event: AuditEvent) -> AuditEvent:
-    if not isinstance(event, AuditEvent) or event.event_type not in _EVENT_TYPES:
+    if (
+        not isinstance(event, AuditEvent)
+        or not isinstance(event.event_type, str)
+        or event.event_type not in _EVENT_TYPES
+    ):
         raise ValueError("Unrecognised audit event.")
-    path = _bounded_text(event.page_path.split("?", 1)[0].split("#", 1)[0], 240)
+    path = _bounded_text(event.page_path, 512).split("?", 1)[0].split("#", 1)[0][:240]
     if path and (not path.startswith("/") or path.startswith("//")):
         path = ""
-    filename = _bounded_text(event.filename.replace("\\", "/").rsplit("/", 1)[-1], 255)
+    filename = _bounded_text(event.filename, 1024).replace("\\", "/").rsplit("/", 1)[-1][:255]
     file_size = event.file_size_bytes
     if isinstance(file_size, bool) or not isinstance(file_size, int) or file_size < 0:
         file_size = None
@@ -175,7 +179,7 @@ def _normalize_event(event: AuditEvent) -> AuditEvent:
     counts = {}
     if isinstance(event.error_counts, Mapping):
         for key, value in event.error_counts.items():
-            if key in _RULE_CODES and isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            if isinstance(key, str) and key in _RULE_CODES and isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 counts[key] = min(value, 2_147_483_647)
     occurred_at = _bounded_text(event.occurred_at, 40) or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
     return AuditEvent(
@@ -197,8 +201,10 @@ def _normalize_event(event: AuditEvent) -> AuditEvent:
         file_size_bytes=file_size,
         file_sha256=digest,
         status=_bounded_text(event.status, 80),
-        checks_selected=tuple(code for code in event.checks_selected if isinstance(code, str) and code in _RULE_CODES)
-        if isinstance(event.checks_selected, (tuple, list)) else (),
+        checks_selected=tuple(
+            code for code in event.checks_selected
+            if isinstance(code, str) and code in _RULE_CODES
+        ) if isinstance(event.checks_selected, (tuple, list)) else (),
         error_counts=counts,
         correlation_id=_bounded_text(event.correlation_id, 128),
         user_agent=_bounded_text(event.user_agent, 256),
