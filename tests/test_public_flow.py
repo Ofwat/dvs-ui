@@ -482,7 +482,7 @@ class PublicFlowTests(unittest.TestCase):
             workbook_filename="final.xlsx",
             validation_job_id="opaque-job-id",
             validation_started_at=1_800_000_000,
-            validation_estimated_seconds=45,
+            validation_estimated_seconds=7_200,
         )
         self.assertEqual(FlowContext.from_dict(validating.to_dict()), validating)
         self.assertNotIn("contents", validating.to_dict())

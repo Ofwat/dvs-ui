@@ -27,7 +27,7 @@ from web.basic_validation import (
     _progress_children,
 )
 from application.basic_validation_reports import build_results_filename, build_results_ods
-from application.basic_validation import estimate_validation_seconds
+from application.basic_validation import _estimate_seconds_for_bytes, estimate_validation_seconds
 from application.basic_validation_models import (
     BasicCheckOutcome,
     BasicValidationFinding,
@@ -108,8 +108,11 @@ class BasicValidationTests(unittest.TestCase):
             template_filename="template.xlsx",
             selected_checks=("formula_difference",),
         )
-        self.assertEqual(estimate_validation_seconds(small), 5)
-        self.assertEqual(estimate_validation_seconds(large), 10)
+        self.assertEqual(estimate_validation_seconds(small), 46)
+        self.assertEqual(estimate_validation_seconds(large), 105)
+        self.assertEqual(_estimate_seconds_for_bytes(1_711_302), 148)
+        self.assertEqual(_estimate_seconds_for_bytes(100_000_000), 6_045)
+        self.assertEqual(_estimate_seconds_for_bytes(1_000_000_000), 7_200)
 
     def test_formula_error_detail_filters_many_cell_level_not_run_events_linearly(self):
         class CountingEvent(dict):

@@ -909,11 +909,14 @@ def validation_progress_detail(stage: str) -> str:
 
 def _duration_text(seconds: int) -> str:
     seconds = max(0, int(seconds))
-    minutes, remaining_seconds = divmod(seconds, 60)
+    hours, remaining_seconds = divmod(seconds, 3_600)
+    minutes, remaining_seconds = divmod(remaining_seconds, 60)
     parts = []
+    if hours:
+        parts.append(f"{hours} hour" + ("s" if hours != 1 else ""))
     if minutes:
         parts.append(f"{minutes} minute" + ("s" if minutes != 1 else ""))
-    if remaining_seconds or not minutes:
+    if remaining_seconds or (not hours and not minutes):
         parts.append(
             f"{remaining_seconds} second" + ("s" if remaining_seconds != 1 else "")
         )

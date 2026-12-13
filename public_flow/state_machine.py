@@ -6,7 +6,12 @@ from dataclasses import asdict, dataclass, replace
 from enum import Enum
 from typing import Any
 
-from application.basic_validation_models import BasicValidationStage, CHECKING_WORKBOOKS, RUNNING_CHECKS
+from application.basic_validation_models import (
+    MAX_ESTIMATED_SECONDS,
+    BasicValidationStage,
+    CHECKING_WORKBOOKS,
+    RUNNING_CHECKS,
+)
 
 
 class FlowState(str, Enum):
@@ -135,7 +140,7 @@ class FlowContext:
                 or not 0 <= validation_started_at <= 4_102_444_800
                 or isinstance(validation_estimated_seconds, bool)
                 or not isinstance(validation_estimated_seconds, int)
-                or not 0 <= validation_estimated_seconds <= 1_800
+                or not 0 <= validation_estimated_seconds <= MAX_ESTIMATED_SECONDS
                 or len(submission_id) > 255
                 or len(workbook_filename) > 255
                 or len(error) > 4000

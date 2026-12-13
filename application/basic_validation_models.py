@@ -12,6 +12,7 @@ DEFAULT_BASIC_CHECKS = (
     "formula_error",
     "unexpected_formula",
 )
+MAX_ESTIMATED_SECONDS = 7_200
 
 CHECKING_WORKBOOKS = "checking_workbooks"
 RUNNING_CHECKS = "running_checks"

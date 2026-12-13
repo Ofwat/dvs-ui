@@ -593,6 +593,11 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertIn("2 minutes", text)
         self.assertIn("Larger or complex workbooks can take longer.", text)
 
+    def test_validation_progress_timing_formats_hour_long_estimates_clearly(self):
+        text = validation_progress_timing(65, 6_045)
+        self.assertIn("Time elapsed: 1 minute 5 seconds", text)
+        self.assertIn("Estimated time: about 1 hour 40 minutes", text)
+
     def test_progress_region_can_include_a_shared_cancel_action(self):
         component = build_progress_region(
             "Checking workbook",

@@ -7,9 +7,13 @@ from math import ceil
 from typing import Protocol
 
 from application.basic_validation_models import (
+    MAX_ESTIMATED_SECONDS,
     BasicValidationPoll,
     BasicValidationRequest,
 )
+
+_ESTIMATE_BASE_SECONDS = 45
+_ESTIMATE_SECONDS_PER_MEGABYTE = 60
 
 
 class BasicValidationJobs(Protocol):
@@ -50,7 +54,7 @@ class BasicValidationApplication:
 
 
 def estimate_validation_seconds(request: BasicValidationRequest) -> int:
-    """Return a rough size-based estimate for display, never for job control."""
+    """Return a conservative size-based estimate for display, never job control."""
     encoded_size = 0
     for contents in (request.candidate_contents, request.template_contents):
         if not isinstance(contents, str):
@@ -60,6 +64,18 @@ def estimate_validation_seconds(request: BasicValidationRequest) -> int:
             continue
         padding = len(payload) - len(payload.rstrip("="))
         encoded_size += max(0, (len(payload) * 3 // 4) - padding)
-    # Recent local benchmarks take roughly 10 seconds per MB for the larger
-    # examples. Keep this visibly approximate; workbook structure also matters.
-    return min(1_800, max(5, ceil(encoded_size / 100_000)))
+    return _estimate_seconds_for_bytes(encoded_size)
+
+
+def _estimate_seconds_for_bytes(size_bytes: int) -> int:
+    """Add a startup allowance and a conservative processing allowance per MB."""
+    if isinstance(size_bytes, bool) or not isinstance(size_bytes, int):
+        size_bytes = 0
+    size_bytes = max(0, size_bytes)
+    processing_seconds = (
+        size_bytes * _ESTIMATE_SECONDS_PER_MEGABYTE + 999_999
+    ) // 1_000_000
+    return min(
+        MAX_ESTIMATED_SECONDS,
+        _ESTIMATE_BASE_SECONDS + processing_seconds,
+    )
