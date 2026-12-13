@@ -75,18 +75,64 @@ def _write_content_xml(output, result: BasicValidationResult) -> None:
     xml.endElement("office:automatic-styles")
     xml.startElement("office:body", AttributesImpl({}))
     xml.startElement("office:spreadsheet", AttributesImpl({}))
-    for title, rows in _report_sheets(result):
+    filter_ranges = []
+    for sheet_index, (title, rows) in enumerate(_report_sheets(result), start=1):
         xml.startElement("table:table", AttributesImpl({"table:name": title}))
+        header_row = 8 if title == "Summary" else 5
+        filter_end_row = header_row
+        header_width = 0
+        in_findings = True
         for row_index, row in enumerate(rows):
+            row_number = row_index + 1
+            if row_number == header_row:
+                header_width = len(row)
+            elif title == "Summary" and row_number > header_row:
+                filter_end_row = row_number
+            elif title != "Summary" and row_number > header_row and in_findings:
+                if len(row) == header_width:
+                    filter_end_row = row_number
+                else:
+                    in_findings = False
             xml.startElement("table:table-row", AttributesImpl({}))
             for value in row:
                 _write_cell(xml, value, bold=row_index == 0)
             xml.endElement("table:table-row")
         xml.endElement("table:table")
+        if header_width:
+            filter_ranges.append((sheet_index, title, header_row, filter_end_row, header_width))
+    if filter_ranges:
+        xml.startElement("table:database-ranges", AttributesImpl({}))
+        for sheet_index, title, header_row, end_row, width in filter_ranges:
+            target = (
+                f"$'{title}'.$A${header_row}:"
+                f"${_column_name(width)}${max(header_row, end_row)}"
+            )
+            xml.startElement(
+                "table:database-range",
+                AttributesImpl(
+                    {
+                        "table:name": f"Validation_Filter_{sheet_index}",
+                        "table:target-range-address": target,
+                        "table:display-filter-buttons": "true",
+                        "table:contains-header": "true",
+                    }
+                ),
+            )
+            xml.endElement("table:database-range")
+        xml.endElement("table:database-ranges")
     xml.endElement("office:spreadsheet")
     xml.endElement("office:body")
     xml.endElement("office:document-content")
     xml.endDocument()
+
+
+def _column_name(column_number: int) -> str:
+    """Convert a one-based spreadsheet column number to its A1 label."""
+    name = ""
+    while column_number:
+        column_number, remainder = divmod(column_number - 1, 26)
+        name = chr(65 + remainder) + name
+    return name
 
 
 def _report_sheets(result: BasicValidationResult) -> Iterator[tuple[str, Iterator[list]]]:

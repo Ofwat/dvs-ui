@@ -163,10 +163,16 @@ class AzureBasicValidationJobs(BasicValidationJobs):
     def _purge_expired(self) -> None:
         from sqlalchemy import text
         stale_uploads = []
+        expired_jobs = []
         with self._engine.begin() as connection:
             stale_uploads = connection.execute(text(
                 "SELECT candidate_blob,template_blob FROM dbo.validation_jobs "
                 "WHERE status='uploading' AND updated_at<DATEADD(minute,-10,SYSUTCDATETIME())"
+            )).fetchall()
+            expired_jobs = connection.execute(text(
+                "SELECT job_id,candidate_blob,template_blob FROM dbo.validation_jobs "
+                "WHERE expires_at IS NOT NULL AND expires_at<SYSUTCDATETIME() "
+                "AND status IN ('complete','failed','cancelled')"
             )).fetchall()
             connection.execute(text(
                 "UPDATE dbo.validation_jobs SET status='failed',error_code='service_error',"
@@ -174,13 +180,22 @@ class AzureBasicValidationJobs(BasicValidationJobs):
                 "expires_at=DATEADD(second,:ttl,SYSUTCDATETIME()) WHERE status='uploading' "
                 "AND updated_at<DATEADD(minute,-10,SYSUTCDATETIME())"
             ), {"message": _SERVICE_ERROR.message, "ttl": _RESULT_TTL_SECONDS})
-            connection.execute(text(
-                "DELETE FROM dbo.validation_jobs WHERE expires_at IS NOT NULL "
-                "AND expires_at<SYSUTCDATETIME() AND status IN ('complete','failed','cancelled')"
-            ))
         for row in stale_uploads:
             self._delete_blob(row.candidate_blob)
             self._delete_blob(row.template_blob)
+        for row in expired_jobs:
+            candidate_removed = self._delete_blob(row.candidate_blob)
+            template_removed = self._delete_blob(row.template_blob)
+            if not (candidate_removed and template_removed):
+                continue
+            with self._engine.begin() as connection:
+                connection.execute(text(
+                    "DELETE FROM dbo.validation_job_outbox WHERE job_id=:job"
+                ), {"job": row.job_id})
+                connection.execute(text(
+                    "DELETE FROM dbo.validation_jobs WHERE job_id=:job "
+                    "AND expires_at<SYSUTCDATETIME() AND status IN ('complete','failed','cancelled')"
+                ), {"job": row.job_id})
 
     def purge_expired(self) -> None:
         """Remove terminal result rows after their active-flow retention window."""
@@ -299,11 +314,15 @@ class AzureBasicValidationJobs(BasicValidationJobs):
             self._delete_blob(template_blob)
             raise
 
-    def _delete_blob(self, name: str) -> None:
+    def _delete_blob(self, name: str) -> bool:
         try:
             self._container.delete_blob(name, delete_snapshots="include")
-        except Exception:
+            return True
+        except Exception as exc:
+            if getattr(exc, "status_code", None) == 404:
+                return True
             _LOGGER.warning("Temporary validation upload cleanup failed", extra={"blob_ref": name})
+            return False
 
     def poll(self, owner_id: str, job_id: str) -> BasicValidationPoll:
         from sqlalchemy import text

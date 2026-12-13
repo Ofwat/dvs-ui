@@ -1,4 +1,5 @@
 import base64
+import atexit
 from pathlib import Path
 import secrets
 import sys
@@ -185,6 +186,8 @@ app.layout = html.Div(
 register_online_mode_callbacks(app)
 basic_validation_jobs = build_validation_jobs(APP_ENV)
 basic_validation_api = BasicValidationApplication(basic_validation_jobs)
+if APP_ENV == "local":
+    atexit.register(basic_validation_api.shutdown)
 register_basic_validation_callbacks(app, basic_validation_api, current_session_scope)
 admin_database_path = os.getenv(
     "DVS_DATABASE_PATH",

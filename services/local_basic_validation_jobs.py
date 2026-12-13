@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 import tempfile
 from threading import Event, Lock, Thread, current_thread
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 from typing import Any
 from uuid import uuid4
 
@@ -44,6 +44,9 @@ _TIMEOUT_ERROR = BasicValidationJobError(
 )
 _LOGGER = logging.getLogger(__name__)
 _OWNER_PID_FILENAME = ".dvs-owner-pid"
+_UNOWNED_WORKDIR_GRACE_SECONDS = 300
+_PROCESS_STARTED_AT = time()
+_ORPHAN_CLEANUP_FAILURES: set[Path] = set()
 
 
 @dataclass
@@ -70,9 +73,12 @@ def _remove_working_directory(path: str | Path | None) -> bool:
             return True
         except FileNotFoundError:
             return True
-        except OSError:
+        except OSError as exc:
             if attempt == 3:
-                _LOGGER.exception("Could not remove validation temporary directory")
+                _LOGGER.warning(
+                    "Could not remove validation temporary directory (%s)",
+                    type(exc).__name__,
+                )
                 return False
             sleep(0.05 * (attempt + 1))
     return False
@@ -154,13 +160,39 @@ def _cleanup_orphaned_workdirs(root: str | Path | None = None) -> None:
             if path.is_symlink() or not path.is_dir():
                 continue
             try:
+                cache_key = path.resolve()
+            except OSError:
+                cache_key = path
+            if cache_key in _ORPHAN_CLEANUP_FAILURES:
+                continue
+
+            def remove_orphan() -> None:
+                if not _remove_working_directory(path):
+                    # Retry on the next application launch rather than on every
+                    # adapter instance in this process.
+                    _ORPHAN_CLEANUP_FAILURES.add(cache_key)
+
+            try:
                 owner_pid = int((path / _OWNER_PID_FILENAME).read_text(encoding="ascii").strip())
             except (OSError, UnicodeError, ValueError):
+                try:
+                    if time() - path.stat().st_mtime > _UNOWNED_WORKDIR_GRACE_SECONDS:
+                        remove_orphan()
+                except OSError:
+                    _LOGGER.warning("Could not inspect an unowned validation temporary folder")
                 continue
             if owner_pid < 1:
+                remove_orphan()
                 continue
-            if not _process_is_alive(owner_pid):
-                _remove_working_directory(path)
+            try:
+                created_at = path.stat().st_mtime
+            except OSError:
+                continue
+            if (
+                not _process_is_alive(owner_pid)
+                or (owner_pid == os.getpid() and created_at < _PROCESS_STARTED_AT)
+            ):
+                remove_orphan()
     except OSError:
         _LOGGER.warning("Could not scan local validation temporary folders")
 

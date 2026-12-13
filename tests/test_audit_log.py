@@ -16,7 +16,7 @@ from application.audit_log import AuditEvent, AuditLogApplication
 from pages.audit_logs import _event_details, build_audit_logs_page
 from services.identity.models import Principal
 from services.sqlite_audit_log import SQLiteAuditLogRepository
-from web.audit_log import register_audit_routes, upload_diagnostics
+from web.audit_log import cleanup_stale_audit_exports, register_audit_routes, upload_diagnostics
 
 
 class AuditLogTests(unittest.TestCase):
@@ -179,6 +179,23 @@ class AuditLogTests(unittest.TestCase):
 
     def test_invalid_base64_has_no_size_or_digest(self):
         self.assertEqual(upload_diagnostics("data:x;base64,not valid!", "candidate.xlsx"), ("candidate.xlsx", None, ""))
+
+    def test_stale_parquet_exports_are_removed_without_touching_recent_files(self):
+        now = datetime.now(timezone.utc).timestamp()
+        stale = Path(self.temp_dir.name) / "validation-service-logs-stale.parquet"
+        recent = Path(self.temp_dir.name) / "validation-service-logs-recent.parquet"
+        unrelated = Path(self.temp_dir.name) / "another-service-stale.parquet"
+        for path in (stale, recent, unrelated):
+            path.write_bytes(b"temporary export")
+        import os
+        os.utime(stale, (now - 7200, now - 7200))
+        os.utime(unrelated, (now - 7200, now - 7200))
+
+        cleanup_stale_audit_exports(self.temp_dir.name, now=now)
+
+        self.assertFalse(stale.exists())
+        self.assertTrue(recent.exists())
+        self.assertTrue(unrelated.exists())
 
     def test_interaction_route_uses_trusted_identity_and_reuses_server_session_id(self):
         app = Flask(__name__)

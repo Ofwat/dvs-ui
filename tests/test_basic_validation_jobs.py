@@ -18,6 +18,7 @@ from application.basic_validation_models import (
     BasicValidationResult,
     RUNNING_CHECKS,
 )
+from services import local_basic_validation_jobs as local_jobs_module
 from services.local_basic_validation_jobs import LocalBasicValidationJobs, _stop_process
 
 
@@ -310,11 +311,20 @@ class LocalBasicValidationJobTests(unittest.TestCase):
             live_directory = Path(root, "dvs-validation-live")
             live_directory.mkdir()
             (live_directory / ".dvs-owner-pid").write_text(str(os.getpid()), encoding="ascii")
+            reused_pid_directory = Path(root, "dvs-validation-reused-pid")
+            reused_pid_directory.mkdir()
+            (reused_pid_directory / ".dvs-owner-pid").write_text(str(os.getpid()), encoding="ascii")
+            os.utime(reused_pid_directory, (local_jobs_module._PROCESS_STARTED_AT - 1,) * 2)
+            unowned_directory = Path(root, "dvs-validation-unowned")
+            unowned_directory.mkdir()
+            os.utime(unowned_directory, (local_jobs_module._PROCESS_STARTED_AT - 600,) * 2)
 
             with patch("services.local_basic_validation_jobs.tempfile.gettempdir", return_value=root):
                 jobs = self.create_jobs(FakeProcessContext())
 
             self.assertFalse(stale_directory.exists())
+            self.assertFalse(reused_pid_directory.exists())
+            self.assertFalse(unowned_directory.exists())
             self.assertTrue(live_directory.exists())
             jobs.shutdown()
 
@@ -528,6 +538,20 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         self.assertEqual(poll.error.code, "cancelled")
         self.assertTrue(jobs.cancel("browser:alice", job_id))
         jobs.submit("browser:bob", request)
+
+    def test_shutdown_stops_workers_and_removes_uploaded_workbooks(self):
+        jobs = self.create_jobs(FakeProcessContext())
+        job_id = jobs.submit(
+            "browser:alice", BasicValidationRequest(None, None, None, None, ())
+        )
+        self.wait_for_start(jobs, job_id)
+        working_directory = Path(jobs._jobs[job_id].working_directory)
+        (working_directory / "candidate.xlsx").write_bytes(b"private workbook")
+
+        jobs.shutdown()
+
+        self.assertFalse(working_directory.exists())
+        self.assertEqual(jobs._jobs, {})
 
     def test_completed_job_releases_its_process_and_cannot_be_cancelled(self):
         context = FakeProcessContext()

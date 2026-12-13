@@ -20,6 +20,27 @@ from services.identity.web import current_principal
 _CLIENT_EVENT_TYPES = {"click", "control_change", "user_error_displayed"}
 _MAX_EVENT_BODY_BYTES = 8 * 1024
 _HASH_CHUNK_CHARACTERS = 1024 * 1024  # divisible by 4 for base64 decoding
+_AUDIT_EXPORT_MAX_AGE_SECONDS = 60 * 60
+
+
+def cleanup_stale_audit_exports(root: str | None = None, *, now: float | None = None) -> None:
+    """Remove interrupted exports created by this service from the OS temp folder."""
+    import time
+
+    directory = os.fspath(root or tempfile.gettempdir())
+    cutoff = (time.time() if now is None else now) - _AUDIT_EXPORT_MAX_AGE_SECONDS
+    try:
+        for name in os.listdir(directory):
+            if not name.startswith("validation-service-logs-") or not name.endswith(".parquet"):
+                continue
+            path = os.path.join(directory, name)
+            try:
+                if os.path.isfile(path) and os.path.getmtime(path) < cutoff:
+                    os.unlink(path)
+            except OSError:
+                continue
+    except OSError:
+        return
 def _session_id() -> str:
     value = session.get("audit_session_id")
     if not isinstance(value, str) or not value or len(value) > 64:
@@ -114,6 +135,7 @@ def upload_diagnostics(contents: str | None, filename: str | None) -> tuple[str,
 
 def register_audit_routes(server) -> None:
     """Accept bounded browser events and provide local or admin activity exports."""
+    cleanup_stale_audit_exports()
     blueprint = Blueprint("audit_log", __name__)
 
     @blueprint.get("/developer/logs/export")
