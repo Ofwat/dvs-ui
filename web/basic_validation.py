@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from functools import wraps
+from math import isfinite
+from time import time
 from uuid import uuid4
 from urllib.parse import unquote
 
@@ -10,7 +12,7 @@ from dash import Input, Output, State, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 from flask import current_app
 
-from application.basic_validation import BasicValidationApplication
+from application.basic_validation import BasicValidationApplication, estimate_validation_seconds
 from application.basic_validation_reports import build_results_xlsx, build_results_filename
 from application.basic_validation_models import (
     BasicValidationBusyError,
@@ -23,10 +25,9 @@ from components.validation_service import (
     build_error_summary,
     build_feedback_message,
     build_progress_cancel_action,
-    validation_progress_message,
+    build_validation_progress_content,
 )
 from pages.basic_validation import (
-    CHECK_OPTIONS,
     build_basic_validation_detail,
     build_basic_validation_form,
     build_basic_validation_summary,
@@ -103,6 +104,32 @@ def _client_poll_failure_count(job: object) -> int:
     return min(failures, _POLL_FAILURE_LIMIT)
 
 
+def _job_start_time(job: object) -> float:
+    value = job.get("started_at") if isinstance(job, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+        return time()
+    if value <= 0:
+        return time()
+    return min(time(), max(0.0, float(value)))
+
+
+def _job_estimate(job: object) -> int | None:
+    value = job.get("estimated_seconds") if isinstance(job, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return min(value, 1_800)
+
+
+def _progress_children(stage: str, job: object):
+    started_at = _job_start_time(job)
+    return build_validation_progress_content(
+        stage,
+        elapsed_seconds=int(min(86_400, max(0.0, time() - started_at))),
+        estimated_seconds=_job_estimate(job),
+        element_id="basic-validation-progress",
+    )
+
+
 def _record_validation_uploads(event_type, correlation_id, status, candidate, template, checks):
     for field, diagnostic in (("candidate_upload", candidate), ("template_upload", template)):
         filename, file_size, file_hash = diagnostic
@@ -120,12 +147,18 @@ def _record_validation_uploads(event_type, correlation_id, status, candidate, te
             )
 
 
-def _poll_failure_state(job: object) -> tuple[dict[str, object], str]:
+def _poll_failure_state(job: object) -> tuple[dict[str, object], object]:
     """Track bounded display feedback while retaining the opaque active job ID."""
     job_id = _client_job_id(job)
     failures = min(_client_poll_failure_count(job) + 1, _POLL_FAILURE_LIMIT)
-    label = _POLL_RETRY_MESSAGE if failures >= _POLL_FAILURE_LIMIT else validation_progress_message(CHECKING_WORKBOOKS)
-    return {"job_id": job_id or "", "poll_failures": failures}, label
+    updated = dict(job) if isinstance(job, dict) else {}
+    updated.update({"job_id": job_id or "", "poll_failures": failures})
+    label = (
+        _POLL_RETRY_MESSAGE
+        if failures >= _POLL_FAILURE_LIMIT
+        else _progress_children(CHECKING_WORKBOOKS, updated)
+    )
+    return updated, label
 
 
 def _restore_validation_display(validation_api, owner_id, job):
@@ -142,7 +175,7 @@ def _restore_validation_display(validation_api, owner_id, job):
         )
     if not poll_result.complete:
         return (
-            False, None, validation_progress_message(poll_result.stage), False,
+            False, None, _progress_children(poll_result.stage, job), False,
             build_progress_cancel_action("basic-validation-cancel"), None, True,
         )
     result = (
@@ -194,14 +227,6 @@ def register_basic_validation_callbacks(
     validation_api: BasicValidationApplication,
     owner_scope,
 ) -> None:
-    @app.callback(
-        Output("basic-validation-selection-summary", "children"),
-        Input("basic-validation-check-selection", "data"),
-    )
-    @require_local_authenticated_user
-    def summarize_selection(selected: list[str] | None):
-        return f"{len(selected or [])} of {len(CHECK_OPTIONS)} checks selected."
-
     @app.callback(
         Output("basic-validation-job", "data"),
         Output("basic-validation-progress-region", "hidden"),
@@ -325,7 +350,7 @@ def register_basic_validation_callbacks(
             )
             if active_job and active_job.get("job_id"):
                 return (
-                    active_job, False, None, validation_progress_message(CHECKING_WORKBOOKS), False,
+                    active_job, False, None, _progress_children(CHECKING_WORKBOOKS, active_job), False,
                     build_progress_cancel_action("basic-validation-cancel"),
                     None, True, None, None, None, None, None,
                     no_update,
@@ -374,8 +399,13 @@ def register_basic_validation_callbacks(
             "validation_started", target_id="basic-validation-start", target_type="button",
             status="queued", checks_selected=selected_check_ids, correlation_id=job_id,
         )
+        new_job = {
+            "job_id": job_id,
+            "started_at": time(),
+            "estimated_seconds": estimate_validation_seconds(request),
+        }
         return (
-            {"job_id": job_id}, False, None, validation_progress_message(CHECKING_WORKBOOKS), False,
+            new_job, False, None, _progress_children(CHECKING_WORKBOOKS, new_job), False,
             build_progress_cancel_action("basic-validation-cancel"),
             None, True, None, None, None, None, None,
             no_update,
@@ -469,9 +499,9 @@ def register_basic_validation_callbacks(
                 _next_reset_count(final_reset_count),
                 _next_reset_count(template_reset_count),
             )
-        label = validation_progress_message(poll_result.stage)
+        label = _progress_children(poll_result.stage, job)
         updated_job = (
-            {"job_id": job_id, "poll_failures": 0}
+            {**job, "job_id": job_id, "poll_failures": 0}
             if _client_poll_failure_count(job)
             else no_update
         )

@@ -5,9 +5,10 @@ from __future__ import annotations
 import base64
 import logging
 from dataclasses import dataclass, replace
+from time import time
 from typing import Protocol
 
-from application.basic_validation import BasicValidationApplication
+from application.basic_validation import BasicValidationApplication, estimate_validation_seconds
 from application.basic_validation_models import (
     DEFAULT_BASIC_CHECKS,
     BasicValidationBusyError,
@@ -259,16 +260,14 @@ class ManagedPublicFlow:
                 "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,"
                 + base64.b64encode(template_bytes).decode("ascii")
             )
-            job_id = self.validation.start(
-                owner_id,
-                BasicValidationRequest(
-                    candidate_contents=contents,
-                    candidate_filename=filename,
-                    template_contents=template_contents,
-                    template_filename=template_filename,
-                    selected_checks=context.submission.selected_checks or DEFAULT_BASIC_CHECKS,
-                ),
+            request = BasicValidationRequest(
+                candidate_contents=contents,
+                candidate_filename=filename,
+                template_contents=template_contents,
+                template_filename=template_filename,
+                selected_checks=context.submission.selected_checks or DEFAULT_BASIC_CHECKS,
             )
+            job_id = self.validation.start(owner_id, request)
         except BasicValidationInputError as exc:
             return transition(context, TransitionEvent.UPLOAD_REJECTED, error=str(exc))
         except BasicValidationBusyError:
@@ -280,7 +279,12 @@ class ManagedPublicFlow:
         except Exception:
             return transition(context, TransitionEvent.VALIDATION_FAILED)
 
-        return replace(context, validation_job_id=job_id)
+        return replace(
+            context,
+            validation_job_id=job_id,
+            validation_started_at=int(time()),
+            validation_estimated_seconds=estimate_validation_seconds(request),
+        )
 
     def poll_validation(self, context: FlowContext, owner_id: str) -> FlowContext:
         if context.state is not FlowState.VALIDATING or not context.validation_job_id:

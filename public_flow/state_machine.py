@@ -63,6 +63,8 @@ class FlowContext:
     validation_job_id: str = ""
     admin_test: bool = False
     validation_stage: BasicValidationStage = CHECKING_WORKBOOKS
+    validation_started_at: int = 0
+    validation_estimated_seconds: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -74,6 +76,8 @@ class FlowContext:
             "validation_job_id": self.validation_job_id,
             "admin_test": self.admin_test,
             "validation_stage": self.validation_stage,
+            "validation_started_at": self.validation_started_at,
+            "validation_estimated_seconds": self.validation_estimated_seconds,
         }
 
     @classmethod
@@ -120,17 +124,36 @@ class FlowContext:
             validation_job_id = data.get("validation_job_id", "")
             admin_test = data.get("admin_test", False)
             validation_stage = data.get("validation_stage", CHECKING_WORKBOOKS)
+            validation_started_at = data.get("validation_started_at", 0)
+            validation_estimated_seconds = data.get("validation_estimated_seconds", 0)
             if (
                 any(not isinstance(value, str) for value in (submission_id, workbook_filename, error, validation_job_id))
                 or not isinstance(admin_test, bool)
                 or validation_stage not in {CHECKING_WORKBOOKS, RUNNING_CHECKS}
+                or isinstance(validation_started_at, bool)
+                or not isinstance(validation_started_at, int)
+                or not 0 <= validation_started_at <= 4_102_444_800
+                or isinstance(validation_estimated_seconds, bool)
+                or not isinstance(validation_estimated_seconds, int)
+                or not 0 <= validation_estimated_seconds <= 1_800
                 or len(submission_id) > 255
                 or len(workbook_filename) > 255
                 or len(error) > 4000
                 or len(validation_job_id) > 255
             ):
                 return cls()
-            return cls(state, submission_id, submission, workbook_filename, error, validation_job_id, admin_test, validation_stage)
+            return cls(
+                state=state,
+                submission_id=submission_id,
+                submission=submission,
+                workbook_filename=workbook_filename,
+                error=error,
+                validation_job_id=validation_job_id,
+                admin_test=admin_test,
+                validation_stage=validation_stage,
+                validation_started_at=validation_started_at,
+                validation_estimated_seconds=validation_estimated_seconds,
+            )
         except (TypeError, ValueError, KeyError):
             # Browser session storage is client-controlled; invalid or stale
             # serialized state must not turn a direct link into a server error.

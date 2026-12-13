@@ -41,6 +41,9 @@ class JobsFake:
         self.request = request
         return "opaque-job-id"
 
+    def replace(self, owner_id, request):
+        return self.submit(owner_id, request)
+
     def validate_request(self, request):
         self.validated_request = request
 

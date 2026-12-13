@@ -298,6 +298,9 @@ class AdminManagementTests(unittest.TestCase):
                 self.submissions.append((owner_id, request, job_id))
                 return job_id
 
+            def replace(self, owner_id, request):
+                return self.submit(owner_id, request)
+
             def poll(self, owner_id, job_id):
                 item = next((item for item in self.submissions if item[2] == job_id), None)
                 if item is None or item[0] != owner_id:

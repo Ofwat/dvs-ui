@@ -186,7 +186,7 @@ class AppStartupTests(unittest.TestCase):
                     role="user",
                 ).to_session()
                 result = module.render_page("/basic-validation", None, None)
-            self.assertIn("Upload your workbooks", str(result[4]))
+            self.assertIn("Upload workbooks", str(result[4]))
         finally:
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)

@@ -1,5 +1,6 @@
 """Dash presentation for the public flow; no lookup or validation rules live here."""
 
+from time import time
 from typing import Any
 from urllib.parse import quote
 
@@ -22,7 +23,7 @@ from components.validation_service import (
     build_paginated_data_table,
     build_text_input,
     build_validation_check_status_table,
-    validation_progress_message,
+    build_validation_progress_content,
 )
 
 from .state_machine import FlowContext, FlowState
@@ -300,10 +301,27 @@ def build_public_flow_page(
         return html.Div([*([back_link] if back_link else []), *parts])
 
     if screen == "checking-workbook" and context.state is FlowState.VALIDATING:
+        progress_content = build_progress_region(
+            build_validation_progress_content(
+                context.validation_stage,
+                elapsed_seconds=(
+                    min(86_400, max(0, int(time()) - context.validation_started_at))
+                    if context.validation_started_at > 0
+                    else 0
+                ),
+                estimated_seconds=context.validation_estimated_seconds or None,
+                element_id="public-validation-progress",
+            ),
+            value=None,
+            element_id="public-validation-progress",
+            interval_ms=1000,
+            interval_enabled=True,
+            cancel_button_id="cancel-public-validation",
+        )
         return html.Div(
             [
                 *([back_link] if back_link else []),
-                build_page_heading("Checking your workbook", hint="We check the workbook before running the validation rules."),
+                progress_content,
                 *(
                     [
                         build_notification_banner(
@@ -314,14 +332,6 @@ def build_public_flow_page(
                     ]
                     if context.error
                     else []
-                ),
-                build_progress_region(
-                    validation_progress_message(context.validation_stage),
-                    value=None,
-                    element_id="public-validation-progress",
-                    interval_ms=1000,
-                    interval_enabled=True,
-                    cancel_button_id="cancel-public-validation",
                 ),
             ]
         )
@@ -351,7 +361,7 @@ def build_public_flow_page(
         *([back_link] if back_link else []),
         build_page_heading(
             "Enter your submission ID",
-            hint="Enter the ID from your submission invitation. If you do not have it, contact the person who asked you to submit this workbook.",
+            hint="Enter the ID from your invitation.",
         ),
     ]
     if error:

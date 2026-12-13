@@ -202,6 +202,19 @@ class AzureBasicValidationJobs(BasicValidationJobs):
                 connection.execute(text("DELETE FROM dbo.validation_job_outbox WHERE job_id=:job_id"), {"job_id": job_id})
 
     def submit(self, owner_id: str, request: BasicValidationRequest) -> str:
+        return self._submit(owner_id, request, replace_active=False)
+
+    def replace(self, owner_id: str, request: BasicValidationRequest) -> str:
+        """Atomically cancel this owner's active job before reserving its replacement."""
+        return self._submit(owner_id, request, replace_active=True)
+
+    def _submit(
+        self,
+        owner_id: str,
+        request: BasicValidationRequest,
+        *,
+        replace_active: bool,
+    ) -> str:
         from sqlalchemy import text
 
         # BasicValidationApplication validates the request at the API boundary
@@ -211,15 +224,32 @@ class AzureBasicValidationJobs(BasicValidationJobs):
         candidate_blob, template_blob = f"{job_id}/candidate", f"{job_id}/template"
         candidate_bytes = _decode_upload(request.candidate_contents)
         template_bytes = _decode_upload(request.template_contents)
+        replaced_blobs = []
         # Reserve owner and service capacity before storing any upload bytes.
         with self._engine.begin() as connection:
             connection.execute(text("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"))
-            owner_count = connection.execute(text(
-                "SELECT COUNT_BIG(*) FROM dbo.validation_jobs WITH (UPDLOCK,HOLDLOCK) "
+            owner_jobs = connection.execute(text(
+                "SELECT job_id,candidate_blob,template_blob FROM dbo.validation_jobs WITH (UPDLOCK,HOLDLOCK) "
                 "WHERE owner_id=:owner AND status IN ('uploading','queued','running')"
-            ), {"owner": owner_id}).scalar_one()
-            if owner_count:
+            ), {"owner": owner_id}).fetchall()
+            if owner_jobs and not replace_active:
                 raise BasicValidationBusyError("This user already has a validation in progress.")
+            if owner_jobs:
+                connection.execute(text(
+                    "DELETE FROM dbo.validation_job_outbox WHERE job_id IN ("
+                    "SELECT job_id FROM dbo.validation_jobs WITH (UPDLOCK,HOLDLOCK) "
+                    "WHERE owner_id=:owner AND status IN ('uploading','queued','running'))"
+                ), {"owner": owner_id})
+                connection.execute(text(
+                    "UPDATE dbo.validation_jobs SET status='cancelled',error_code='cancelled',"
+                    "error_message='A new validation was started, so this validation was cancelled.',"
+                    "updated_at=SYSUTCDATETIME(),expires_at=DATEADD(second,:ttl,SYSUTCDATETIME()) "
+                    "WHERE owner_id=:owner AND status IN ('uploading','queued','running')"
+                ), {"owner": owner_id, "ttl": _RESULT_TTL_SECONDS})
+                replaced_blobs = [
+                    (row.candidate_blob, row.template_blob)
+                    for row in owner_jobs
+                ]
             active_count = connection.execute(text(
                 "SELECT COUNT_BIG(*) FROM dbo.validation_jobs WITH (UPDLOCK,HOLDLOCK) "
                 "WHERE status IN ('uploading','queued','running')"
@@ -236,6 +266,9 @@ class AzureBasicValidationJobs(BasicValidationJobs):
                 "template_name": request.template_filename or "template.xlsx",
                 "checks": json.dumps(list(request.selected_checks)),
             })
+        for previous_candidate, previous_template in replaced_blobs:
+            self._delete_blob(previous_candidate)
+            self._delete_blob(previous_template)
         try:
             self._container.upload_blob(candidate_blob, candidate_bytes, overwrite=False)
             self._container.upload_blob(template_blob, template_bytes, overwrite=False)

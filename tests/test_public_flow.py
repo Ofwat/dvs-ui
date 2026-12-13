@@ -67,6 +67,9 @@ class InlineValidationJobs:
         self.result = validate_basic_workbooks(request)
         return "job-123"
 
+    def replace(self, owner_id: str, request: BasicValidationRequest) -> str:
+        return self.submit(owner_id, request)
+
     def validate_request(self, request: BasicValidationRequest) -> None:
         return None
 
@@ -138,6 +141,8 @@ class PublicFlowTests(unittest.TestCase):
 
         self.assertEqual(context.state, FlowState.VALIDATING)
         self.assertEqual(context.validation_job_id, "job-123")
+        self.assertGreater(context.validation_started_at, 0)
+        self.assertGreaterEqual(context.validation_estimated_seconds, 5)
         self.assertNotIn("contents", context.to_dict())
         self.assertEqual(self.jobs.owner_id, self.owner_id)
         self.assertEqual(self.jobs.request.selected_checks, DEFAULT_BASIC_CHECKS)
@@ -476,6 +481,8 @@ class PublicFlowTests(unittest.TestCase):
             submission_id="aaaa-bbbb-cccc-1234",
             workbook_filename="final.xlsx",
             validation_job_id="opaque-job-id",
+            validation_started_at=1_800_000_000,
+            validation_estimated_seconds=45,
         )
         self.assertEqual(FlowContext.from_dict(validating.to_dict()), validating)
         self.assertNotIn("contents", validating.to_dict())
@@ -496,6 +503,8 @@ class PublicFlowTests(unittest.TestCase):
             {"state": "submission_found", "submission": []},
             {"state": "submission_found", "submission": {"unexpected": "field"}},
             {"state": "validating", "validation_job_id": 123},
+            {"state": "validating", "validation_started_at": True},
+            {"state": "validating", "validation_estimated_seconds": 1_000_000},
             {"state": "validating", "admin_test": "false"},
             {"state": "submission_found", "submission": {**base_submission, "selected_checks": ["x"] * 33}},
             {"state": "submission_found", "submission": {**base_submission, "selected_checks": ["x" * 101]}},
@@ -618,12 +627,16 @@ class PublicFlowTests(unittest.TestCase):
             state=FlowState.VALIDATING,
             submission=SampleSubmissionRepository.SAMPLE,
             validation_job_id="job-123",
+            validation_started_at=1_800_000_000,
+            validation_estimated_seconds=60,
         )
 
         page = build_public_flow_page("checking-workbook", context)
 
         self.assertEqual(page.children[0].className, "govuk-back-link")
         self.assertEqual(page.children[0].href, "/public-flow/upload-workbook")
+        self.assertIn("Opening both workbooks", str(page))
+        self.assertIn("Estimated time: about", str(page))
 
     def test_checking_workbook_shows_retry_guidance_without_dropping_progress(self):
         context = FlowContext(

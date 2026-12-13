@@ -19,7 +19,7 @@ from components.validation_service import (
     build_progress_region,
     build_validation_results,
     build_validation_check_status_table,
-    validation_progress_message,
+    build_validation_progress_content,
 )
 from application.basic_validation_models import DEFAULT_BASIC_CHECKS
 
@@ -51,20 +51,19 @@ def build_basic_validation_form(
         [
             build_page_heading(
                 "Basic validation",
-                intro="Upload your workbooks and choose checks",
-                hint=(
-                    "Upload a final Excel workbook and its template. Select one or more of the "
-                    "four available checks. The two files must be 100 MB or smaller in total."
-                ),
+                hint="Check a completed workbook against its Excel template.",
             ),
             build_page_section(
-                "Upload files",
+                "Upload workbooks",
                 [
+                    html.P(
+                        "Upload two .xlsx files. Together, they must be 100 MB or smaller.",
+                        className="govuk-hint",
+                    ),
                     build_file_upload(
                         "Final Excel workbook",
                         "basic-validation-final",
                         accept=".xlsx",
-                        hint="Choose the completed workbook you want to check.",
                         error=errors.get("candidate_upload"),
                         contents=candidate_contents,
                         filename=candidate_filename,
@@ -73,30 +72,18 @@ def build_basic_validation_form(
                         "Excel template",
                         "basic-validation-template",
                         accept=".xlsx",
-                        hint="Choose the template the final workbook should follow.",
                         error=errors.get("template_upload"),
                         contents=template_contents,
                         filename=template_filename,
                     ),
                 ],
             ),
-            build_page_section(
+            build_checkbox_group(
                 "Choose checks to run",
-                [
-                    build_checkbox_group(
-                        "Validation checks",
-                        "basic-validation-check-selection",
-                        CHECK_OPTIONS,
-                        value=selected_checks,
-                        hint="Select all the checks you want to run.",
-                        error=errors.get("checks"),
-                    ),
-                    html.P(
-                        f"{len(selected_checks)} of {len(CHECK_OPTIONS)} checks selected.",
-                        id="basic-validation-selection-summary",
-                        className="govuk-body",
-                    ),
-                ],
+                "basic-validation-check-selection",
+                CHECK_OPTIONS,
+                value=selected_checks,
+                error=errors.get("checks"),
             ),
             build_action_group(
                 [build_primary_button("Start validation", element_id="basic-validation-start")]
@@ -112,7 +99,10 @@ def build_basic_validation_content():
             html.Div(id="basic-validation-error-summary"),
             html.Div(id="basic-validation-form", children=build_basic_validation_form()),
             build_progress_region(
-                validation_progress_message("checking_workbooks"),
+                build_validation_progress_content(
+                    "checking_workbooks",
+                    element_id="basic-validation-progress",
+                ),
                 value=0,
                 element_id="basic-validation-progress",
                 interval_ms=1000,

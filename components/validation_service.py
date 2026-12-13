@@ -896,8 +896,66 @@ def build_progress_indicator(
 def validation_progress_message(stage: str) -> str:
     """Map a validation stage to its shared user-facing progress message."""
     if stage == "running_checks":
-        return "Running validation checks"
-    return "Checking your Excel workbooks"
+        return "Running your checks"
+    return "Checking your workbooks"
+
+
+def validation_progress_detail(stage: str) -> str:
+    """Give a short explanation of the current validation stage."""
+    if stage == "running_checks":
+        return "Comparing sheets and formulas, and checking for errors."
+    return "Opening both workbooks and checking that they can be compared."
+
+
+def _duration_text(seconds: int) -> str:
+    seconds = max(0, int(seconds))
+    minutes, remaining_seconds = divmod(seconds, 60)
+    parts = []
+    if minutes:
+        parts.append(f"{minutes} minute" + ("s" if minutes != 1 else ""))
+    if remaining_seconds or not minutes:
+        parts.append(
+            f"{remaining_seconds} second" + ("s" if remaining_seconds != 1 else "")
+        )
+    return " ".join(parts)
+
+
+def validation_progress_timing(elapsed_seconds: int, estimated_seconds: int | None) -> str:
+    """Format a display-only elapsed timer and a clearly approximate estimate."""
+    elapsed = max(0, int(elapsed_seconds))
+    text = f"Time elapsed: {_duration_text(elapsed)}."
+    if estimated_seconds is not None:
+        estimate = max(1, int(estimated_seconds))
+        text += f" Estimated time: about {_duration_text(estimate)}."
+        if elapsed > estimate:
+            text += " Larger or complex workbooks can take longer."
+    return text
+
+
+def build_validation_progress_content(
+    stage: str,
+    *,
+    elapsed_seconds: int = 0,
+    estimated_seconds: int | None = None,
+    element_id: str = "validation-progress",
+):
+    """Compose the same GOV.UK progress copy for basic and managed checks."""
+    return [
+        html.H1(
+            validation_progress_message(stage),
+            id=f"{element_id}-stage",
+            className="govuk-heading-xl",
+            role="status",
+            **{"aria-live": "polite"},
+        ),
+        html.P(validation_progress_detail(stage), className="govuk-body"),
+        html.P(
+            validation_progress_timing(elapsed_seconds, estimated_seconds),
+            id=f"{element_id}-elapsed",
+            className="govuk-hint",
+            **{"aria-live": "off"},
+        ),
+    ]
 
 
 def build_progress_region(

@@ -221,6 +221,7 @@ class LocalBasicValidationJobs(BasicValidationJobs):
         self._timeout_seconds = timeout_seconds
         self._jobs: dict[str, _LocalJob] = {}
         self._lock = Lock()
+        self._replacement_lock = Lock()
         self._housekeeping_stop = Event()
         self._housekeeping_thread: Thread | None = Thread(
             target=self._housekeeping_loop,
@@ -442,59 +443,107 @@ class LocalBasicValidationJobs(BasicValidationJobs):
                 except (AssertionError, OSError, ValueError):
                     _LOGGER.debug("Cancelled validation worker handle was already closed")
 
-    def submit(self, owner_id: str, request: BasicValidationRequest) -> str:
-        with self._lock:
-            now = monotonic()
-            self._purge_expired(now)
-            if any(
-                job.owner_id == owner_id
-                and (job.result is None or _job_has_running_process(job))
-                for job in self._jobs.values()
-            ):
-                raise BasicValidationBusyError("This user already has a validation in progress.")
-            active = sum(
-                job.result is None or _job_has_running_process(job)
-                for job in self._jobs.values()
-            )
-            if active >= _MAX_OUTSTANDING_JOBS:
-                raise BasicValidationBusyError("The local validation capacity is full.")
+    def _active(self, job: _LocalJob) -> bool:
+        return (
+            job.result is None
+            or _job_has_running_process(job)
+            or (job.starter is not None and job.starter.is_alive())
+        )
 
-            job_id = uuid4().hex
-            working_directory = tempfile.mkdtemp(prefix=f"dvs-validation-{job_id[:8]}-")
-            try:
-                (Path(working_directory) / _OWNER_PID_FILENAME).write_text(
-                    str(os.getpid()), encoding="ascii"
-                )
-            except OSError:
-                _remove_working_directory(working_directory)
-                raise
-            try:
-                result_receiver, result_sender = self._context.Pipe(duplex=False)
-            except Exception:
-                _remove_working_directory(working_directory)
-                raise
-            job = _LocalJob(
-                owner_id=owner_id,
-                connection=result_receiver,
-                working_directory=working_directory,
+    def _submit_locked(self, owner_id: str, request: BasicValidationRequest) -> str:
+        if any(
+            job.owner_id == owner_id and self._active(job)
+            for job in self._jobs.values()
+        ):
+            raise BasicValidationBusyError("This user's previous validation is still stopping.")
+        active = sum(self._active(job) for job in self._jobs.values())
+        if active >= _MAX_OUTSTANDING_JOBS:
+            raise BasicValidationBusyError("The local validation capacity is full.")
+
+        job_id = uuid4().hex
+        working_directory = tempfile.mkdtemp(prefix=f"dvs-validation-{job_id[:8]}-")
+        try:
+            (Path(working_directory) / _OWNER_PID_FILENAME).write_text(
+                str(os.getpid()), encoding="ascii"
             )
-            starter = Thread(
-                target=self._start_process,
-                args=(job_id, request, working_directory, result_sender),
-                name=f"dvs-validation-start-{job_id[:8]}",
-                daemon=True,
-            )
-            job.starter = starter
-            self._jobs[job_id] = job
-            try:
-                starter.start()
-            except Exception:
-                self._jobs.pop(job_id, None)
-                result_receiver.close()
-                result_sender.close()
-                _remove_working_directory(working_directory)
-                raise
-            return job_id
+        except OSError:
+            _remove_working_directory(working_directory)
+            raise
+        try:
+            result_receiver, result_sender = self._context.Pipe(duplex=False)
+        except Exception:
+            _remove_working_directory(working_directory)
+            raise
+        job = _LocalJob(
+            owner_id=owner_id,
+            connection=result_receiver,
+            working_directory=working_directory,
+        )
+        starter = Thread(
+            target=self._start_process,
+            args=(job_id, request, working_directory, result_sender),
+            name=f"dvs-validation-start-{job_id[:8]}",
+            daemon=True,
+        )
+        job.starter = starter
+        self._jobs[job_id] = job
+        try:
+            starter.start()
+        except Exception:
+            self._jobs.pop(job_id, None)
+            result_receiver.close()
+            result_sender.close()
+            _remove_working_directory(working_directory)
+            raise
+        return job_id
+
+    def submit(self, owner_id: str, request: BasicValidationRequest) -> str:
+        """Submit only when the owner has no running job (low-level port operation)."""
+        with self._lock:
+            self._purge_expired(monotonic())
+            return self._submit_locked(owner_id, request)
+
+    def replace(self, owner_id: str, request: BasicValidationRequest) -> str:
+        """Cancel the owner's active job safely before starting its replacement."""
+        with self._replacement_lock:
+            starters: list[Thread] = []
+            with self._lock:
+                self._purge_expired(monotonic())
+                owner_jobs = [
+                    job for job in self._jobs.values()
+                    if job.owner_id == owner_id and self._active(job)
+                ]
+                for job in owner_jobs:
+                    if self._collect_result(job):
+                        continue
+                    process = job.process
+                    if process is not None and not _stop_process(process):
+                        raise BasicValidationBusyError(
+                            "Your previous validation could not be stopped yet. Try again shortly."
+                        )
+                    self._remove_job_directory(job)
+                    self._close_job_resources(job)
+                    job.result = BasicValidationJobError(
+                        "cancelled",
+                        "A new validation was started, so this validation was cancelled.",
+                    )
+                    job.expires_at = monotonic() + _RESULT_TTL_SECONDS
+                    if job.starter is not None and job.starter.is_alive():
+                        starters.append(job.starter)
+
+            # A starter may still be between Process.start() and attaching its
+            # process handle. Let it observe the cancelled state and stop that
+            # process before reserving capacity for the replacement.
+            for starter in starters:
+                starter.join(timeout=4)
+                if starter.is_alive():
+                    raise BasicValidationBusyError(
+                        "Your previous validation is still stopping. Try again shortly."
+                    )
+
+            with self._lock:
+                self._purge_expired(monotonic())
+                return self._submit_locked(owner_id, request)
 
     def poll(self, owner_id: str, job_id: str) -> BasicValidationPoll:
         with self._lock:

@@ -39,6 +39,8 @@ from components.validation_service import (
     has_positive_click_count,
     build_warning_button,
     build_warning_text,
+    build_validation_progress_content,
+    validation_progress_timing,
 )
 from components.component_preview import (
     build_component_preview,
@@ -571,6 +573,25 @@ class ValidationServiceComponentTests(unittest.TestCase):
         self.assertEqual(interval.id, "shared-progress-tick")
         self.assertEqual(interval.interval, 300)
         self.assertTrue(interval.disabled)
+
+    def test_validation_progress_has_shared_stage_explanation_and_rough_timing(self):
+        content = build_validation_progress_content(
+            "checking_workbooks",
+            elapsed_seconds=12,
+            estimated_seconds=45,
+            element_id="shared-progress",
+        )
+        self.assertEqual(content[0].children, "Checking your workbooks")
+        self.assertEqual(content[0]._type, "H1")
+        self.assertEqual(content[1].children, "Opening both workbooks and checking that they can be compared.")
+        self.assertIn("Time elapsed: 12 seconds", content[2].children)
+        self.assertIn("Estimated time: about 45 seconds", content[2].children)
+        self.assertEqual(content[2].id, "shared-progress-elapsed")
+
+    def test_validation_progress_timing_handles_long_runs_without_promising_a_deadline(self):
+        text = validation_progress_timing(120, 60)
+        self.assertIn("2 minutes", text)
+        self.assertIn("Larger or complex workbooks can take longer.", text)
 
     def test_progress_region_can_include_a_shared_cancel_action(self):
         component = build_progress_region(

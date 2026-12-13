@@ -6,10 +6,11 @@ from dash import Input, Output, State, dcc, no_update
 from dash.exceptions import PreventUpdate
 from flask import abort, current_app, request, send_file
 from io import BytesIO
+from time import time
 
 from application.basic_validation_reports import build_results_xlsx, build_results_filename
 from application.basic_validation_models import BasicValidationResult
-from components.validation_service import build_error_summary
+from components.validation_service import build_error_summary, validation_progress_timing
 from .authorization import can_access_context
 from .application import ManagedPublicFlow
 from .navigation import is_back_navigation, path_for_context
@@ -268,6 +269,29 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
                     status="cancelled", correlation_id=context.validation_job_id,
                 )
         return path_for_context(updated), updated.to_dict()
+
+    @app.callback(
+        Output("public-validation-progress-elapsed", "children"),
+        Input("public-validation-progress-tick", "n_intervals", allow_optional=True),
+        State("public-flow-context", "data"),
+        prevent_initial_call=True,
+    )
+    @authenticated_action
+    def update_public_validation_timer(n_intervals, raw_context):
+        if not n_intervals:
+            raise PreventUpdate
+        context = FlowContext.from_dict(raw_context)
+        if context.state is not FlowState.VALIDATING:
+            raise PreventUpdate
+        elapsed = (
+            max(0, min(int(time()) - context.validation_started_at, 86_400))
+            if context.validation_started_at > 0
+            else 0
+        )
+        return validation_progress_timing(
+            elapsed,
+            context.validation_estimated_seconds or None,
+        )
 
     @app.callback(
         Output("url", "pathname", allow_duplicate=True),

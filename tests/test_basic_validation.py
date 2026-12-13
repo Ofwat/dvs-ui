@@ -23,8 +23,10 @@ from web.basic_validation import (
     _restore_validation_display,
     _should_preserve_result_view,
     _client_job_id,
+    _progress_children,
 )
 from application.basic_validation_reports import build_results_filename, build_results_xlsx
+from application.basic_validation import estimate_validation_seconds
 from application.basic_validation_models import (
     BasicCheckOutcome,
     BasicValidationFinding,
@@ -54,6 +56,30 @@ def _upload(workbook: Workbook) -> str:
 
 
 class BasicValidationTests(unittest.TestCase):
+    def test_invalid_or_legacy_start_time_does_not_show_an_unbounded_timer(self):
+        for start_time in (0, -1, True, "yesterday"):
+            with self.subTest(start_time=start_time):
+                content = _progress_children(RUNNING_CHECKS, {"started_at": start_time})
+                self.assertEqual(content[2].children, "Time elapsed: 0 seconds.")
+
+    def test_progress_estimate_is_size_based_bounded_and_never_controls_validation(self):
+        small = BasicValidationRequest(
+            candidate_contents="data:application/octet-stream;base64,AA==",
+            candidate_filename="final.xlsx",
+            template_contents="data:application/octet-stream;base64,AA==",
+            template_filename="template.xlsx",
+            selected_checks=("formula_difference",),
+        )
+        large = BasicValidationRequest(
+            candidate_contents="data:application/octet-stream;base64," + base64.b64encode(b"x" * 1_000_000).decode(),
+            candidate_filename="final.xlsx",
+            template_contents=None,
+            template_filename="template.xlsx",
+            selected_checks=("formula_difference",),
+        )
+        self.assertEqual(estimate_validation_seconds(small), 5)
+        self.assertEqual(estimate_validation_seconds(large), 10)
+
     def test_formula_error_detail_filters_many_cell_level_not_run_events_linearly(self):
         class CountingEvent(dict):
             equality_checks = 0
@@ -244,7 +270,9 @@ class BasicValidationTests(unittest.TestCase):
         restored = _restore_validation_display(api, "browser:alice", {"job_id": "job-1"})
 
         self.assertEqual(api.request, ("browser:alice", "job-1"))
-        self.assertEqual(restored[:4], (False, None, "Checking your Excel workbooks", False))
+        self.assertEqual(restored[0:2], (False, None))
+        self.assertEqual(restored[2][0].children, "Checking your workbooks")
+        self.assertFalse(restored[3])
         self.assertIsNotNone(restored[4])
         self.assertIsNone(restored[5])
         self.assertTrue(restored[6])
@@ -256,7 +284,7 @@ class BasicValidationTests(unittest.TestCase):
 
         restored = _restore_validation_display(PendingApi(), "browser:alice", {"job_id": "job-1"})
 
-        self.assertEqual(restored[2], "Running validation checks")
+        self.assertEqual(restored[2][0].children, "Running your checks")
 
     def test_reentering_page_restores_completed_result_from_job_api(self):
         result = BasicValidationResult(

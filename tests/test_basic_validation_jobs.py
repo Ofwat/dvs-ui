@@ -161,6 +161,9 @@ class LocalBasicValidationJobTests(unittest.TestCase):
                 self.submitted = True
                 return "job-id"
 
+            def replace(self, owner_id, request):
+                return self.submit(owner_id, request)
+
             def poll(self, owner_id, job_id):
                 return BasicValidationPoll(complete=False)
 
@@ -185,6 +188,9 @@ class LocalBasicValidationJobTests(unittest.TestCase):
             def submit(self, owner_id, request):
                 self.submitted = True
                 return "job-id"
+
+            def replace(self, owner_id, request):
+                return self.submit(owner_id, request)
 
             def poll(self, owner_id, job_id):
                 return BasicValidationPoll(complete=False)
@@ -220,6 +226,45 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         jobs.submit("browser:bob", request)
         with self.assertRaises(BasicValidationBusyError):
             jobs.submit("browser:carol", request)
+
+    def test_replacement_cancels_previous_owner_job_before_starting_new_one(self):
+        context = FakeProcessContext()
+        jobs = self.create_jobs(context)
+        request = BasicValidationRequest(None, None, None, None, ())
+        previous_id = jobs.replace("browser:alice", request)
+        self.wait_for_start(jobs, previous_id)
+        previous_process = context.processes[0]
+
+        replacement_id = jobs.replace("browser:alice", request)
+        self.wait_for_start(jobs, replacement_id)
+
+        self.assertNotEqual(previous_id, replacement_id)
+        self.assertTrue(previous_process.terminated)
+        previous_poll = jobs.poll("browser:alice", previous_id)
+        self.assertTrue(previous_poll.complete)
+        self.assertEqual(previous_poll.error.code, "cancelled")
+        self.assertFalse(jobs.poll("browser:alice", replacement_id).complete)
+        self.assertEqual(
+            sum(job.owner_id == "browser:alice" and jobs._active(job) for job in jobs._jobs.values()),
+            1,
+        )
+
+    def test_replacement_is_serialized_for_simultaneous_same_owner_starts(self):
+        jobs = self.create_jobs(FakeProcessContext())
+        request = BasicValidationRequest(None, None, None, None, ())
+        barrier = Barrier(2)
+
+        def replace_once():
+            barrier.wait(timeout=2)
+            return jobs.replace("browser:alice", request)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            job_ids = list(pool.map(lambda _index: replace_once(), range(2)))
+
+        self.assertEqual(len(set(job_ids)), 2)
+        active = [job for job in jobs._jobs.values() if job.owner_id == "browser:alice" and jobs._active(job)]
+        self.assertEqual(len(active), 1)
+        self.assertEqual(sum(job.result is not None for job in jobs._jobs.values()), 1)
 
     def test_simultaneous_same_owner_submissions_create_only_one_job(self):
         jobs = self.create_jobs(FakeProcessContext())
