@@ -485,11 +485,15 @@ class BasicValidationTests(unittest.TestCase):
             item.attrib[f"{{{_ODS_NS['table']}}}target-range-address"]: item.attrib
             for item in filter_ranges
         }
-        self.assertIn("$'Summary'.$A$8:$C$10", filters_by_name)
-        self.assertIn("$'Formula differences'.$A$5:$E$6", filters_by_name)
-        self.assertIn("$'Formula errors'.$A$5:$D$6", filters_by_name)
+        self.assertIn("'Summary'.$A$8:$C$10", filters_by_name)
+        self.assertIn("'Formula differences'.$A$5:$E$6", filters_by_name)
+        self.assertIn("'Formula errors'.$A$5:$D$6", filters_by_name)
         self.assertTrue(all(
             attributes[f"{{{_ODS_NS['table']}}}display-filter-buttons"] == "true"
+            for attributes in filters_by_name.values()
+        ))
+        self.assertTrue(all(
+            attributes[f"{{{_ODS_NS['table']}}}orientation"] == "column"
             for attributes in filters_by_name.values()
         ))
         summary_rows = sheets["Summary"]
