@@ -79,7 +79,10 @@
   function updatePageTitle() {
     const heading = document.querySelector("#main-content h1");
     if (heading) {
-      const errorPrefix = document.querySelector("#main-content .govuk-error-summary") ? "Error: " : "";
+      const hasVisibleErrorSummary = [...document.querySelectorAll(
+        "#main-content .govuk-error-summary",
+      )].some((summary) => !summary.hidden && summary.getClientRects().length > 0);
+      const errorPrefix = hasVisibleErrorSummary ? "Error: " : "";
       document.title = `${errorPrefix}${heading.textContent.trim()} – Validation Service – GOV.UK`;
     }
   }

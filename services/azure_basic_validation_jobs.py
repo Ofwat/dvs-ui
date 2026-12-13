@@ -126,6 +126,7 @@ class AzureBasicValidationJobs(BasicValidationJobs):
             "status varchar(16) NOT NULL, candidate_blob nvarchar(256) NOT NULL, "
             "template_blob nvarchar(256) NOT NULL, candidate_filename nvarchar(260) NOT NULL, "
             "template_filename nvarchar(260) NOT NULL, selected_checks nvarchar(max) NOT NULL, "
+            "operation_id varchar(32) NULL, "
             "progress_stage varchar(32) NOT NULL DEFAULT 'checking_workbooks', "
             "result_json nvarchar(max) NULL, error_code varchar(32) NULL, error_message nvarchar(500) NULL, "
             "created_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), "
@@ -134,11 +135,17 @@ class AzureBasicValidationJobs(BasicValidationJobs):
             "IF COL_LENGTH('dbo.validation_jobs','progress_stage') IS NULL "
             "ALTER TABLE dbo.validation_jobs ADD progress_stage varchar(32) "
             "NOT NULL CONSTRAINT df_validation_jobs_progress_stage DEFAULT 'checking_workbooks';",
+            "IF COL_LENGTH('dbo.validation_jobs','operation_id') IS NULL "
+            "ALTER TABLE dbo.validation_jobs ADD operation_id varchar(32) NULL;",
             "IF OBJECT_ID('dbo.validation_job_outbox', 'U') IS NULL CREATE TABLE dbo.validation_job_outbox ("
             "job_id varchar(32) NOT NULL PRIMARY KEY, created_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME());",
             "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.validation_jobs') "
             "AND name='ix_validation_jobs_owner_status') "
             "CREATE INDEX ix_validation_jobs_owner_status ON dbo.validation_jobs(owner_id, status);",
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.validation_jobs') "
+            "AND name='ux_validation_jobs_owner_operation') "
+            "CREATE UNIQUE INDEX ux_validation_jobs_owner_operation "
+            "ON dbo.validation_jobs(owner_id,operation_id) WHERE operation_id IS NOT NULL;",
             "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.validation_jobs') "
             "AND name='ix_validation_jobs_status') "
             "CREATE INDEX ix_validation_jobs_status ON dbo.validation_jobs(status, updated_at);",
@@ -159,6 +166,19 @@ class AzureBasicValidationJobs(BasicValidationJobs):
 
     def validate_request(self, request: BasicValidationRequest) -> None:
         validate_basic_request(request)
+
+    def find_operation(self, owner_id: str, operation_id: str) -> str | None:
+        """Return the durable job already accepted for this owner's request token."""
+        from sqlalchemy import text
+
+        self._purge_expired()
+        with self._engine.connect() as connection:
+            row = connection.execute(text(
+                "SELECT job_id FROM dbo.validation_jobs "
+                "WHERE owner_id=:owner AND operation_id=:operation "
+                "AND (expires_at IS NULL OR expires_at>SYSUTCDATETIME())"
+            ), {"owner": owner_id, "operation": operation_id}).first()
+        return row.job_id if row else None
 
     def _purge_expired(self) -> None:
         from sqlalchemy import text
@@ -219,9 +239,19 @@ class AzureBasicValidationJobs(BasicValidationJobs):
     def submit(self, owner_id: str, request: BasicValidationRequest) -> str:
         return self._submit(owner_id, request, replace_active=False)
 
-    def replace(self, owner_id: str, request: BasicValidationRequest) -> str:
-        """Atomically cancel this owner's active job before reserving its replacement."""
-        return self._submit(owner_id, request, replace_active=True)
+    def replace(
+        self,
+        owner_id: str,
+        request: BasicValidationRequest,
+        operation_id: str | None = None,
+    ) -> str:
+        """Replace the owner's active job, deduplicating concurrent request retries."""
+        return self._submit(
+            owner_id,
+            request,
+            replace_active=True,
+            operation_id=operation_id,
+        )
 
     def _submit(
         self,
@@ -229,6 +259,7 @@ class AzureBasicValidationJobs(BasicValidationJobs):
         request: BasicValidationRequest,
         *,
         replace_active: bool,
+        operation_id: str | None = None,
     ) -> str:
         from sqlalchemy import text
 
@@ -243,6 +274,13 @@ class AzureBasicValidationJobs(BasicValidationJobs):
         # Reserve owner and service capacity before storing any upload bytes.
         with self._engine.begin() as connection:
             connection.execute(text("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"))
+            if operation_id is not None:
+                existing = connection.execute(text(
+                    "SELECT job_id FROM dbo.validation_jobs WITH (UPDLOCK,HOLDLOCK) "
+                    "WHERE owner_id=:owner AND operation_id=:operation"
+                ), {"owner": owner_id, "operation": operation_id}).first()
+                if existing:
+                    return existing.job_id
             owner_jobs = connection.execute(text(
                 "SELECT job_id,candidate_blob,template_blob FROM dbo.validation_jobs WITH (UPDLOCK,HOLDLOCK) "
                 "WHERE owner_id=:owner AND status IN ('uploading','queued','running')"
@@ -273,13 +311,14 @@ class AzureBasicValidationJobs(BasicValidationJobs):
                 raise BasicValidationBusyError("The validation service is busy. Try again shortly.")
             connection.execute(text(
                 "INSERT INTO dbo.validation_jobs(job_id,owner_id,status,candidate_blob,template_blob,"
-                "candidate_filename,template_filename,selected_checks,progress_stage) VALUES "
-                "(:job,:owner,'uploading',:candidate,:template,:candidate_name,:template_name,:checks,'checking_workbooks')"
+                "candidate_filename,template_filename,selected_checks,operation_id,progress_stage) VALUES "
+                "(:job,:owner,'uploading',:candidate,:template,:candidate_name,:template_name,:checks,:operation,'checking_workbooks')"
             ), {
                 "job": job_id, "owner": owner_id, "candidate": candidate_blob, "template": template_blob,
                 "candidate_name": request.candidate_filename or "final workbook.xlsx",
                 "template_name": request.template_filename or "template.xlsx",
                 "checks": json.dumps(list(request.selected_checks)),
+                "operation": operation_id,
             })
         for previous_candidate, previous_template in replaced_blobs:
             self._delete_blob(previous_candidate)

@@ -271,6 +271,22 @@ class LocalBasicValidationJobTests(unittest.TestCase):
             1,
         )
 
+    def test_repeated_operation_id_returns_same_job_without_replacing_worker(self):
+        start_gate = Event()
+        context = FakeProcessContext(start_gate=start_gate)
+        jobs = self.create_jobs(context)
+        request = BasicValidationRequest(None, None, None, None, ())
+
+        first_id = jobs.replace("browser:alice", request, operation_id="a" * 32)
+        self.assertTrue(context.start_entered.wait(timeout=1))
+        repeated_id = jobs.replace("browser:alice", request, operation_id="a" * 32)
+        start_gate.set()
+
+        self.assertEqual(repeated_id, first_id)
+        self.assertEqual(len(context.processes), 1)
+        self.assertFalse(context.processes[0].terminated)
+        self.assertFalse(jobs.poll("browser:alice", first_id).complete)
+
     def test_replacement_is_serialized_for_simultaneous_same_owner_starts(self):
         jobs = self.create_jobs(FakeProcessContext())
         request = BasicValidationRequest(None, None, None, None, ())

@@ -318,6 +318,65 @@ class AdminManagementTests(unittest.TestCase):
         self.assertIsInstance(response, dict)
         self.assertEqual(FlowContext.from_dict(response), FlowContext())
 
+    def test_back_during_managed_validation_records_cancellation(self):
+        class Jobs:
+            def validate_request(self, request):
+                return None
+
+            def submit(self, owner_id, request):
+                return "job-id"
+
+            def replace(self, owner_id, request, operation_id=None):
+                return self.submit(owner_id, request)
+
+            def poll(self, owner_id, job_id):
+                return BasicValidationPoll(complete=False)
+
+            def cancel(self, owner_id, job_id):
+                return owner_id == "admin:admin-object" and job_id == "job-id"
+
+        public_flow = ManagedPublicFlow(
+            SampleSubmissionRepository(),
+            SampleTemplateRepository(),
+            BasicValidationApplication(Jobs()),
+        )
+        server = Flask("managed-back-cancellation-audit")
+        server.secret_key = "test-only-secret"
+        dash_app = Dash(__name__, server=server)
+        dash_app.layout = html.Div()
+        register_public_flow_callbacks(dash_app, public_flow, lambda: "admin:admin-object")
+        callback = next(
+            entry["callback"]
+            for key, entry in dash_app.callback_map.items()
+            if key.startswith("public-flow-context.data@")
+        )
+        while hasattr(callback, "__wrapped__"):
+            callback = callback.__wrapped__
+
+        submission = SampleSubmissionRepository.SAMPLE
+        context = FlowContext(
+            state=FlowState.VALIDATING,
+            submission_id=submission.submission_id,
+            submission=submission,
+            validation_job_id="job-id",
+            admin_test=True,
+        )
+        back_path = f"/public-flow/upload-workbook"
+        with patch("public_flow.dash_adapter.current_principal", return_value=ADMIN), patch(
+            "public_flow.dash_adapter.record_request_event"
+        ) as record_event:
+            with server.test_request_context(back_path):
+                response = callback(back_path, context.to_dict())
+
+        self.assertEqual(FlowContext.from_dict(response).state, FlowState.UPLOAD_WORKBOOK)
+        record_event.assert_called_once_with(
+            "validation_cancelled",
+            target_id="managed-validation",
+            target_type="job",
+            status="cancelled",
+            correlation_id="job-id",
+        )
+
     def test_two_admins_testing_different_companies_get_separate_owners_and_templates(self):
         class Jobs:
             def __init__(self):

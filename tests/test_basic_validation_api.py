@@ -33,6 +33,8 @@ class JobsFake:
         self.job_id = None
         self.request = None
         self.validated_request = None
+        self.operation_id = None
+        self.existing_job_id = None
         self.poll_result = BasicValidationPoll(complete=False)
         self.cancelled = False
 
@@ -41,7 +43,13 @@ class JobsFake:
         self.request = request
         return "opaque-job-id"
 
-    def replace(self, owner_id, request):
+    def find_operation(self, owner_id, operation_id):
+        self.owner_id = owner_id
+        self.operation_id = operation_id
+        return self.existing_job_id
+
+    def replace(self, owner_id, request, operation_id=None):
+        self.operation_id = operation_id
         return self.submit(owner_id, request)
 
     def validate_request(self, request):
@@ -71,6 +79,29 @@ class BasicValidationApiContractTests(unittest.TestCase):
         self.assertEqual(jobs.owner_id, "user:tenant:user")
         self.assertIs(jobs.validated_request, request)
         self.assertIs(jobs.request, request)
+
+    def test_application_passes_optional_operation_id_across_jobs_api(self):
+        jobs = JobsFake()
+        api = BasicValidationApplication(jobs)
+        request = BasicValidationRequest(None, None, None, None, ())
+
+        api.start("user:tenant:user", request, operation_id="a" * 32)
+
+        self.assertEqual(jobs.operation_id, "a" * 32)
+
+    def test_application_returns_existing_job_before_revalidating_same_operation(self):
+        jobs = JobsFake()
+        jobs.existing_job_id = "already-accepted-job"
+        api = BasicValidationApplication(jobs)
+
+        job_id = api.start(
+            "user:tenant:user",
+            BasicValidationRequest(None, None, None, None, ()),
+            operation_id="b" * 32,
+        )
+
+        self.assertEqual(job_id, "already-accepted-job")
+        self.assertIsNone(jobs.validated_request)
 
     def test_poll_returns_typed_pending_result_unchanged(self):
         jobs = JobsFake()

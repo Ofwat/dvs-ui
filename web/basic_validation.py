@@ -197,6 +197,15 @@ def _result_view_for_fragment(result: dict | None, fragment: str | None):
             inset=True,
         )
     status = result.get("status")
+    if status == "busy":
+        message = result.get("message")
+        return build_feedback_message(
+            "Validation could not be started",
+            message[:500]
+            if isinstance(message, str) and message
+            else "A validation is still running or stopping. Try again shortly.",
+            inset=True,
+        )
     if status == "cancelled":
         message = result.get("message")
         return build_feedback_message(
@@ -275,6 +284,7 @@ def register_basic_validation_callbacks(
         Output("basic-validation-final-label-control", "data-reset-count"),
         Output("basic-validation-template-label-control", "data-reset-count"),
         Output("basic-validation-result-store", "data"),
+        Output("basic-validation-operation", "data"),
         Input("basic-validation-start", "n_clicks"),
         State("basic-validation-final", "contents"),
         State("basic-validation-final", "filename"),
@@ -286,6 +296,7 @@ def register_basic_validation_callbacks(
         State("basic-validation-job", "data"),
         State("basic-validation-final-label-control", "data-reset-count"),
         State("basic-validation-template-label-control", "data-reset-count"),
+        State("basic-validation-operation", "data"),
         prevent_initial_call=True,
     )
     @require_local_authenticated_user
@@ -301,6 +312,7 @@ def register_basic_validation_callbacks(
         active_job: dict | None,
         final_reset_count: int | str | None,
         template_reset_count: int | str | None,
+        operation_id: str | None,
     ):
         if not n_clicks:
             raise PreventUpdate
@@ -328,7 +340,11 @@ def register_basic_validation_callbacks(
         )
         selected_check_ids = request.selected_checks
         try:
-            job_id = validation_api.start(owner_scope(), request)
+            job_id = validation_api.start(
+                owner_scope(),
+                request,
+                operation_id=operation_id,
+            )
         except BasicValidationInputError as exc:
             correlation_id = uuid4().hex
             _record_validation_uploads(
@@ -366,7 +382,7 @@ def register_basic_validation_callbacks(
                     template_filename=template_filename,
                     selected_checks=selected_checks,
                 ),
-                no_update, no_update, None,
+                no_update, no_update, None, no_update,
             )
         except BasicValidationBusyError:
             correlation_id = uuid4().hex
@@ -387,16 +403,18 @@ def register_basic_validation_callbacks(
                     _next_reset_count(final_reset_count),
                     _next_reset_count(template_reset_count),
                     None,
+                    no_update,
                 )
             return (
                 None, True, None, "", True, None,
-                build_feedback_message(
-                    "Validation already in progress",
-                    "Wait until your current validation has finished before starting another one.",
-                    inset=True,
-                ),
+                no_update,
                 False, no_update, no_update, no_update, no_update, None, no_update,
-                no_update, no_update, None,
+                no_update, no_update,
+                {
+                    "status": "busy",
+                    "message": "A validation is still running or stopping. Try again shortly.",
+                },
+                no_update,
             )
         except Exception as exc:
             correlation_id = uuid4().hex
@@ -419,7 +437,7 @@ def register_basic_validation_callbacks(
                     inset=True,
                 ),
                 False, no_update, no_update, no_update, no_update, None, no_update,
-                no_update, no_update, None,
+                no_update, no_update, None, no_update,
             )
         _record_validation_uploads(
             "validation_started", job_id, "queued",
@@ -442,6 +460,7 @@ def register_basic_validation_callbacks(
             _next_reset_count(final_reset_count),
             _next_reset_count(template_reset_count),
             None,
+            uuid4().hex,
         )
 
     @app.callback(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from dash import dcc, html
 
 from components.validation_result_tables import build_not_run_section, format_rule_findings
@@ -111,6 +113,11 @@ def build_basic_validation_content():
                 cancel_button_id="basic-validation-cancel",
             ),
             dcc.Store(id="basic-validation-job", storage_type="session"),
+            dcc.Store(
+                id="basic-validation-operation",
+                data=uuid4().hex,
+                storage_type="session",
+            ),
             dcc.Store(id="basic-validation-result-store", storage_type="memory"),
             dcc.Download(id="basic-validation-download"),
             html.Div(id="basic-validation-results"),

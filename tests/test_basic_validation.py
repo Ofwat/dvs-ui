@@ -192,6 +192,18 @@ class BasicValidationTests(unittest.TestCase):
         self.assertIn("Workbook could not be processed", str(page))
         self.assertIn("exceeds the cell limit", str(page))
 
+    def test_busy_validation_feedback_survives_results_rendering(self):
+        page = _result_view_for_fragment(
+            {
+                "status": "busy",
+                "message": "A validation is still running or stopping. Try again shortly.",
+            },
+            "#basic-validation-results",
+        )
+
+        self.assertIn("Validation could not be started", str(page))
+        self.assertIn("Try again shortly", str(page))
+
     def test_pagination_anchor_keeps_the_current_check_detail_mounted(self):
         self.assertTrue(
             _should_preserve_result_view(

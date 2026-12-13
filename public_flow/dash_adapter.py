@@ -29,6 +29,22 @@ def build_public_results_download(result: BasicValidationResult):
     )
 
 
+def _record_cancelled_validation(previous: FlowContext, updated: FlowContext) -> None:
+    """Audit only a confirmed transition out of validation to the upload screen."""
+    if (
+        previous.state is FlowState.VALIDATING
+        and updated.state is FlowState.UPLOAD_WORKBOOK
+        and previous.validation_job_id
+    ):
+        record_request_event(
+            "validation_cancelled",
+            target_id="managed-validation",
+            target_type="job",
+            status="cancelled",
+            correlation_id=previous.validation_job_id,
+        )
+
+
 def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provider):
     def require_flow_access(context: FlowContext | None = None):
         principal = current_principal()
@@ -91,7 +107,9 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if pathname == PUBLIC_FLOW_ENTRY_PATH and context.state is FlowState.START:
             return flow.start(context).to_dict()
         if is_back_navigation(context, pathname):
-            return flow.go_back(context, owner_id_provider()).to_dict()
+            updated = flow.go_back(context, owner_id_provider())
+            _record_cancelled_validation(context, updated)
+            return updated.to_dict()
         else:
             raise PreventUpdate
 
@@ -263,11 +281,6 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
                     "validation_service_error", target_id="managed-validation", target_type="job",
                     status="service_error", correlation_id=context.validation_job_id,
                 )
-            elif updated.state is not FlowState.VALIDATING:
-                record_request_event(
-                    "validation_cancelled", target_id="managed-validation", target_type="job",
-                    status="cancelled", correlation_id=context.validation_job_id,
-                )
         return path_for_context(updated), updated.to_dict()
 
     @app.callback(
@@ -309,11 +322,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         updated = flow.cancel_validation(context, owner_id_provider())
         if updated == context:
             raise PreventUpdate
-        if updated.state is not FlowState.VALIDATING:
-            record_request_event(
-                "validation_cancelled", target_id="managed-validation", target_type="job",
-                status="cancelled", correlation_id=context.validation_job_id,
-            )
+        _record_cancelled_validation(context, updated)
         return path_for_context(updated), updated.to_dict()
 
     @app.callback(

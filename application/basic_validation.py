@@ -21,9 +21,16 @@ class BasicValidationJobs(Protocol):
 
     def validate_request(self, request: BasicValidationRequest) -> None: ...
 
+    def find_operation(self, owner_id: str, operation_id: str) -> str | None: ...
+
     def submit(self, owner_id: str, request: BasicValidationRequest) -> str: ...
 
-    def replace(self, owner_id: str, request: BasicValidationRequest) -> str: ...
+    def replace(
+        self,
+        owner_id: str,
+        request: BasicValidationRequest,
+        operation_id: str | None = None,
+    ) -> str: ...
 
     def poll(self, owner_id: str, job_id: str) -> BasicValidationPoll: ...
 
@@ -36,9 +43,27 @@ class BasicValidationApplication:
 
     jobs: BasicValidationJobs
 
-    def start(self, owner_id: str, request: BasicValidationRequest) -> str:
+    def start(
+        self,
+        owner_id: str,
+        request: BasicValidationRequest,
+        *,
+        operation_id: str | None = None,
+    ) -> str:
+        if operation_id is not None:
+            if (
+                not isinstance(operation_id, str)
+                or len(operation_id) != 32
+                or any(character not in "0123456789abcdef" for character in operation_id)
+            ):
+                raise ValueError("The validation operation identifier is invalid.")
+            existing_job_id = self.jobs.find_operation(owner_id, operation_id)
+            if existing_job_id is not None:
+                return existing_job_id
         self.jobs.validate_request(request)
-        return self.jobs.replace(owner_id, request)
+        if operation_id is None:
+            return self.jobs.replace(owner_id, request)
+        return self.jobs.replace(owner_id, request, operation_id=operation_id)
 
     def poll(self, owner_id: str, job_id: str) -> BasicValidationPoll:
         return self.jobs.poll(owner_id, job_id)

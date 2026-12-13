@@ -53,6 +53,7 @@ _ORPHAN_CLEANUP_FAILURES: set[Path] = set()
 @dataclass
 class _LocalJob:
     owner_id: str
+    operation_id: str | None = None
     stage: BasicValidationStage = CHECKING_WORKBOOKS
     submitted_at: float = field(default_factory=monotonic)
     process: Any | None = None
@@ -307,6 +308,19 @@ class LocalBasicValidationJobs(BasicValidationJobs):
         """Validate uploaded content before the web adapter clears its controls."""
         validate_basic_request(request)
 
+    def find_operation(self, owner_id: str, operation_id: str) -> str | None:
+        """Return the owner's job for a previously accepted request token."""
+        with self._lock:
+            self._purge_expired(monotonic())
+            return next(
+                (
+                    job_id
+                    for job_id, job in self._jobs.items()
+                    if job.owner_id == owner_id and job.operation_id == operation_id
+                ),
+                None,
+            )
+
     def _purge_expired(self, now: float) -> set[str]:
         timeout_stop_failures: set[str] = set()
         for job_id, job in self._jobs.items():
@@ -487,7 +501,13 @@ class LocalBasicValidationJobs(BasicValidationJobs):
             or (job.starter is not None and job.starter.is_alive())
         )
 
-    def _submit_locked(self, owner_id: str, request: BasicValidationRequest) -> str:
+    def _submit_locked(
+        self,
+        owner_id: str,
+        request: BasicValidationRequest,
+        *,
+        operation_id: str | None = None,
+    ) -> str:
         if any(
             job.owner_id == owner_id and self._active(job)
             for job in self._jobs.values()
@@ -513,6 +533,7 @@ class LocalBasicValidationJobs(BasicValidationJobs):
             raise
         job = _LocalJob(
             owner_id=owner_id,
+            operation_id=operation_id,
             connection=result_receiver,
             working_directory=working_directory,
         )
@@ -540,12 +561,28 @@ class LocalBasicValidationJobs(BasicValidationJobs):
             self._purge_expired(monotonic())
             return self._submit_locked(owner_id, request)
 
-    def replace(self, owner_id: str, request: BasicValidationRequest) -> str:
+    def replace(
+        self,
+        owner_id: str,
+        request: BasicValidationRequest,
+        operation_id: str | None = None,
+    ) -> str:
         """Cancel the owner's active job safely before starting its replacement."""
         with self._replacement_lock:
             starters: list[Thread] = []
             with self._lock:
                 self._purge_expired(monotonic())
+                if operation_id is not None:
+                    existing_job_id = next(
+                        (
+                            job_id
+                            for job_id, job in self._jobs.items()
+                            if job.owner_id == owner_id and job.operation_id == operation_id
+                        ),
+                        None,
+                    )
+                    if existing_job_id is not None:
+                        return existing_job_id
                 owner_jobs = [
                     job for job in self._jobs.values()
                     if job.owner_id == owner_id and self._active(job)
@@ -580,7 +617,18 @@ class LocalBasicValidationJobs(BasicValidationJobs):
 
             with self._lock:
                 self._purge_expired(monotonic())
-                return self._submit_locked(owner_id, request)
+                if operation_id is not None:
+                    existing_job_id = next(
+                        (
+                            job_id
+                            for job_id, job in self._jobs.items()
+                            if job.owner_id == owner_id and job.operation_id == operation_id
+                        ),
+                        None,
+                    )
+                    if existing_job_id is not None:
+                        return existing_job_id
+                return self._submit_locked(owner_id, request, operation_id=operation_id)
 
     def poll(self, owner_id: str, job_id: str) -> BasicValidationPoll:
         with self._lock:
