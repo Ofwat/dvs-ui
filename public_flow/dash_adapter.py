@@ -8,7 +8,7 @@ from flask import abort, current_app, request, send_file
 from io import BytesIO
 from time import time
 
-from application.basic_validation_reports import build_results_xlsx, build_results_filename
+from application.basic_validation_reports import build_results_ods, build_results_filename
 from application.basic_validation_models import BasicValidationResult
 from components.validation_service import build_error_summary, validation_progress_timing
 from .authorization import can_access_context
@@ -21,11 +21,11 @@ from web.audit_log import record_request_event, upload_diagnostics
 
 
 def build_public_results_download(result: BasicValidationResult):
-    """Build an Excel download payload from the typed validation result."""
+    """Build an OpenDocument Spreadsheet download from the typed result."""
     return dcc.send_bytes(
-        build_results_xlsx(result),
+        build_results_ods(result),
         filename=build_results_filename(result.candidate_filename),
-        type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="application/vnd.oasis.opendocument.spreadsheet",
     )
 
 

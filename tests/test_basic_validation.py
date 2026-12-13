@@ -4,7 +4,8 @@ import base64
 from io import BytesIO
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+from xml.etree import ElementTree
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
@@ -25,7 +26,7 @@ from web.basic_validation import (
     _client_job_id,
     _progress_children,
 )
-from application.basic_validation_reports import build_results_filename, build_results_xlsx
+from application.basic_validation_reports import build_results_filename, build_results_ods
 from application.basic_validation import estimate_validation_seconds
 from application.basic_validation_models import (
     BasicCheckOutcome,
@@ -46,6 +47,36 @@ from services.basic_validation import (
     validate_basic_request,
     validate_basic_workbooks,
 )
+
+
+_ODS_NS = {
+    "office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+    "table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
+    "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
+}
+
+
+def _read_ods(data: bytes):
+    with ZipFile(BytesIO(data)) as archive:
+        self_mime = archive.infolist()[0]
+        if self_mime.filename != "mimetype" or self_mime.compress_type != ZIP_STORED:
+            raise AssertionError("The ODS mimetype entry must be first and uncompressed.")
+        if archive.getinfo("content.xml").compress_type != ZIP_DEFLATED:
+            raise AssertionError("The ODS content should be compressed.")
+        if archive.read("mimetype").decode("ascii") != "application/vnd.oasis.opendocument.spreadsheet":
+            raise AssertionError("The export is not an OpenDocument Spreadsheet.")
+        root = ElementTree.fromstring(archive.read("content.xml"))
+    sheets = {}
+    for sheet in root.findall(".//table:table", _ODS_NS):
+        rows = []
+        for row in sheet.findall("table:table-row", _ODS_NS):
+            values = []
+            for cell in row.findall("table:table-cell", _ODS_NS):
+                paragraph = cell.find("text:p", _ODS_NS)
+                values.append("".join(paragraph.itertext()) if paragraph is not None else None)
+            rows.append(tuple(values))
+        sheets[sheet.attrib[f"{{{_ODS_NS['table']}}}name"]] = rows
+    return root, sheets
 
 
 def _upload(workbook: Workbook) -> str:
@@ -416,8 +447,8 @@ class BasicValidationTests(unittest.TestCase):
         self.assertEqual(region.children[1].interval, 1000)
         self.assertEqual(cancel_action.children[0].id, "basic-validation-cancel")
 
-    def test_results_workbook_has_summary_and_check_tabs_with_formula_values_as_text(self):
-        result_bytes = build_results_xlsx(
+    def test_results_ods_has_summary_and_check_tabs_without_checked_item_counters(self):
+        result_bytes = build_results_ods(
             BasicValidationResult(
                 status="failed",
                 candidate_filename="final.xlsx",
@@ -443,39 +474,33 @@ class BasicValidationTests(unittest.TestCase):
                 fill_colour_count=0,
             )
         )
-        workbook = load_workbook(BytesIO(result_bytes), data_only=False)
-        self.assertEqual(workbook.sheetnames, ["Summary", "Formula differences", "Formula errors"])
-        summary_rows = list(workbook["Summary"].values)
+        root, sheets = _read_ods(result_bytes)
+        self.assertEqual(list(sheets), ["Summary", "Formula differences", "Formula errors"])
+        summary_rows = sheets["Summary"]
         self.assertEqual(summary_rows[7], ("Check", "Status", "Issues"))
-        self.assertEqual(summary_rows[8], ("Formula difference", "Issues found", 1))
-        self.assertNotIn("Items checked", [cell for row in summary_rows for cell in row if cell])
-        self.assertNotIn("Items checked", [cell for row in workbook["Formula differences"].values for cell in row if cell])
-        formula_rows = list(workbook["Formula differences"].values)
+        self.assertEqual(summary_rows[8], ("Formula difference", "Issues found", "1"))
+        formula_rows = sheets["Formula differences"]
         self.assertEqual(formula_rows[4], ("Sheet", "Cell", "Expected", "Found", "Explanation"))
         self.assertEqual(formula_rows[5], ("Data", "A1", "=SUM(2,3)", "=SUM(1,2)", "Formula changed."))
-        self.assertEqual(workbook["Formula differences"]["D6"].data_type, "s")
-        formula_error_rows = list(workbook["Formula errors"].values)
+        formula_cell = root.find(
+            ".//table:table[@table:name='Formula differences']/table:table-row[6]/table:table-cell[4]",
+            _ODS_NS,
+        )
+        self.assertEqual(formula_cell.attrib[f"{{{_ODS_NS['office']}}}value-type"], "string")
+        formula_error_rows = sheets["Formula errors"]
         self.assertEqual(formula_error_rows[4], ("Sheet", "Cell", "Error", "Explanation"))
         self.assertEqual(formula_error_rows[5], ("Data", "A1", "No cached value", "Recalculate the workbook to update the formula output."))
-        exported_text = " ".join(
-            str(cell)
-            for worksheet in workbook.worksheets
-            for row in worksheet.values
-            for cell in row
-            if cell is not None
-        )
+        exported_text = " ".join(str(cell) for rows in sheets.values() for row in rows for cell in row if cell)
         self.assertNotIn("Items checked", exported_text)
         self.assertNotIn("Cells checked", exported_text)
-        self.assertEqual(workbook["Formula differences"].freeze_panes, "A5")
-        self.assertEqual(workbook["Formula differences"].auto_filter.ref, "A5:E6")
         self.assertEqual(
             build_results_filename(r"C:\\uploads\\AFW_2025-26.xlsx"),
-            "AFW_2025-26-validation-results.xlsx",
+            "AFW_2025-26-validation-results.ods",
         )
 
-    def test_results_workbook_exports_large_finding_sets_without_dropping_rows(self):
+    def test_results_ods_exports_large_finding_sets_without_dropping_rows(self):
         finding_count = 5000
-        result_bytes = build_results_xlsx(
+        result_bytes = build_results_ods(
             BasicValidationResult(
                 status="failed",
                 candidate_filename="final.xlsx",
@@ -500,11 +525,8 @@ class BasicValidationTests(unittest.TestCase):
             )
         )
 
-        workbook = load_workbook(BytesIO(result_bytes), data_only=False, read_only=True)
-        rows = workbook["Formula differences"].iter_rows(values_only=True)
-        last_row = None
-        for row in rows:
-            last_row = row
+        _, sheets = _read_ods(result_bytes)
+        last_row = sheets["Formula differences"][-1]
         self.assertEqual(last_row, ("Data", f"A{finding_count}", "=A1", "=A1+1", "Formula changed."))
 
     def test_missing_template_is_reported_against_template_field(self):

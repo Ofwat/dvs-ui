@@ -1090,7 +1090,7 @@ def build_validation_results(
             first_column_is_row_header=True,
         ),
         build_action_group(
-            [build_primary_button("Download Excel results", element_id=download_button_id)]
+            [build_primary_button("Download results (.ods)", element_id=download_button_id)]
         ),
     ]
     return html.Section(

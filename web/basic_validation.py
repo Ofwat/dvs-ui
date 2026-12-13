@@ -13,7 +13,7 @@ from dash.exceptions import PreventUpdate
 from flask import current_app
 
 from application.basic_validation import BasicValidationApplication, estimate_validation_seconds
-from application.basic_validation_reports import build_results_xlsx, build_results_filename
+from application.basic_validation_reports import build_results_ods, build_results_filename
 from application.basic_validation_models import (
     BasicValidationBusyError,
     BasicValidationInputError,
@@ -647,9 +647,9 @@ def register_basic_validation_callbacks(
         summary = build_basic_validation_summary(validation_result.to_dict())
         try:
             download = dcc.send_bytes(
-                build_results_xlsx(validation_result),
+                build_results_ods(validation_result),
                 filename=build_results_filename(validation_result.candidate_filename),
-                type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                type="application/vnd.oasis.opendocument.spreadsheet",
             )
         except Exception as exc:
             app.server.logger.warning(

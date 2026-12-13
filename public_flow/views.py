@@ -100,11 +100,11 @@ def _result_page(context: FlowContext, validation_result: dict[str, Any] | None)
             )
         )
         action_items.append(
-            build_secondary_button("Download Excel results", element_id="public-validation-download-button")
+            build_secondary_button("Download results (.ods)", element_id="public-validation-download-button")
         )
     else:
         action_items.append(
-            build_primary_button("Download Excel results", element_id="public-validation-download-button")
+            build_primary_button("Download results (.ods)", element_id="public-validation-download-button")
         )
     if status == "passed":
         action_items.append(
