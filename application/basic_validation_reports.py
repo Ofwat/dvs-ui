@@ -102,7 +102,7 @@ def _write_content_xml(output, result: BasicValidationResult) -> None:
             filter_ranges.append((sheet_index, title, header_row, filter_end_row, header_width))
     if filter_ranges:
         xml.startElement("table:database-ranges", AttributesImpl({}))
-        for sheet_index, title, header_row, end_row, width in filter_ranges:
+        for _, title, header_row, end_row, width in filter_ranges:
             target = (
                 f"'{title}'.$A${header_row}:"
                 f"${_column_name(width)}${max(header_row, end_row)}"
@@ -111,11 +111,9 @@ def _write_content_xml(output, result: BasicValidationResult) -> None:
                 "table:database-range",
                 AttributesImpl(
                     {
-                        "table:name": f"Validation_Filter_{sheet_index}",
                         "table:orientation": "column",
                         "table:target-range-address": target,
                         "table:display-filter-buttons": "true",
-                        "table:contains-header": "true",
                     }
                 ),
             )
