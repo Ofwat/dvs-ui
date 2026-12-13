@@ -14,18 +14,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-desktop.txt
 
       - name: Install application and packaging dependencies
         run: |
@@ -51,7 +48,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onefile --noconsole --name ValidationServiceUpdater --distpath dist --workpath build/updater desktop_updater.py
 
       - name: Upload Windows executable
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ValidationService-windows-x64
           path: |
@@ -62,9 +59,11 @@ jobs:
 
       - name: Publish tagged GitHub release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          files: |
-            dist/ValidationService.exe
-            dist/ValidationServiceUpdater.exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" `
+            dist/ValidationService.exe `
+            dist/ValidationServiceUpdater.exe `
+            --generate-notes

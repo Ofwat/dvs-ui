@@ -109,7 +109,7 @@ def build_audit_logs_page(log_page: AuditLogPage):
         build_page_heading(
             "Activity logs",
             intro=f"Recent user and service activity for the selected period. Logs are retained for 30 days. Selected period: {_RANGE_LABELS.get(log_page.range_key, _RANGE_LABELS[DEFAULT_TIME_RANGE])}.",
-            hint="Logs include ordinary text entered in selected fields and errors shown to users. Email addresses, submission IDs and credential-like values are redacted. Workbook contents and cell values are not recorded.",
+            hint="The User column identifies the signed-in account. Email addresses entered in fields, submission IDs and credential-like values are redacted. Workbook contents and cell values are not recorded.",
         ),
         html.Form(
             [

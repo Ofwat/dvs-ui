@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import re
 from typing import Mapping, Protocol
@@ -25,6 +25,7 @@ _EVENT_TYPES = {
 }
 _RULE_CODES = {"formula_difference", "sheet_structure", "formula_error", "unexpected_formula"}
 _EMAIL_VALUE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+_SUBMISSION_ID_VALUE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
 _BEARER_VALUE = re.compile(r"(?i)\b(?:bearer\s+)?(?:eyJ[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]{32,})\b")
 _NAMED_SECRET_VALUE = re.compile(
     r"(?i)\b(password|passwd|token|secret|api[_ -]?key|client[_ -]?secret)\s*[:=]\s*[^\s,;]+"
@@ -112,7 +113,13 @@ class AuditLogApplication:
         page_size = max(1, min(page_size, MAX_PAGE_SIZE))
         range_key, start_at, end_at = _time_range_bounds(range_key)
         result = self.repository.list_page(page, page_size, start_at, end_at)
-        return AuditLogPage(result.events, result.page, result.page_size, result.total, range_key)
+        return AuditLogPage(
+            tuple(_sanitize_event_for_read(event) for event in result.events),
+            result.page,
+            result.page_size,
+            result.total,
+            range_key,
+        )
 
     def iter_events(self, *, actor_role: str, range_key: str = DEFAULT_TIME_RANGE, batch_size: int = 500):
         if actor_role != "admin":
@@ -121,7 +128,10 @@ class AuditLogApplication:
             batch_size = 500
         batch_size = max(1, min(batch_size, 2_000))
         _range_key, start_at, end_at = _time_range_bounds(range_key)
-        return self.repository.iter_range(start_at, end_at, batch_size)
+        return (
+            _sanitize_event_for_read(event)
+            for event in self.repository.iter_range(start_at, end_at, batch_size)
+        )
 
 
 def _time_range_bounds(range_key: str) -> tuple[str, str, str]:
@@ -145,8 +155,37 @@ def _bounded_text(value: object, limit: int) -> str:
 def _safe_user_text(value: object, limit: int) -> str:
     text = _bounded_text(value, limit)
     text = _EMAIL_VALUE.sub("[email redacted]", text)
+    text = _SUBMISSION_ID_VALUE.sub("[submission ID redacted]", text)
     text = _BEARER_VALUE.sub("[credential redacted]", text)
     return _NAMED_SECRET_VALUE.sub(lambda match: f"{match.group(1)}=[credential redacted]", text)
+
+
+def _safe_page_path(value: object) -> str:
+    path = _bounded_text(value, 512).split("?", 1)[0].split("#", 1)[0][:240]
+    if path and (not path.startswith("/") or path.startswith("//")):
+        return ""
+    return _SUBMISSION_ID_VALUE.sub("[redacted]", path)
+
+
+def _safe_correlation_id(event_type: str, value: object) -> str:
+    correlation_id = _bounded_text(value, 128)
+    # Admin changes use this field for a resource ID, not a correlation token.
+    if event_type == "admin_change" and correlation_id:
+        return "[redacted]"
+    return _safe_user_text(correlation_id, 128)
+
+
+def _sanitize_event_for_read(event: AuditEvent) -> AuditEvent:
+    """Mask identifiers in older stored events as well as newly recorded events."""
+    return replace(
+        event,
+        page_path=_safe_page_path(event.page_path),
+        target_label=_safe_user_text(event.target_label, 160),
+        input_value=_safe_input_value(event.target_id, event.target_type, event.input_value),
+        error_message=_safe_user_text(event.error_message, 500),
+        filename=_safe_user_text(event.filename, 255),
+        correlation_id=_safe_correlation_id(event.event_type, event.correlation_id),
+    )
 
 
 def _safe_input_value(target_id: str, target_type: str, value: object) -> str:
@@ -164,10 +203,11 @@ def _normalize_event(event: AuditEvent) -> AuditEvent:
         or event.event_type not in _EVENT_TYPES
     ):
         raise ValueError("Unrecognised audit event.")
-    path = _bounded_text(event.page_path, 512).split("?", 1)[0].split("#", 1)[0][:240]
-    if path and (not path.startswith("/") or path.startswith("//")):
-        path = ""
-    filename = _bounded_text(event.filename, 1024).replace("\\", "/").rsplit("/", 1)[-1][:255]
+    path = _safe_page_path(event.page_path)
+    filename = _safe_user_text(
+        _bounded_text(event.filename, 1024).replace("\\", "/").rsplit("/", 1)[-1],
+        255,
+    )
     file_size = event.file_size_bytes
     if isinstance(file_size, bool) or not isinstance(file_size, int) or file_size < 0:
         file_size = None
@@ -206,7 +246,7 @@ def _normalize_event(event: AuditEvent) -> AuditEvent:
             if isinstance(code, str) and code in _RULE_CODES
         ) if isinstance(event.checks_selected, (tuple, list)) else (),
         error_counts=counts,
-        correlation_id=_bounded_text(event.correlation_id, 128),
+        correlation_id=_safe_correlation_id(event.event_type, event.correlation_id),
         user_agent=_bounded_text(event.user_agent, 256),
         application_version=_bounded_text(event.application_version, 80),
         occurred_at=occurred_at,

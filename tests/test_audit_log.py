@@ -82,6 +82,34 @@ class AuditLogTests(unittest.TestCase):
         ))
         self.assertEqual(ordinary.input_value, "password=[credential redacted]")
 
+    def test_submission_ids_are_redacted_from_new_and_legacy_log_paths_and_admin_references(self):
+        submission_id = "6b8568e1-f710-4678-bd64-0e48e5d9d7d2"
+        newly_recorded = self.audit.record(AuditEvent(
+            event_type="admin_change",
+            page_path=f"/admin/submissions/{submission_id}",
+            correlation_id=submission_id,
+            error_message=f"Unable to update submission {submission_id}",
+        ))
+        self.assertEqual(newly_recorded.page_path, "/admin/submissions/[redacted]")
+        self.assertEqual(newly_recorded.correlation_id, "[redacted]")
+        self.assertEqual(newly_recorded.error_message, "Unable to update submission [submission ID redacted]")
+
+        legacy = AuditEvent(
+            event_type="admin_change",
+            page_path=f"/admin/submissions/{submission_id}",
+            correlation_id=submission_id,
+            occurred_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f"),
+        )
+        self.repository.append(legacy)
+        page = self.audit.list_events(actor_role="admin")
+        self.assertEqual(page.total, 2)
+        self.assertTrue(all(submission_id not in event.page_path for event in page.events))
+        self.assertTrue(all(submission_id not in event.correlation_id for event in page.events))
+        self.assertTrue(all(submission_id not in event.error_message for event in page.events))
+        exported = tuple(self.audit.iter_events(actor_role="admin"))
+        self.assertTrue(all(submission_id not in event.page_path for event in exported))
+        self.assertTrue(all(submission_id not in event.correlation_id for event in exported))
+
     def test_log_storage_survives_repository_recreation(self):
         self.audit.record(AuditEvent(event_type="page_view", page_path="/"))
         reopened = SQLiteAuditLogRepository(self.database_path)
@@ -385,7 +413,8 @@ class AuditLogTests(unittest.TestCase):
         serialized = json.dumps(page.to_plotly_json(), default=str)
         self.assertIn("Activity logs", serialized)
         self.assertIn("SHA-256", serialized)
-        self.assertIn("ordinary text entered", serialized)
+        self.assertIn("Email addresses entered in fields", serialized)
+        self.assertIn("User column identifies the signed-in account", serialized)
         self.assertIn("Entered: Annual review", serialized)
         self.assertIn("Shown to user: Enter a valid period.", serialized)
         self.assertNotIn("workbook bytes", serialized)
