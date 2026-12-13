@@ -151,18 +151,19 @@ function initialiseGovukFrontend() {
         return `The ${labelText} must be a file of an accepted type.`;
       }
 
-      function refreshFileUploadDescription(wrapper, fileInput) {
+      function refreshFileUploadDescription(wrapper, fileInput, hasError = null) {
         const hintId = wrapper.dataset.hintId;
         const errorId = wrapper.dataset.errorId;
         const errorElement = errorId && document.getElementById(errorId);
-        const describedBy = [hintId, errorElement && !errorElement.hidden ? errorId : null]
+        const errorIsVisible = hasError ?? Boolean(errorElement && !errorElement.hidden);
+        const describedBy = [hintId, errorElement && errorIsVisible ? errorId : null]
           .filter((id) => id && document.getElementById(id));
         if (describedBy.length) {
           fileInput.setAttribute("aria-describedby", describedBy.join(" "));
         } else {
           fileInput.removeAttribute("aria-describedby");
         }
-        if (errorElement && !errorElement.hidden) {
+        if (errorElement && errorIsVisible) {
           fileInput.setAttribute("aria-invalid", "true");
           fileInput.classList.add("govuk-file-upload--error");
           wrapper.closest(".govuk-form-group")?.classList.add("govuk-form-group--error");
@@ -180,18 +181,27 @@ function initialiseGovukFrontend() {
 
         const invalidFile = file && !fileMatchesAcceptedTypes(file, fileInput.accept);
         if (invalidFile) {
-          const prefix = document.createElement("span");
-          prefix.className = "govuk-visually-hidden";
-          prefix.textContent = "Error: ";
-          errorElement.replaceChildren(prefix, document.createTextNode(fileTypeErrorMessage(wrapper, fileInput)));
-          errorElement.hidden = false;
           errorElement.dataset.uploadErrorSource = "extension";
         } else if (!file || fileMatchesAcceptedTypes(file, fileInput.accept)) {
-          errorElement.replaceChildren();
-          errorElement.hidden = true;
           delete errorElement.dataset.uploadErrorSource;
         }
-        refreshFileUploadDescription(wrapper, fileInput);
+        const errorMessage = invalidFile ? fileTypeErrorMessage(wrapper, fileInput) : null;
+        if (window.dash_clientside?.set_props) {
+          window.dash_clientside.set_props(errorId, {
+            children: errorMessage
+              ? [
+                {
+                  namespace: "dash_html_components",
+                  type: "Span",
+                  props: { children: "Error: ", className: "govuk-visually-hidden" },
+                },
+                errorMessage,
+              ]
+              : [],
+            hidden: !errorMessage,
+          });
+        }
+        refreshFileUploadDescription(wrapper, fileInput, Boolean(errorMessage));
 
         const storeId = wrapper.dataset.uploadErrorStoreId;
         if (storeId && window.dash_clientside?.set_props) {

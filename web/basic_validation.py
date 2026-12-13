@@ -438,7 +438,7 @@ def register_basic_validation_callbacks(
             new_job, False, None, _progress_children(CHECKING_WORKBOOKS, new_job), False,
             build_progress_cancel_action("basic-validation-cancel"),
             None, True, None, None, None, None, None,
-            no_update,
+            _form_with_errors({}, selected_checks=selected_checks),
             _next_reset_count(final_reset_count),
             _next_reset_count(template_reset_count),
             None,

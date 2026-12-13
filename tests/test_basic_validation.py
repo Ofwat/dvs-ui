@@ -16,7 +16,9 @@ from pages.basic_validation import (
     build_basic_validation_detail,
     build_basic_validation_summary,
 )
+from components.validation_result_tables import build_not_run_section
 from web.basic_validation import (
+    _form_with_errors,
     _form_field_errors,
     _input_error_field_id,
     _result_view_for_fragment,
@@ -283,16 +285,60 @@ class BasicValidationTests(unittest.TestCase):
             "events": [{
                 "type": "not_run", "rule_code": "formula_difference",
                 "sheet_name": "Quarterly_Data",
-                "description": "Formula comparison skipped because the sheet structure differs from the reference.",
+                "description": (
+                    "We couldn't compare formulas because the workbook and template have different sheet names. "
+                    "Match the sheet names, then run the check again."
+                ),
             }],
         }
 
         detail = build_basic_validation_detail("formula_difference", result)
 
         self.assertIn(
-            "Sheet Quarterly_Data: Formula comparison skipped because the sheet structure differs from the reference.",
+            "Sheet Quarterly_Data: We couldn't compare formulas because the workbook and template have different "
+            "sheet names. Match the sheet names, then run the check again.",
             str(detail),
         )
+        self.assertIn("Why we could not compare formulas", str(detail))
+
+    def test_partial_check_labels_skipped_comparisons_without_hiding_findings(self):
+        result = {
+            "candidate_filename": "final.xlsx",
+            "outcomes": [{
+                "rule_code": "formula_difference", "label": "Formula difference",
+                "status": "issues", "issue_count": 1, "processed_count": 1,
+            }],
+            "events": [
+                {
+                    "type": "error", "rule_code": "formula_difference",
+                    "sheet_name": "Data", "cell_reference": "A1",
+                    "description": "Formula changed", "actual_value": "=A1", "expected_value": "=B1",
+                },
+                {
+                    "type": "not_run", "rule_code": "formula_difference",
+                    "sheet_name": "Other",
+                    "description": (
+                        "We couldn't compare formulas because the workbook and template have different sheet names. "
+                        "Match the sheet names, then run the check again."
+                    ),
+                },
+            ],
+        }
+
+        detail = build_basic_validation_detail("formula_difference", result)
+
+        self.assertIn("Why some comparisons were skipped", str(detail))
+        self.assertIn("Formula changed", str(detail))
+
+    def test_shared_not_run_section_explains_skipped_checks_in_plain_language(self):
+        section = build_not_run_section(
+            "unexpected_formula",
+            [{"description": "We couldn't check for unexpected formulas because the workbook and template have different sheet names."}],
+            has_findings=False,
+        )
+
+        self.assertIn("Why we could not check for unexpected formulas", str(section))
+        self.assertIn("different sheet names", str(section))
 
     def test_reentering_page_restores_running_validation_from_job_api(self):
         class PendingApi:
@@ -705,6 +751,13 @@ class BasicValidationTests(unittest.TestCase):
         self.assertIsNone(find_by_id(content, "basic-validation-final-status"))
         self.assertIsNone(find_by_id(content, "basic-validation-template-status"))
 
+    def test_validation_start_form_can_clear_stale_errors_and_keep_selected_checks(self):
+        form = _form_with_errors({}, selected_checks=["formula_difference"])
+        markup = str(form)
+
+        self.assertIn("formula_difference", markup)
+        self.assertNotIn("Select at least one validation check", markup)
+
     def test_error_summary_is_before_the_heading_and_targets_visible_input(self):
         from pages.basic_validation import build_basic_validation_form
         from components.validation_service import build_error_summary
@@ -849,7 +902,8 @@ class BasicValidationTests(unittest.TestCase):
         self.assertTrue(any(
             event.rule_code == "formula_difference"
             and event.type == "not_run"
-            and "worksheet names do not match" in event.description
+            and "different sheet names" in event.description
+            and "run the check again" in event.description
             for event in result.events
         ))
 

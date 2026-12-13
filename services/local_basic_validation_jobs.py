@@ -28,6 +28,7 @@ from application.basic_validation_models import (
     CHECKING_WORKBOOKS,
 )
 from services.basic_validation import validate_basic_request, validate_basic_workbooks
+from services.validation_tempdirs import OWNER_PID_FILENAME
 
 
 _RESULT_TTL_SECONDS = 600
@@ -43,7 +44,7 @@ _TIMEOUT_ERROR = BasicValidationJobError(
     "The validation took too long and was stopped. Your uploaded workbooks were removed. Try again.",
 )
 _LOGGER = logging.getLogger(__name__)
-_OWNER_PID_FILENAME = ".dvs-owner-pid"
+_OWNER_PID_FILENAME = OWNER_PID_FILENAME
 _UNOWNED_WORKDIR_GRACE_SECONDS = 300
 _PROCESS_STARTED_AT = time()
 _ORPHAN_CLEANUP_FAILURES: set[Path] = set()
@@ -155,7 +156,11 @@ def _cleanup_orphaned_workdirs(root: str | Path | None = None) -> None:
     """Remove job folders left by a stopped local app, without touching live instances."""
     work_root = Path(root or tempfile.gettempdir())
     try:
-        candidates = work_root.glob("dvs-validation-*")
+        candidates = (
+            path
+            for pattern in ("dvs-validation-*", "dvs-basic-validation-*")
+            for path in work_root.glob(pattern)
+        )
         for path in candidates:
             if path.is_symlink() or not path.is_dir():
                 continue

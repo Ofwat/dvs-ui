@@ -6,6 +6,7 @@ import base64
 import binascii
 from dataclasses import dataclass
 from io import BytesIO
+import os
 import posixpath
 import tempfile
 from contextlib import nullcontext
@@ -26,6 +27,7 @@ from application.basic_validation_models import (
     BasicValidationResult,
     RUNNING_CHECKS,
 )
+from services.validation_tempdirs import OWNER_PID_FILENAME
 
 
 MAX_WORKBOOK_BYTES = 100 * 1024 * 1024
@@ -522,8 +524,14 @@ def _serialise_result(
 
     if unmatched_sheets:
         unavailable_checks = {
-            "formula_difference": "The worksheet names do not match the template, so formula comparison is incomplete.",
-            "unexpected_formula": "The worksheet names do not match the template, so expected input cells could not be compared across the workbook.",
+            "formula_difference": (
+                "We couldn't compare formulas because the workbook and template have different sheet names. "
+                "Match the sheet names, then run the check again."
+            ),
+            "unexpected_formula": (
+                "We couldn't check for unexpected formulas because the workbook and template have different "
+                "sheet names. Match the sheet names, then run the check again."
+            ),
         }
         reported_not_run = {event.rule_code for event in events if event.type == "not_run"}
         for rule_code, description in unavailable_checks.items():
@@ -652,6 +660,8 @@ def validate_basic_workbooks(
 
     with temporary_context as temporary_directory:
         temp_path = Path(temporary_directory)
+        if working_directory is None:
+            (temp_path / OWNER_PID_FILENAME).write_text(str(os.getpid()), encoding="ascii")
         candidate_path = temp_path / "candidate.xlsx"
         template_path = temp_path / "template.xlsx"
         candidate_path.write_bytes(candidate_bytes)

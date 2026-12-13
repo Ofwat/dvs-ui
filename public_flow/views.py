@@ -7,7 +7,7 @@ from urllib.parse import quote
 from dash import dcc, html
 
 from components.summary_list import build_summary_list
-from components.validation_result_tables import format_not_run_reason, format_rule_findings
+from components.validation_result_tables import build_not_run_section, format_rule_findings
 from components.validation_service import (
     build_action_group,
     build_back_link,
@@ -218,12 +218,7 @@ def _result_detail_page(
             ]
         )
     if not_run:
-        children.extend(
-            [
-                html.H2("Why this check was not run", className="govuk-heading-m"),
-                html.Ul([html.Li(format_not_run_reason(event)) for event in not_run], className="govuk-list"),
-            ]
-        )
+        children.extend(build_not_run_section(rule_code, not_run, has_findings=bool(findings)))
     return html.Div(children)
 
 

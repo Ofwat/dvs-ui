@@ -19,7 +19,12 @@ from application.basic_validation_models import (
     RUNNING_CHECKS,
 )
 from services import local_basic_validation_jobs as local_jobs_module
-from services.local_basic_validation_jobs import LocalBasicValidationJobs, _stop_process
+from services.local_basic_validation_jobs import (
+    LocalBasicValidationJobs,
+    _cleanup_orphaned_workdirs,
+    _stop_process,
+)
+from services.validation_tempdirs import OWNER_PID_FILENAME
 
 
 class FakePipe:
@@ -126,6 +131,22 @@ class LocalBasicValidationJobTests(unittest.TestCase):
 
     def wait_for_start(self, adapter, job_id):
         self.assertTrue(adapter._jobs[job_id].start_event.wait(timeout=2))
+
+    def test_startup_cleanup_removes_abandoned_standalone_workbooks_and_keeps_live_work(self):
+        with tempfile.TemporaryDirectory() as root:
+            abandoned = Path(root) / "dvs-basic-validation-abandoned"
+            abandoned.mkdir()
+            (abandoned / "candidate.xlsx").write_bytes(b"stale")
+            os.utime(abandoned, (1, 1))
+
+            active = Path(root) / "dvs-validation-active"
+            active.mkdir()
+            (active / OWNER_PID_FILENAME).write_text(str(os.getpid()), encoding="ascii")
+
+            _cleanup_orphaned_workdirs(root)
+
+            self.assertFalse(abandoned.exists())
+            self.assertTrue(active.exists())
 
     def test_worker_shutdown_falls_back_to_kill_when_terminate_races(self):
         class TerminateRaceProcess:

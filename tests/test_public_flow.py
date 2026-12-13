@@ -125,6 +125,35 @@ class PublicFlowTests(unittest.TestCase):
         self.assertIn("shared-paginated-table-navigation", markup)
         self.assertIn("Page 2", markup)
 
+    def test_managed_partial_check_labels_skipped_comparisons(self):
+        page = _result_detail_page(
+            "formula_difference",
+            FlowContext(state=FlowState.NEEDS_CHANGES, workbook_filename="final.xlsx"),
+            {
+                "outcomes": [{
+                    "rule_code": "formula_difference", "label": "Formula difference", "status": "issues",
+                    "issue_count": 1, "processed_count": 1,
+                }],
+                "events": [
+                    {
+                        "type": "error", "rule_code": "formula_difference", "sheet_name": "Data",
+                        "cell_reference": "A1", "description": "Formula changed",
+                        "actual_value": "=A1", "expected_value": "=B1",
+                    },
+                    {
+                        "type": "not_run", "rule_code": "formula_difference", "sheet_name": "Other",
+                        "description": (
+                            "We couldn't compare formulas because the workbook and template have different sheet names. "
+                            "Match the sheet names, then run the check again."
+                        ),
+                    },
+                ],
+            },
+        )
+
+        self.assertIn("Why some comparisons were skipped", str(page))
+        self.assertIn("Formula changed", str(page))
+
     def _to_upload(self):
         context = self.flow.find_submission(self.context, self.owner_id, " aaaa-bbbb-cccc-1234 ")
         self.assertEqual(context.state, FlowState.SUBMISSION_FOUND)
