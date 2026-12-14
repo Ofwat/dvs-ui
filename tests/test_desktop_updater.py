@@ -7,12 +7,39 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
-from desktop_updater import install_update
+from desktop_updater import install_update, _set_console_icon
 
 
 class DesktopUpdaterTests(unittest.TestCase):
+    def test_updater_console_uses_its_embedded_application_icon(self):
+        kernel = SimpleNamespace(
+            GetModuleHandleW=Mock(return_value=10),
+            GetConsoleWindow=Mock(return_value=11),
+            LoadImageW=Mock(return_value=12),
+        )
+        user32 = SimpleNamespace(SendMessageW=Mock())
+        with (
+            patch("desktop_updater.os.name", "nt"),
+            patch.object(ctypes, "WinDLL", side_effect=[kernel, user32]),
+            patch("desktop_updater._record_update_issue") as record_issue,
+        ):
+            _set_console_icon()
+
+        self.assertEqual(kernel.GetModuleHandleW.call_args.args, (None,))
+        self.assertEqual(kernel.LoadImageW.call_args.args[0], 10)
+        self.assertEqual(kernel.LoadImageW.call_args.args[2:], (1, 0, 0, 0x0040))
+        self.assertEqual(
+            user32.SendMessageW.call_args_list,
+            [call(11, 0x0080, 0, 12), call(11, 0x0080, 1, 12)],
+        )
+        self.assertEqual(record_issue.call_count, 0)
+
+    def test_console_icon_failure_does_not_raise(self):
+        with patch("desktop_updater.os.name", "posix"):
+            _set_console_icon()
+
     def test_process_wait_api_uses_pointer_sized_handle_signatures(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -24,6 +51,7 @@ class DesktopUpdaterTests(unittest.TestCase):
                 OpenProcess=lambda *_args: 1,
                 WaitForSingleObject=lambda *_args: 0,
                 CloseHandle=lambda *_args: None,
+                SHChangeNotify=Mock(),
             )
             with (
                 patch.object(ctypes, "WinDLL", return_value=kernel),
@@ -34,6 +62,19 @@ class DesktopUpdaterTests(unittest.TestCase):
                 result = install_update(42, downloaded, target, port=48231)
 
             self.assertEqual(result, 0)
+            shell_calls = kernel.SHChangeNotify.call_args_list
+            self.assertEqual(len(shell_calls), 2)
+            self.assertEqual(
+                shell_calls[0],
+                call(0x00000001, 0x1005, str(target), shell_calls[0].args[3]),
+            )
+            self.assertTrue(
+                Path(shell_calls[0].args[3]).name.startswith(".ValidationService.previous-")
+            )
+            self.assertEqual(
+                shell_calls[1],
+                call(0x00000001, 0x1005, str(downloaded), str(target)),
+            )
             status_messages = [call.args[0] for call in write_status.call_args_list]
             self.assertIn("Waiting for the current dashboard to close...", status_messages)
             self.assertIn("Applying the update...", status_messages)
@@ -67,6 +108,7 @@ class DesktopUpdaterTests(unittest.TestCase):
                 OpenProcess=lambda *_args: 1,
                 WaitForSingleObject=lambda *_args: 0,
                 CloseHandle=lambda *_args: None,
+                SHChangeNotify=Mock(),
             )
             with (
                 patch.object(ctypes, "WinDLL", return_value=kernel),
@@ -95,6 +137,7 @@ class DesktopUpdaterTests(unittest.TestCase):
                 SetEvent=Mock(return_value=True),
                 WaitForSingleObject=Mock(return_value=0),
                 CloseHandle=Mock(),
+                SHChangeNotify=Mock(),
             )
             with (
                 patch.object(ctypes, "WinDLL", return_value=kernel),
@@ -133,6 +176,7 @@ class DesktopUpdaterTests(unittest.TestCase):
                 OpenProcess=lambda *_args: 1,
                 WaitForSingleObject=lambda *_args: 0,
                 CloseHandle=lambda *_args: None,
+                SHChangeNotify=Mock(),
             )
             real_replace = os.replace
             calls = 0
@@ -170,6 +214,7 @@ class DesktopUpdaterTests(unittest.TestCase):
                 OpenProcess=lambda *_args: 1,
                 WaitForSingleObject=lambda *_args: 0,
                 CloseHandle=lambda *_args: None,
+                SHChangeNotify=Mock(),
             )
             with (
                 patch.object(ctypes, "WinDLL", return_value=kernel),
@@ -193,6 +238,7 @@ class DesktopUpdaterTests(unittest.TestCase):
                 OpenProcess=lambda *_args: 1,
                 WaitForSingleObject=lambda *_args: 0,
                 CloseHandle=lambda *_args: None,
+                SHChangeNotify=Mock(),
             )
             with (
                 patch.object(ctypes, "WinDLL", return_value=kernel),

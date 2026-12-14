@@ -16,6 +16,55 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 
+_SHCNE_RENAMEITEM = 0x00000001
+_SHCNF_PATHW = 0x0005
+_SHCNF_FLUSH = 0x1000
+_CONSOLE_ICON_HANDLE = None
+
+
+def _set_console_icon() -> None:
+    """Set the updater console window icon from this executable's icon resource."""
+    global _CONSOLE_ICON_HANDLE
+    if os.name != "nt":
+        return
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+        kernel32.GetConsoleWindow.argtypes = []
+        kernel32.GetConsoleWindow.restype = wintypes.HWND
+        kernel32.LoadImageW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPCWSTR,
+            wintypes.UINT,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        kernel32.LoadImageW.restype = wintypes.HANDLE
+
+        module = kernel32.GetModuleHandleW(None)
+        icon_resource_id = ctypes.cast(ctypes.c_void_p(1), wintypes.LPCWSTR)
+        icon = kernel32.LoadImageW(module, icon_resource_id, 1, 0, 0, 0x0040)
+        window = kernel32.GetConsoleWindow()
+        if icon and window:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.SendMessageW.argtypes = [
+                wintypes.HWND,
+                wintypes.UINT,
+                ctypes.c_size_t,
+                ctypes.c_ssize_t,
+            ]
+            user32.SendMessageW.restype = ctypes.c_ssize_t
+            user32.SendMessageW(window, 0x0080, 0, icon)  # WM_SETICON, ICON_SMALL
+            user32.SendMessageW(window, 0x0080, 1, icon)  # WM_SETICON, ICON_BIG
+            # Keep the loaded icon handle alive for the lifetime of the console.
+            _CONSOLE_ICON_HANDLE = icon
+    except Exception as exc:
+        # A console icon is cosmetic; it must not prevent the update from running.
+        _record_update_issue("Could not set the updater console window icon", exc)
+
+
 def _record_update_issue(message: str, error: Exception | None = None) -> None:
     """Write updater diagnostics without showing a traceback dialog."""
     try:
@@ -36,6 +85,28 @@ def _record_update_issue(message: str, error: Exception | None = None) -> None:
 
 def _write_status(message: str) -> None:
     print(message, flush=True)
+
+
+def _notify_shell_item_renamed(old_path: Path, new_path: Path) -> None:
+    """Synchronously notify Windows Explorer about an executable move."""
+    try:
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        shell32.SHChangeNotify.argtypes = [
+            wintypes.LONG,
+            wintypes.UINT,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+        ]
+        shell32.SHChangeNotify.restype = None
+        shell32.SHChangeNotify(
+            _SHCNE_RENAMEITEM,
+            _SHCNF_PATHW | _SHCNF_FLUSH,
+            str(old_path),
+            str(new_path),
+        )
+    except Exception as exc:
+        # Updating the Shell's view must never block a successful application update.
+        _record_update_issue("Could not notify Windows Explorer about the executable move", exc)
 
 
 def _wait_for_dashboard(port: int | None, timeout_seconds: float = 45) -> bool:
@@ -157,12 +228,15 @@ def install_update(
     backup = target.with_name(f".{target.stem}.previous-{uuid4().hex}{target.suffix}")
     try:
         os.replace(target, backup)
+        _notify_shell_item_renamed(target, backup)
         os.replace(downloaded, target)
+        _notify_shell_item_renamed(downloaded, target)
     except OSError as exc:
         restored = target
         if backup.exists():
             try:
                 os.replace(backup, target)
+                _notify_shell_item_renamed(backup, target)
             except OSError as restore_error:
                 _record_update_issue("Update replacement failed and the previous executable could not be restored", restore_error)
                 if backup.is_file():
@@ -182,7 +256,9 @@ def install_update(
         restored = target
         try:
             os.replace(target, downloaded)
+            _notify_shell_item_renamed(target, downloaded)
             os.replace(backup, target)
+            _notify_shell_item_renamed(backup, target)
         except OSError as restore_error:
             _record_update_issue("Could not start the updated dashboard or restore the previous executable", restore_error)
             if backup.is_file():
@@ -235,6 +311,7 @@ def _show_result(exit_code: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _set_console_icon()
     parser = argparse.ArgumentParser()
     parser.add_argument("--install", action="store_true")
     parser.add_argument("--parent-pid", type=int, required=True)
