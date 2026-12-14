@@ -2,7 +2,6 @@
   const reconnectTimeoutMs = 120_000;
   const retryIntervalMs = 1_000;
   let active = false;
-  let observedRestartInterruption = false;
 
   function showReconnectTimeout(banner) {
     const title = banner.querySelector(".govuk-notification-banner__title");
@@ -26,25 +25,20 @@
     }
 
     try {
-      const probe = new URL("/_dash-layout", window.location.origin);
+      const probe = new URL("/_desktop-update/status", window.location.origin);
       probe.searchParams.set("update_probe", String(Date.now()));
       const response = await fetch(probe, { cache: "no-store", credentials: "same-origin" });
       if (!response.ok) throw new Error("Dashboard is restarting");
-      const layout = await response.text();
-      // Reload when either the requested version or the restored previous
-      // version is serving the dashboard. A failed update must not leave the
-      // user's tab polling forever while the old application is available.
-      const dashboardIsRunning = /Version: [^"<]+/.test(layout);
-      if (
-        layout.includes(`Version: ${version}`)
-        || (observedRestartInterruption && dashboardIsRunning)
-      ) {
-        window.location.reload();
+      const dashboard = await response.json();
+      // The old process reports restarted=false. The replacement (including a
+      // restored previous build) reports restarted=true, so the tab reloads
+      // only after the update handoff has completed.
+      if (dashboard.restarted === true) {
+        window.location.replace(window.location.href);
         return;
       }
     } catch (_) {
       // The old server is expected to be unavailable briefly during replacement.
-      observedRestartInterruption = true;
     }
 
     window.setTimeout(() => waitForUpdatedDashboard(banner, version, startedAt), retryIntervalMs);

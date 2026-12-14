@@ -80,6 +80,7 @@ class DesktopUpdaterTests(unittest.TestCase):
             self.assertEqual(stale_backup.read_bytes(), b"older backup that may be locked")
             command = start_application.call_args.args[0]
             self.assertEqual(command, [str(target), "--port", "48231", "--restarted"])
+            self.assertNotIn("creationflags", start_application.call_args.kwargs)
 
     def test_helper_signals_readiness_before_waiting_for_dashboard_exit(self):
         with tempfile.TemporaryDirectory() as directory:

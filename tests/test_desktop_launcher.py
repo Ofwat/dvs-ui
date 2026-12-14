@@ -15,17 +15,33 @@ from services.identity.settings import IdentitySettings
 
 class DesktopLauncherTests(unittest.TestCase):
     def test_packaged_dashboard_uses_the_rebranded_ico(self):
-        spec = Path(__file__).resolve().parents[1] / "desktop_launcher.spec"
+        root = Path(__file__).resolve().parents[1]
+        spec = root / "desktop_launcher.spec"
+        workflow = root / ".github" / "workflows" / "windows-desktop-release.yml"
         self.assertIn(
             'icon=str(root / "assets" / "rebrand" / "images" / "favicon.ico")',
             spec.read_text(encoding="utf-8"),
         )
+        self.assertIn("--icon assets/rebrand/images/favicon.ico", workflow.read_text(encoding="utf-8"))
+        self.assertIn("console=True", spec.read_text(encoding="utf-8"))
 
     def test_restart_opens_a_browser_only_when_no_existing_tab_reconnects(self):
         probe_seen = Event()
         self.assertFalse(desktop_launcher._wait_for_browser_probe(probe_seen, 0.01))
         probe_seen.set()
         self.assertTrue(desktop_launcher._wait_for_browser_probe(probe_seen, 0.01))
+
+    def test_desktop_update_status_route_reports_restarted_process_without_caching(self):
+        from flask import Flask
+
+        server = Flask(__name__)
+        desktop_launcher._register_update_status_route(server, "v0.4.4", restarted=True)
+
+        response = server.test_client().get("/_desktop-update/status?update_probe=123")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"version": "v0.4.4", "restarted": True})
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
 
     def test_launcher_can_reserve_the_requested_restart_port(self):
         with desktop_launcher._create_loopback_listener() as initial_listener:

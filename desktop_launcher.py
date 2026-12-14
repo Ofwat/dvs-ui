@@ -44,8 +44,9 @@ def _configure_logging(*, smoke_test: bool = False) -> None:
         rotated_path.unlink(missing_ok=True)
         log_path.replace(rotated_path)
     log_stream = log_path.open("a", encoding="utf-8", buffering=1)
-    sys.stdout = log_stream
-    sys.stderr = log_stream
+    if smoke_test:
+        sys.stdout = log_stream
+        sys.stderr = log_stream
     logging.basicConfig(
         stream=log_stream,
         level=logging.INFO,
@@ -111,6 +112,16 @@ def _wait_for_browser_probe(probe_seen: Event, timeout_seconds: float = 3.0) -> 
     return probe_seen.wait(timeout_seconds)
 
 
+def _register_update_status_route(server, version: str, restarted: bool) -> None:
+    from flask import jsonify
+
+    @server.get("/_desktop-update/status")
+    def desktop_update_status():
+        response = jsonify(version=version, restarted=restarted)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+
 def _shutdown_validation_executor(application_module) -> None:
     validation = getattr(application_module, "basic_validation_api", None)
     shutdown = getattr(validation, "shutdown", None)
@@ -151,12 +162,17 @@ def main(argv: list[str] | None = None) -> int:
         from flask import request
 
         if not arguments.smoke_test:
+            _register_update_status_route(
+                application_module.app.server,
+                application_module.APP_VERSION,
+                arguments.restarted,
+            )
             if arguments.restarted:
                 browser_probe_seen = Event()
 
             @application_module.app.server.before_request
             def record_reconnecting_browser():
-                if request.path == "/_dash-layout" and "update_probe" in request.args:
+                if request.path in {"/_dash-layout", "/_desktop-update/status"} and "update_probe" in request.args:
                     if browser_probe_seen is not None:
                         browser_probe_seen.set()
                     application_module._desktop_updates.confirm_restart_client_ready()
@@ -179,6 +195,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         LOGGER.info("Validation Service dashboard is ready on port %s", server.effective_port)
+        print(f"Validation Service is running at {url}", flush=True)
+        print("Press Ctrl+C in this window to stop the dashboard.", flush=True)
         if arguments.restarted:
             if browser_probe_seen is None or not _wait_for_browser_probe(browser_probe_seen):
                 if not webbrowser.open_new_tab(url):

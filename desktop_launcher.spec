@@ -47,7 +47,7 @@ executable = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=False,
+    console=True,
     disable_windowed_traceback=False,
     icon=str(root / "assets" / "rebrand" / "images" / "favicon.ico"),
 )

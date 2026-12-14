@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -312,6 +313,17 @@ class DesktopUpdateComponentTests(unittest.TestCase):
         self.assertIn("updater window", dashboard_app.DESKTOP_RESTART_MESSAGE)
         self.assertIn("browser tab will refresh", dashboard_app.DESKTOP_RESTART_MESSAGE)
         self.assertIn("a new one will open", dashboard_app.DESKTOP_RESTART_MESSAGE)
+
+    def test_reconnect_script_waits_for_restarted_dashboard_status(self):
+        script = (
+            Path(__file__).resolve().parents[1]
+            / "assets"
+            / "javascripts"
+            / "desktop-update-reconnect.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"/_desktop-update/status"', script)
+        self.assertIn("dashboard.restarted === true", script)
+        self.assertIn("window.location.replace(window.location.href)", script)
 
     def test_update_check_callback_has_only_always_present_inputs(self):
         callback = dashboard_app.app.callback_map[
