@@ -1,6 +1,6 @@
 # Windows desktop package
 
-The Windows release contains `ValidationService.exe` and a small `ValidationServiceUpdater.exe` helper; there is no installer. Users download and run the dashboard executable once. On startup it checks the latest stable GitHub release in the background. If a newer release is available, a GOV.UK notification banner offers an optional download. During download it shows byte and percentage progress, then reports that the files are being verified. Restart is offered only after both release assets pass the SHA-256 checks. The user chooses when to restart. The helper waits for the dashboard to close, checks the dashboard digest again, replaces the executable and starts the updated version on the same loopback port. The open page detects the new version and reloads itself. The banner warns that an update restart stops any validation in progress. Network or update errors do not block the current version.
+The Windows release contains `ValidationService.exe` and a small `ValidationServiceUpdater.exe` helper; there is no installer. Users download and run the dashboard executable once. On startup it checks the latest stable GitHub release in the background. If a newer release is available, a GOV.UK notification banner offers an optional download. During download it shows byte and percentage progress, then reports that the files are being verified and smoke-tested. Restart is offered only after both release assets pass the SHA-256 checks and the new dashboard passes its start-up check. The user chooses when to restart. A short-lived updater command window then shows progress while the helper waits for the dashboard to close, replaces the executable and starts the updated version on the same loopback port. The window confirms when the dashboard responds and explains that the open page will refresh, or a new browser tab will open if needed. The banner warns that an update restart stops any validation in progress. Network or update errors do not block the current version.
 
 Both executables use the GOV.UK rebranded crown icon. The browser tab uses the same ICO from the shared GOV.UK document template.
 
@@ -20,7 +20,7 @@ python -m pip install -r requirements.txt -r requirements-desktop.txt
 The script builds the single-file PyInstaller dashboard executable, starts it in smoke-test mode, and checks the home page and Dash layout. Build the standard-library updater helper with:
 
 ```powershell
-python -m PyInstaller --noconfirm --clean --onefile --noconsole --icon assets/rebrand/images/favicon.ico --name ValidationServiceUpdater --distpath dist --workpath build/updater desktop_updater.py
+python -m PyInstaller --noconfirm --clean --onefile --console --icon assets/rebrand/images/favicon.ico --name ValidationServiceUpdater --distpath dist --workpath build/updater desktop_updater.py
 ```
 
 The resulting `dist` directory contains both release files. A release must publish both assets for the in-app update check to offer it.

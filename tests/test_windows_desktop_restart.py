@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 from pathlib import Path
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -42,6 +43,11 @@ class WindowsDesktopRestartTests(unittest.TestCase):
             self.assertEqual(command[port_position + 1], "48231")
             self.assertIn("--ready-event", command)
             self.assertNotIn("--sha256", command)
+            self.assertEqual(
+                start_helper.call_args.kwargs["creationflags"],
+                getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200),
+            )
             self.assertFalse(restart.shutdown_requested.is_set())
             restart.confirm_client_ready()
             self.assertTrue(restart.shutdown_requested.is_set())

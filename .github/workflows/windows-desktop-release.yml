@@ -51,7 +51,7 @@ jobs:
       - name: Build standard-library update helper
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --icon assets/rebrand/images/favicon.ico --name ValidationServiceUpdater --distpath dist --workpath build/updater desktop_updater.py
+          python -m PyInstaller --noconfirm --clean --onefile --console --icon assets/rebrand/images/favicon.ico --name ValidationServiceUpdater --distpath dist --workpath build/updater desktop_updater.py
 
       - name: Upload Windows executable
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

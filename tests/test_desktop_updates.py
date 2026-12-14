@@ -308,6 +308,11 @@ class DesktopUpdateComponentTests(unittest.TestCase):
         self.assertEqual(banner.to_plotly_json()["props"]["data-update-status"], "restarting")
         self.assertEqual(banner.to_plotly_json()["props"]["data-update-version"], "v2.0.0")
 
+    def test_restart_message_explains_wait_and_browser_reconnect(self):
+        self.assertIn("updater window", dashboard_app.DESKTOP_RESTART_MESSAGE)
+        self.assertIn("browser tab will refresh", dashboard_app.DESKTOP_RESTART_MESSAGE)
+        self.assertIn("a new one will open", dashboard_app.DESKTOP_RESTART_MESSAGE)
+
     def test_update_check_callback_has_only_always_present_inputs(self):
         callback = dashboard_app.app.callback_map[
             "..desktop-update-slot.children...desktop-update-state.data.."

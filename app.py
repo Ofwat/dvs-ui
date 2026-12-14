@@ -214,6 +214,10 @@ register_component_preview_callbacks(app)
 register_pagination_callbacks(app)
 
 _desktop_port_value = os.getenv("DVS_DESKTOP_PORT", "").strip()
+DESKTOP_RESTART_MESSAGE = (
+    "Keep the updater window open while the dashboard restarts. "
+    "Your current browser tab will refresh when it is ready; if no tab is open, a new one will open."
+)
 _desktop_restart = WindowsDesktopRestart(
     port=int(_desktop_port_value) if _desktop_port_value.isdecimal() else None,
 )
@@ -350,7 +354,7 @@ def render_desktop_update(_ticks, action_state, state):
             _desktop_updates.install(state["job_id"])
             return build_update_banner(
                 "Restarting the dashboard",
-                "The page will reload automatically when the updated dashboard is ready.",
+                DESKTOP_RESTART_MESSAGE,
                 [], status="restarting", version=state.get("version"),
             ), {"status": "restarting", "version": state.get("version")}
         except Exception:
@@ -439,7 +443,7 @@ def render_desktop_update(_ticks, action_state, state):
     elif status == "restarting":
         banner = build_update_banner(
             "Restarting the dashboard",
-            "The page will reload automatically when the updated dashboard is ready.",
+            DESKTOP_RESTART_MESSAGE,
             [], status="restarting", version=state.get("version"),
         )
     else:

@@ -28,10 +28,20 @@ class DesktopUpdaterTests(unittest.TestCase):
             with (
                 patch.object(ctypes, "WinDLL", return_value=kernel),
                 patch("desktop_updater.subprocess.Popen"),
+                patch("desktop_updater._wait_for_dashboard", return_value=True),
+                patch("desktop_updater._write_status") as write_status,
             ):
                 result = install_update(42, downloaded, target, port=48231)
 
             self.assertEqual(result, 0)
+            status_messages = [call.args[0] for call in write_status.call_args_list]
+            self.assertIn("Waiting for the current dashboard to close...", status_messages)
+            self.assertIn("Applying the update...", status_messages)
+            self.assertIn("The dashboard is ready.", status_messages)
+            self.assertIn(
+                "Your open browser tab will refresh. If none is open, a new tab will open.",
+                status_messages,
+            )
             self.assertEqual(kernel.OpenProcess.restype, wintypes.HANDLE)
             self.assertEqual(
                 kernel.OpenProcess.argtypes,
@@ -61,6 +71,7 @@ class DesktopUpdaterTests(unittest.TestCase):
             with (
                 patch.object(ctypes, "WinDLL", return_value=kernel),
                 patch("desktop_updater.subprocess.Popen") as start_application,
+                patch("desktop_updater._wait_for_dashboard", return_value=True),
             ):
                 result = install_update(42, downloaded, target, port=48231)
 
@@ -87,6 +98,7 @@ class DesktopUpdaterTests(unittest.TestCase):
             with (
                 patch.object(ctypes, "WinDLL", return_value=kernel),
                 patch("desktop_updater.subprocess.Popen"),
+                patch("desktop_updater._wait_for_dashboard", return_value=True),
             ):
                 result = install_update(42, downloaded, target, port=48231, ready_event_name="Local\\ready")
 
@@ -94,6 +106,20 @@ class DesktopUpdaterTests(unittest.TestCase):
             kernel.OpenEventW.assert_called_once_with(0x0002, False, "Local\\ready")
             kernel.SetEvent.assert_called_once_with(2)
             self.assertEqual(kernel.WaitForSingleObject.call_args.args[0], 1)
+
+    def test_wait_for_dashboard_exit_reports_periodic_progress(self):
+        from desktop_updater import _wait_for_process_exit
+
+        kernel = SimpleNamespace(WaitForSingleObject=Mock(side_effect=[0x00000102, 0x00000102, 0]))
+        with (
+            patch("desktop_updater.time.monotonic", return_value=0),
+            patch("desktop_updater._write_status") as write_status,
+        ):
+            result = _wait_for_process_exit(kernel, 120_000)
+
+        self.assertEqual(result, 0)
+        self.assertEqual(kernel.WaitForSingleObject.call_args_list[0].args[1], 5_000)
+        self.assertEqual(write_status.call_count, 2)
 
     def test_replace_failure_restores_and_restarts_previous_dashboard(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -121,6 +147,7 @@ class DesktopUpdaterTests(unittest.TestCase):
                 patch.object(ctypes, "WinDLL", return_value=kernel),
                 patch("desktop_updater.os.replace", side_effect=fail_staged_replace),
                 patch("desktop_updater.subprocess.Popen") as start_dashboard,
+                patch("desktop_updater._wait_for_dashboard", return_value=True),
             ):
                 result = install_update(42, downloaded, target, port=48231)
 
@@ -147,6 +174,7 @@ class DesktopUpdaterTests(unittest.TestCase):
                 patch.object(ctypes, "WinDLL", return_value=kernel),
                 patch("desktop_updater.subprocess.Popen"),
                 patch("desktop_updater.Path.unlink", side_effect=PermissionError("locked backup")),
+                patch("desktop_updater._wait_for_dashboard", return_value=True),
             ):
                 result = install_update(42, downloaded, target, port=48231)
 
@@ -168,6 +196,7 @@ class DesktopUpdaterTests(unittest.TestCase):
             with (
                 patch.object(ctypes, "WinDLL", return_value=kernel),
                 patch("desktop_updater.subprocess.Popen", side_effect=[PermissionError("blocked launch"), None]) as start_dashboard,
+                patch("desktop_updater._wait_for_dashboard", return_value=True),
             ):
                 result = install_update(42, downloaded, target, port=48231)
 

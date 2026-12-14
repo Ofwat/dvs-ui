@@ -63,7 +63,10 @@ class WindowsDesktopRestart:
             helper = subprocess.Popen(
                 command,
                 cwd=str(target.parent),
-                creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+                creationflags=(
+                    getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+                    | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+                ),
                 close_fds=True,
             )
             ready_result = kernel32.WaitForSingleObject(ready_event, self._READY_TIMEOUT_MS)
