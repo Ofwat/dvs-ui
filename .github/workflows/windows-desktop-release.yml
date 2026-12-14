@@ -86,4 +86,5 @@ jobs:
           gh release create "$env:GITHUB_REF_NAME" `
             dist/ValidationService.exe `
             dist/ValidationServiceUpdater.exe `
-            --generate-notes
+            --generate-notes `
+            --repo "$env:GITHUB_REPOSITORY"
