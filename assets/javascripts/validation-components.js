@@ -1,4 +1,6 @@
 (() => {
+  let titleUpdateScheduled = false;
+
   function matchingElements(root, selector) {
     const matches = new Set();
     if (root instanceof Element) {
@@ -42,7 +44,7 @@
 
   function initialise() {
     enhanceFormGroups(document);
-    updatePageTitle();
+    schedulePageTitleUpdate();
     document.addEventListener("change", (event) => {
       const optionInput = event.target;
       if (optionInput instanceof HTMLInputElement) {
@@ -70,10 +72,25 @@
             enhanceFormGroups(node);
           }
         });
-        updatePageTitle();
       });
+      schedulePageTitleUpdate();
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["hidden"],
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+  }
+
+  function schedulePageTitleUpdate() {
+    if (titleUpdateScheduled) return;
+    titleUpdateScheduled = true;
+    window.requestAnimationFrame(() => {
+      titleUpdateScheduled = false;
+      updatePageTitle();
+    });
   }
 
   function updatePageTitle() {
@@ -83,7 +100,8 @@
         "#main-content .govuk-error-summary",
       )].some((summary) => !summary.hidden && summary.getClientRects().length > 0);
       const errorPrefix = hasVisibleErrorSummary ? "Error: " : "";
-      document.title = `${errorPrefix}${heading.textContent.trim()} – Validation Service – GOV.UK`;
+      const nextTitle = `${errorPrefix}${heading.textContent.trim()} – Validation Service – GOV.UK`;
+      if (document.title !== nextTitle) document.title = nextTitle;
     }
   }
 

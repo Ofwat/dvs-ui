@@ -52,6 +52,32 @@ class AppStartupTests(unittest.TestCase):
             sys.path.remove(str(refactor_dir))
             sys.modules.pop("app", None)
 
+    def test_shared_document_uses_the_rebranded_service_favicon(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            self.assertIn(
+                '<link rel="icon" href="/assets/rebrand/images/favicon.ico" type="image/x-icon">',
+                module.app.index_string,
+            )
+            self.assertNotIn("MHCLG_favicon.png", module.app.index_string)
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
+    def test_dash_loading_does_not_replace_the_browser_tab_title(self):
+        refactor_dir = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(refactor_dir))
+        try:
+            sys.modules.pop("app", None)
+            module = importlib.import_module("app")
+            self.assertIsNone(module.app.config.update_title)
+        finally:
+            sys.path.remove(str(refactor_dir))
+            sys.modules.pop("app", None)
+
     def test_shared_main_content_uses_govuk_spacing_before_footer(self):
         refactor_dir = Path(__file__).resolve().parents[1]
         sys.path.insert(0, str(refactor_dir))

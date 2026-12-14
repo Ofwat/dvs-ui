@@ -49,4 +49,5 @@ executable = EXE(
     upx=False,
     console=False,
     disable_windowed_traceback=False,
+    icon=str(root / "assets" / "rebrand" / "images" / "favicon.ico"),
 )

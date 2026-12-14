@@ -14,6 +14,13 @@ from services.identity.settings import IdentitySettings
 
 
 class DesktopLauncherTests(unittest.TestCase):
+    def test_packaged_dashboard_uses_the_rebranded_ico(self):
+        spec = Path(__file__).resolve().parents[1] / "desktop_launcher.spec"
+        self.assertIn(
+            'icon=str(root / "assets" / "rebrand" / "images" / "favicon.ico")',
+            spec.read_text(encoding="utf-8"),
+        )
+
     def test_restart_opens_a_browser_only_when_no_existing_tab_reconnects(self):
         probe_seen = Event()
         self.assertFalse(desktop_launcher._wait_for_browser_probe(probe_seen, 0.01))

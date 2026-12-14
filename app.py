@@ -102,7 +102,7 @@ if APP_ENV != "local" and not configured_secret:
 if APP_ENV != "local" and not identity_settings.entra_web_configured:
     raise RuntimeError("Entra identity settings must be configured outside local development.")
 
-app = dash.Dash(__name__, suppress_callback_exceptions=True)
+app = dash.Dash(__name__, suppress_callback_exceptions=True, update_title=None)
 app.title = "Validation Service – GOV.UK"
 app.server.secret_key = configured_secret or secrets.token_urlsafe(32)
 app.server.config.update(
