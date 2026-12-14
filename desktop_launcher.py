@@ -150,13 +150,16 @@ def main(argv: list[str] | None = None) -> int:
 
         from flask import request
 
-        if arguments.restarted and not arguments.smoke_test:
-            browser_probe_seen = Event()
+        if not arguments.smoke_test:
+            if arguments.restarted:
+                browser_probe_seen = Event()
 
             @application_module.app.server.before_request
             def record_reconnecting_browser():
                 if request.path == "/_dash-layout" and "update_probe" in request.args:
-                    browser_probe_seen.set()
+                    if browser_probe_seen is not None:
+                        browser_probe_seen.set()
+                    application_module._desktop_updates.confirm_restart_client_ready()
 
         server = create_server(application_module.app.server, sockets=[listener], threads=4)
         expected_redirect_uri = f"http://localhost:{server.effective_port}"

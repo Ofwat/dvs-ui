@@ -43,6 +43,8 @@ class DesktopUpdateGateway(Protocol):
 class DesktopRestartPort(Protocol):
     def request_restart(self, update: DownloadedUpdate, target_executable: str) -> None: ...
 
+    def confirm_client_ready(self) -> None: ...
+
     def is_shutdown_requested(self) -> bool: ...
 
 
@@ -126,3 +128,10 @@ class DesktopUpdateApplication:
     def should_shutdown(self) -> bool:
         """Tell the launcher when the web server can close for replacement."""
         return self.restart.is_shutdown_requested()
+
+    def confirm_restart_client_ready(self) -> None:
+        """Allow the prepared helper to proceed after the browser received its restart state."""
+        with self._lock:
+            restart_requested = self._restart_requested
+        if restart_requested:
+            self.restart.confirm_client_ready()

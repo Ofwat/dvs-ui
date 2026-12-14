@@ -2,6 +2,7 @@
   const reconnectTimeoutMs = 120_000;
   const retryIntervalMs = 1_000;
   let active = false;
+  let observedRestartInterruption = false;
 
   function showReconnectTimeout(banner) {
     const title = banner.querySelector(".govuk-notification-banner__title");
@@ -30,12 +31,20 @@
       const response = await fetch(probe, { cache: "no-store", credentials: "same-origin" });
       if (!response.ok) throw new Error("Dashboard is restarting");
       const layout = await response.text();
-      if (layout.includes(`Version: ${version}`)) {
+      // Reload when either the requested version or the restored previous
+      // version is serving the dashboard. A failed update must not leave the
+      // user's tab polling forever while the old application is available.
+      const dashboardIsRunning = /Version: [^"<]+/.test(layout);
+      if (
+        layout.includes(`Version: ${version}`)
+        || (observedRestartInterruption && dashboardIsRunning)
+      ) {
         window.location.reload();
         return;
       }
     } catch (_) {
       // The old server is expected to be unavailable briefly during replacement.
+      observedRestartInterruption = true;
     }
 
     window.setTimeout(() => waitForUpdatedDashboard(banner, version, startedAt), retryIntervalMs);

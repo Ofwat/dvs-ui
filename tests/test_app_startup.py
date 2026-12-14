@@ -107,7 +107,7 @@ class AppStartupTests(unittest.TestCase):
 
             self.assertIn("View activity logs", str(home[4]))
             self.assertIn("Activity logs", str(logs[4]))
-            self.assertNotIn("Sign in", str(logs[4]))
+            self.assertIn("Recent user and service activity", str(logs[4]))
 
             module.APP_ENV = "production"
             with module.app.server.test_request_context("/developer/logs"):

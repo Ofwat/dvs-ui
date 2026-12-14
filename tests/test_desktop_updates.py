@@ -53,12 +53,16 @@ class FakeRestart:
     def __init__(self):
         self.request = None
         self.shutdown = False
+        self.client_ready = False
 
     def request_restart(self, update, target_executable):
         self.request = (update, target_executable)
 
     def is_shutdown_requested(self):
         return self.shutdown
+
+    def confirm_client_ready(self):
+        self.client_ready = True
 
 
 class DesktopUpdateApplicationTests(unittest.TestCase):
@@ -87,6 +91,8 @@ class DesktopUpdateApplicationTests(unittest.TestCase):
         self.jobs.downloaded = downloaded
         self.application.install(job_id)
         self.assertEqual(self.restart.request, (downloaded, "C:/app/ValidationService.exe"))
+        self.application.confirm_restart_client_ready()
+        self.assertTrue(self.restart.client_ready)
         with self.assertRaisesRegex(RuntimeError, "already been requested"):
             self.application.install(job_id)
         self.assertFalse(self.application.should_shutdown())
