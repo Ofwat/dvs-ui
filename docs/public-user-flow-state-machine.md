@@ -23,6 +23,11 @@ stateDiagram-v2
     UploadWorkbook --> SubmissionFound: Back
     UploadWorkbook --> UploadWorkbook: File missing or invalid
     UploadWorkbook --> Validating: Submit valid XLSX
+    Validating --> ValidationBusy: Start is blocked by an existing job or service capacity
+    ValidationBusy --> ValidationBusy: Follow an owner-scoped active job
+    ValidationBusy --> ValidationBusy: Existing job ends; clear its ID and retain this upload for retry
+    ValidationBusy --> Validating: Retry after the slot is released
+    ValidationBusy --> SubmissionFound: Back when no active job is attached
     Validating --> ValidationError: Service cannot complete checks
     Validating --> Passed: No issues found
     Validating --> NeedsChanges: Issues found
@@ -43,6 +48,7 @@ stateDiagram-v2
 | `SubmissionFound` | The ID identifies an open submission. Its company and required template are known. | Submission, company, period and template metadata |
 | `UploadWorkbook` | The user can download the assigned template and upload a completed workbook. | Submission metadata, selected file metadata and upload errors |
 | `Validating` | The service is running validation for the submitted workbook. | Submission, file, validation job identifier and job status |
+| `ValidationBusy` | This tab could not start a new run. If the validation API returns an active job owned by this user, the tab follows its progress and can cancel it. Otherwise the tab waits for service capacity and keeps this upload available for retry. | Submission, selected filename, optional owner-scoped job identifier, and upload held only in the browser's in-memory store |
 | `ValidationError` | The service could not complete validation. This is a service failure, not a workbook result. | Submission, file, safe error message and retry context |
 | `Passed` | Validation completed and found no issues. | Submission, file and report reference |
 | `NeedsChanges` | Validation completed and found workbook issues. | Submission, file, issue summary and report reference |
@@ -66,6 +72,9 @@ stateDiagram-v2
 | `SubmissionFound` | Download template | Download succeeds or fails | Remain in `SubmissionFound` |
 | `UploadWorkbook` | Submit upload | No file, wrong file type, or other upload validation error | `UploadWorkbook` with an accessible error summary and field error |
 | `UploadWorkbook` | Submit upload | File is an accepted XLSX and submission is open | `Validating` |
+| `Validating` | Validation API reports an owner-scoped job is still active or capacity is full | Retain the attempted upload and move to `ValidationBusy`; attach only to the owner's job when its ID is returned. | `ValidationBusy` |
+| `ValidationBusy` | Attached job is cancelled or completes | Clear the old job ID, keep this tab's upload in memory, and offer a retry. Never present the other run's result as this tab's result. | `ValidationBusy` (upload view) |
+| `ValidationBusy` | Service capacity becomes available | Start this tab's retained upload on retry. | `Validating` |
 | `Validating` | Validation completes | No issues found | `Passed` |
 | `Validating` | Validation completes | One or more issues found | `NeedsChanges` |
 | `Validating` | Service or processing failure | Checks did not produce a valid result | `ValidationError` |
@@ -88,7 +97,7 @@ stateDiagram-v2
 7. **Recheck mutable conditions before consequential transitions.** For example, confirm that a submission is still open before accepting an upload or retry.
 8. **Reset data when switching submissions.** Do not carry the previous submission's company, template, upload, validation job or results into the next ID.
 9. **Errors must be accessible.** For form errors, provide a summary linked to the relevant field and an inline field error. Explain service errors in plain language and provide a safe next action.
-10. **Back links follow state transitions.** Put the GOV.UK back link before the page heading on steps that have a safe previous state. Resolve it through the flow API and state machine so returning from submission details or upload restores the correct state. Do not offer Back while a validation job is running; provide the explicit cancel action instead. On issue detail pages, Back returns to the same validation results.
+10. **Back links follow state transitions.** Put the GOV.UK back link before the page heading on steps that have a safe previous state. Resolve it through the flow API and state machine so returning from submission details or upload restores the correct state. On a validation progress page, Back uses the cancellation API and only leaves the attached job after cancellation is confirmed or the job completes. On issue detail pages, Back returns to the same validation results.
 
 ## Upload privacy and lifecycle requirements
 
@@ -131,7 +140,7 @@ Keep temporary upload data and job state on the server or in an appropriate dura
 | `EnterSubmissionID` | `/flow-preview/find-submission-id` and `/flow-preview/find-submission-id-error` |
 | `SubmissionFound` | `/flow-preview/submission-found` |
 | `UploadWorkbook` | `/flow-preview/upload-workbook` and `/flow-preview/upload-workbook-error` |
-| `Validating` | `/flow-preview/checking` |
+| `Validating` and attached `ValidationBusy` | `/flow-preview/checking` |
 | `Passed` | `/flow-preview/validation-success` |
 | `NeedsChanges` | `/flow-preview/validation-failure` |
 | `ViewIssueDetails` | `/flow-preview/results-*` |

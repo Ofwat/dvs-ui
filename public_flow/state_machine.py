@@ -22,6 +22,7 @@ class FlowState(str, Enum):
     SUBMISSION_CLOSED = "submission_closed"
     UPLOAD_WORKBOOK = "upload_workbook"
     VALIDATING = "validating"
+    VALIDATION_BUSY = "validation_busy"
     SUCCEEDED = "succeeded"
     NEEDS_CHANGES = "needs_changes"
     SERVICE_ERROR = "service_error"
@@ -38,6 +39,8 @@ class TransitionEvent(str, Enum):
     SUBMIT_WORKBOOK = "submit_workbook"
     UPLOAD_REJECTED = "upload_rejected"
     CANCEL_VALIDATION = "cancel_validation"
+    VALIDATION_BUSY = "validation_busy"
+    BUSY_VALIDATION_FINISHED = "busy_validation_finished"
     VALIDATION_SUCCEEDED = "validation_succeeded"
     VALIDATION_HAS_ISSUES = "validation_has_issues"
     VALIDATION_FAILED = "validation_failed"
@@ -80,6 +83,11 @@ class FlowContext:
     validation_started_at: int = 0
     validation_estimated_seconds: int = 0
 
+    @property
+    def validation_busy(self) -> bool:
+        """Whether this tab is waiting to retry an upload after a busy response."""
+        return self.state is FlowState.VALIDATION_BUSY
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "state": self.state.value,
@@ -92,6 +100,9 @@ class FlowContext:
             "validation_stage": self.validation_stage,
             "validation_started_at": self.validation_started_at,
             "validation_estimated_seconds": self.validation_estimated_seconds,
+            # Retained as a derived field for older browser sessions. The enum is
+            # the single source of truth for the current flow state.
+            "validation_busy": self.validation_busy,
         }
 
     @classmethod
@@ -149,6 +160,10 @@ class FlowContext:
             validation_stage = data.get("validation_stage", CHECKING_WORKBOOKS)
             validation_started_at = data.get("validation_started_at", 0)
             validation_estimated_seconds = data.get("validation_estimated_seconds", 0)
+            validation_busy = data.get("validation_busy", False)
+            if validation_busy and state is FlowState.UPLOAD_WORKBOOK:
+                # Migrate session state written before busy became an explicit FSM state.
+                state = FlowState.VALIDATION_BUSY
             if (
                 any(not isinstance(value, str) for value in (submission_id, workbook_filename, error, validation_job_id))
                 or not isinstance(admin_test, bool)
@@ -159,6 +174,7 @@ class FlowContext:
                 or isinstance(validation_estimated_seconds, bool)
                 or not isinstance(validation_estimated_seconds, int)
                 or not 0 <= validation_estimated_seconds <= MAX_ESTIMATED_SECONDS
+                or not isinstance(validation_busy, bool)
                 or len(submission_id) > 255
                 or len(workbook_filename) > 255
                 or len(error) > 4000
@@ -169,11 +185,25 @@ class FlowContext:
                 )
             ):
                 return cls()
+            if not isinstance(validation_busy, bool):
+                return cls()
+            if validation_busy is not (state is FlowState.VALIDATION_BUSY):
+                return cls()
+            if validation_job_id and state not in {
+                FlowState.VALIDATING,
+                FlowState.VALIDATION_BUSY,
+                FlowState.SUCCEEDED,
+                FlowState.NEEDS_CHANGES,
+            }:
+                return cls()
+            if state is FlowState.VALIDATION_BUSY and not workbook_filename:
+                return cls()
             states_with_submission = {
                 FlowState.SUBMISSION_FOUND,
                 FlowState.SUBMISSION_CLOSED,
                 FlowState.UPLOAD_WORKBOOK,
                 FlowState.VALIDATING,
+                FlowState.VALIDATION_BUSY,
                 FlowState.SUCCEEDED,
                 FlowState.NEEDS_CHANGES,
                 FlowState.SERVICE_ERROR,
@@ -216,12 +246,15 @@ def transition(
     submission: Submission | None = None,
     filename: str | None = None,
     error: str | None = None,
+    active_job_id: str | None = None,
 ) -> FlowContext:
     """Return a new context for an event, without performing side effects."""
     if event is TransitionEvent.RESET:
         return FlowContext(state=FlowState.ENTER_SUBMISSION_ID)
 
     if event is TransitionEvent.GO_BACK:
+        if context.state is FlowState.VALIDATION_BUSY and context.validation_job_id:
+            raise InvalidTransition("Cancel or finish the active validation before leaving this state.")
         if context.state is FlowState.ENTER_SUBMISSION_ID:
             return FlowContext(state=FlowState.START)
         if context.state in {FlowState.SUBMISSION_FOUND, FlowState.SUBMISSION_CLOSED}:
@@ -229,7 +262,11 @@ def transition(
                 state=FlowState.ENTER_SUBMISSION_ID,
                 submission_id=context.submission_id,
             )
-        if context.state in {FlowState.UPLOAD_WORKBOOK, FlowState.SERVICE_ERROR} and context.submission:
+        if context.state in {
+            FlowState.UPLOAD_WORKBOOK,
+            FlowState.VALIDATION_BUSY,
+            FlowState.SERVICE_ERROR,
+        } and context.submission:
             return replace(
                 context,
                 state=FlowState.SUBMISSION_FOUND,
@@ -289,7 +326,10 @@ def transition(
     if event is TransitionEvent.CONTINUE_TO_UPLOAD and context.state is FlowState.SUBMISSION_FOUND:
         return replace(context, state=FlowState.UPLOAD_WORKBOOK, error="")
 
-    if event is TransitionEvent.SUBMIT_WORKBOOK and context.state is FlowState.UPLOAD_WORKBOOK:
+    if event is TransitionEvent.SUBMIT_WORKBOOK and (
+        context.state is FlowState.UPLOAD_WORKBOOK
+        or (context.state is FlowState.VALIDATION_BUSY and not context.validation_job_id)
+    ):
         if filename is not None and not isinstance(filename, str):
             return replace(context, error="Choose a valid Excel workbook (.xlsx) file.")
         if not filename:
@@ -306,6 +346,7 @@ def transition(
             state=FlowState.VALIDATING,
             workbook_filename=filename,
             error="",
+            validation_job_id="",
         )
 
     if event is TransitionEvent.UPLOAD_REJECTED and context.state is FlowState.VALIDATING:
@@ -316,6 +357,20 @@ def transition(
             error=error or "The uploaded file could not be opened as an Excel workbook.",
         )
 
+    if (
+        event is TransitionEvent.CANCEL_VALIDATION
+        and context.state is FlowState.VALIDATION_BUSY
+        and context.validation_job_id
+    ):
+        return replace(
+            context,
+            validation_job_id="",
+            validation_started_at=0,
+            validation_stage=CHECKING_WORKBOOKS,
+            validation_estimated_seconds=0,
+            error="The previous validation was cancelled. Select Check workbook to run your upload.",
+        )
+
     if event is TransitionEvent.CANCEL_VALIDATION and context.state is FlowState.VALIDATING:
         return replace(
             context,
@@ -323,6 +378,39 @@ def transition(
             workbook_filename="",
             validation_job_id="",
             error="",
+        )
+
+    if event is TransitionEvent.VALIDATION_BUSY and context.state is FlowState.VALIDATING:
+        if active_job_id is not None and (
+            not isinstance(active_job_id, str)
+            or not active_job_id
+            or len(active_job_id) > 255
+            or _has_unsafe_text_character(active_job_id)
+        ):
+            raise ValueError("The active validation job identifier is invalid.")
+        return replace(
+            context,
+            state=FlowState.VALIDATION_BUSY,
+            validation_job_id=active_job_id or "",
+            error=(
+                "A validation is already running for your account. Wait for it to finish, then select Check workbook again."
+                if not active_job_id
+                else ""
+            ),
+        )
+
+    if (
+        event is TransitionEvent.BUSY_VALIDATION_FINISHED
+        and context.state is FlowState.VALIDATION_BUSY
+        and context.validation_job_id
+    ):
+        return replace(
+            context,
+            validation_job_id="",
+            validation_started_at=0,
+            validation_stage=CHECKING_WORKBOOKS,
+            validation_estimated_seconds=0,
+            error="The previous validation has finished. Select Check workbook to run your upload.",
         )
 
     if event is TransitionEvent.VALIDATION_SUCCEEDED and context.state is FlowState.VALIDATING:

@@ -29,12 +29,31 @@ def build_public_results_download(result: BasicValidationResult):
     )
 
 
+def _resolve_public_upload(contents, filename, stored_upload):
+    """Recover a busy upload from the in-memory adapter store after a page rerender."""
+    stored_upload = stored_upload if isinstance(stored_upload, dict) else {}
+    if not isinstance(contents, str) or not contents:
+        contents = stored_upload.get("contents")
+    if not isinstance(filename, str) or not filename:
+        filename = stored_upload.get("filename")
+    if not isinstance(contents, str) or not isinstance(filename, str):
+        return None, None
+    return contents, filename
+
+
 def _record_cancelled_validation(previous: FlowContext, updated: FlowContext) -> None:
     """Audit only a confirmed transition out of validation to the upload screen."""
     if (
-        previous.state is FlowState.VALIDATING
-        and updated.state is FlowState.UPLOAD_WORKBOOK
-        and previous.validation_job_id
+        (
+            previous.state is FlowState.VALIDATING
+            and updated.state is FlowState.UPLOAD_WORKBOOK
+        )
+        or (
+            previous.state is FlowState.VALIDATION_BUSY
+            and previous.validation_job_id
+            and updated.state is FlowState.VALIDATION_BUSY
+            and not updated.validation_job_id
+        )
     ):
         record_request_event(
             "validation_cancelled",
@@ -92,6 +111,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
 
     @app.callback(
         Output("public-flow-context", "data", allow_duplicate=True),
+        Output("public-workbook-upload-payload", "data", allow_duplicate=True),
         Input("url", "pathname"),
         State("public-flow-context", "data"),
         prevent_initial_call=True,
@@ -100,18 +120,19 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
     def navigate_public_flow(pathname, raw_context):
         context = FlowContext.from_dict(raw_context)
         if pathname == PUBLIC_FLOW_NEW_SUBMISSION_PATH:
-            return flow.start(context, owner_id_provider()).to_dict()
+            return flow.start(context, owner_id_provider()).to_dict(), None
         context = require_flow_access(context)
         if context.admin_test and context.state is FlowState.SUBMISSION_FOUND and is_back_navigation(context, pathname):
-            return FlowContext().to_dict()
+            return FlowContext().to_dict(), None
         if pathname == PUBLIC_FLOW_ENTRY_PATH and context.state is FlowState.START:
-            return flow.start(context).to_dict()
+            return flow.start(context).to_dict(), None
+        if pathname == path_for_context(context):
+            return no_update, no_update
         if is_back_navigation(context, pathname):
             updated = flow.go_back(context, owner_id_provider())
             _record_cancelled_validation(context, updated)
-            return updated.to_dict()
-        else:
-            raise PreventUpdate
+            return updated.to_dict(), None
+        return no_update, None
 
     @app.callback(
         Output("url", "pathname"),
@@ -163,17 +184,20 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         Output("public-flow-context", "data", allow_duplicate=True),
         Output("public-workbook-upload", "contents"),
         Output("public-workbook-upload", "filename"),
+        Output("public-workbook-upload-payload", "data"),
         Input("check-public-workbook", "n_clicks", allow_optional=True),
         State("public-workbook-upload", "contents", allow_optional=True),
         State("public-workbook-upload", "filename", allow_optional=True),
         State("public-workbook-upload-label-upload-error", "data", allow_optional=True),
         State("public-flow-context", "data"),
+        State("public-workbook-upload-payload", "data"),
         prevent_initial_call=True,
     )
     @authenticated_action
-    def check_public_workbook(n_clicks, contents, filename, upload_error, raw_context):
+    def check_public_workbook(n_clicks, contents, filename, upload_error, raw_context, stored_upload):
         if not n_clicks:
             raise PreventUpdate
+        contents, filename = _resolve_public_upload(contents, filename, stored_upload)
         file_name, file_size, file_hash = upload_diagnostics(contents, filename)
         if upload_error:
             # The shared GOV.UK file-upload behaviour already shows this error and
@@ -184,11 +208,13 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
                 filename=file_name, file_size_bytes=file_size, file_sha256=file_hash,
                 status="file_type_error",
             )
-            return no_update, no_update, no_update, no_update
+            return no_update, no_update, no_update, no_update, None
         context = FlowContext.from_dict(raw_context)
         context = require_flow_access(context)
-        if context.state is not FlowState.UPLOAD_WORKBOOK:
-            return path_for_context(context), context.to_dict(), None, None
+        if context.state is not FlowState.UPLOAD_WORKBOOK and not (
+            context.state is FlowState.VALIDATION_BUSY and not context.validation_job_id
+        ):
+            return path_for_context(context), context.to_dict(), None, None, None
         context = flow.submit_workbook(
             context,
             owner_id_provider(),
@@ -221,11 +247,17 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
                 status=context.state.value, correlation_id=context.validation_job_id,
             )
         clear_upload = context.state is FlowState.VALIDATING or context.state is FlowState.SERVICE_ERROR
+        stored_payload = (
+            {"contents": contents, "filename": filename}
+            if context.validation_busy and contents and filename
+            else None
+        )
         return (
             path_for_context(context),
             context.to_dict(),
             None if clear_upload else no_update,
             None if clear_upload else no_update,
+            stored_payload,
         )
 
     @app.callback(
@@ -294,7 +326,7 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if not n_intervals:
             raise PreventUpdate
         context = FlowContext.from_dict(raw_context)
-        if context.state is not FlowState.VALIDATING:
+        if context.state not in {FlowState.VALIDATING, FlowState.VALIDATION_BUSY} or not context.validation_job_id:
             raise PreventUpdate
         elapsed = (
             max(0, min(int(time()) - context.validation_started_at, 86_400))

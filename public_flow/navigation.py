@@ -13,9 +13,13 @@ def back_path_for_context(context: FlowContext) -> str | None:
         if context.admin_test and context.submission:
             return f"/admin/submissions/{context.submission.submission_id}/test"
         return PUBLIC_FLOW_START_PATH
-    if context.state in {FlowState.UPLOAD_WORKBOOK, FlowState.SERVICE_ERROR} and context.submission:
+    if context.state is FlowState.VALIDATION_BUSY and context.validation_job_id and context.submission:
+        return f"{PUBLIC_FLOW_PATH}/upload-workbook"
+    if context.state in {FlowState.UPLOAD_WORKBOOK, FlowState.VALIDATION_BUSY, FlowState.SERVICE_ERROR} and context.submission:
         return f"{PUBLIC_FLOW_PATH}/submission-found"
-    if context.state is FlowState.VALIDATING and context.submission:
+    if context.state is FlowState.VALIDATING:
+        return f"{PUBLIC_FLOW_PATH}/upload-workbook"
+    if context.state is FlowState.VALIDATION_BUSY and context.validation_job_id and context.submission:
         return f"{PUBLIC_FLOW_PATH}/upload-workbook"
     if context.state in {FlowState.SUCCEEDED, FlowState.NEEDS_CHANGES} and context.submission:
         return f"{PUBLIC_FLOW_PATH}/upload-workbook"
@@ -47,13 +51,17 @@ def path_for_context(context: FlowContext) -> str:
         return f"{PUBLIC_FLOW_PATH}/submission-found"
     if context.state is FlowState.SUBMISSION_CLOSED:
         return f"{PUBLIC_FLOW_PATH}/closed"
-    if context.state is FlowState.VALIDATING:
+    if context.state is FlowState.VALIDATING or (
+        context.state is FlowState.VALIDATION_BUSY and context.validation_job_id
+    ):
         return f"{PUBLIC_FLOW_PATH}/checking-workbook"
     if context.state is FlowState.SUCCEEDED:
         return f"{PUBLIC_FLOW_PATH}/success"
     if context.state is FlowState.NEEDS_CHANGES:
         return f"{PUBLIC_FLOW_PATH}/needs-changes"
-    if context.state in {FlowState.SERVICE_ERROR, FlowState.UPLOAD_WORKBOOK}:
+    if context.state in {FlowState.SERVICE_ERROR, FlowState.UPLOAD_WORKBOOK} or (
+        context.state is FlowState.VALIDATION_BUSY and not context.validation_job_id
+    ):
         return f"{PUBLIC_FLOW_PATH}/upload-workbook"
     return PUBLIC_FLOW_ENTRY_PATH
 

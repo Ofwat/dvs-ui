@@ -243,8 +243,9 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         self.assertFalse(jobs.cancel("browser:bob", job_id))
         self.assertFalse(process.terminated)
         self.assertFalse(jobs.poll("browser:alice", job_id).complete)
-        with self.assertRaises(BasicValidationBusyError):
+        with self.assertRaises(BasicValidationBusyError) as busy:
             jobs.submit("browser:alice", request)
+        self.assertEqual(busy.exception.active_job_id, job_id)
         jobs.submit("browser:bob", request)
         with self.assertRaises(BasicValidationBusyError):
             jobs.submit("browser:carol", request)
@@ -270,6 +271,52 @@ class LocalBasicValidationJobTests(unittest.TestCase):
             sum(job.owner_id == "browser:alice" and jobs._active(job) for job in jobs._jobs.values()),
             1,
         )
+
+    def test_replacement_reaps_worker_that_sent_result_before_exiting(self):
+        context = FakeProcessContext()
+        jobs = self.create_jobs(context)
+        request = BasicValidationRequest(None, None, None, None, ())
+
+        previous_id = jobs.submit("browser:alice", request)
+        self.wait_for_start(jobs, previous_id)
+        previous_process = context.processes[0]
+        jobs._jobs[previous_id].connection.pipe.payload = BasicValidationJobError(
+            "service_error", "The worker completed with an error."
+        )
+
+        replacement_id = jobs.replace("browser:alice", request)
+
+        self.assertNotEqual(replacement_id, previous_id)
+        self.assertTrue(previous_process.terminated)
+        self.wait_for_start(jobs, replacement_id)
+        self.assertFalse(jobs.poll("browser:alice", replacement_id).complete)
+
+    def test_local_worker_receives_paths_instead_of_large_workbook_payloads(self):
+        context = FakeProcessContext()
+        jobs = self.create_jobs(context)
+        prefix = "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,"
+        candidate = prefix + "A" * 100_000
+        template = prefix + "B" * 100_000
+        request = BasicValidationRequest(
+            candidate, "candidate.xlsx", template, "template.xlsx", ("formula_error",)
+        )
+
+        job_id = jobs.submit("browser:alice", request)
+        self.wait_for_start(jobs, job_id)
+
+        staged = context.processes[0].args[0]
+        self.assertIsInstance(staged, local_jobs_module._StagedLocalRequest)
+        self.assertIsNone(staged.candidate_contents)
+        self.assertIsNone(staged.template_contents)
+        self.assertEqual(Path(staged.candidate_contents_path).read_text(encoding="utf-8"), candidate)
+        self.assertEqual(Path(staged.template_contents_path).read_text(encoding="utf-8"), template)
+
+        restored = local_jobs_module._restore_local_request(staged)
+
+        self.assertEqual(restored, request)
+        self.assertFalse(Path(staged.candidate_contents_path).exists())
+        self.assertFalse(Path(staged.template_contents_path).exists())
+        self.assertTrue(jobs.cancel("browser:alice", job_id))
 
     def test_repeated_operation_id_returns_same_job_without_replacing_worker(self):
         start_gate = Event()

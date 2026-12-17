@@ -43,7 +43,11 @@ class BasicValidationInputError(ValueError):
 
 
 class BasicValidationBusyError(RuntimeError):
-    """The requester already has an active validation or local capacity is full."""
+    """Validation cannot start yet; an owner's active job may be attached safely."""
+
+    def __init__(self, message: str, *, active_job_id: str | None = None) -> None:
+        self.active_job_id = active_job_id
+        super().__init__(message)
 
 
 @dataclass(frozen=True)

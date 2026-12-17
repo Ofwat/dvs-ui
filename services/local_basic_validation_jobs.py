@@ -52,6 +52,7 @@ _ORPHAN_CLEANUP_FAILURES: set[Path] = set()
 
 @dataclass
 class _LocalJob:
+    job_id: str
     owner_id: str
     operation_id: str | None = None
     stage: BasicValidationStage = CHECKING_WORKBOOKS
@@ -64,6 +65,60 @@ class _LocalJob:
     result: BasicValidationResult | BasicValidationJobError | None = None
     expires_at: float | None = None
     timeout_stop_failed: bool = False
+    cancel_requested: Event = field(default_factory=Event)
+
+
+@dataclass(frozen=True)
+class _StagedLocalRequest:
+    """Small process payload; workbook data stays in the private job folder."""
+
+    candidate_contents_path: str | None
+    candidate_contents: str | None
+    candidate_filename: str | None
+    template_contents_path: str | None
+    template_contents: str | None
+    template_filename: str | None
+    selected_checks: tuple[str, ...]
+
+
+def _stage_local_request(request: BasicValidationRequest, working_directory: str) -> _StagedLocalRequest:
+    directory = Path(working_directory)
+    staged_contents: dict[str, tuple[str | None, str | None]] = {}
+    for field_name in ("candidate", "template"):
+        contents = getattr(request, f"{field_name}_contents")
+        if isinstance(contents, str):
+            path = directory / f"{field_name}-upload.txt"
+            path.write_text(contents, encoding="utf-8")
+            staged_contents[field_name] = (str(path), None)
+        else:
+            staged_contents[field_name] = (None, contents)
+    return _StagedLocalRequest(
+        candidate_contents_path=staged_contents["candidate"][0],
+        candidate_contents=staged_contents["candidate"][1],
+        candidate_filename=request.candidate_filename,
+        template_contents_path=staged_contents["template"][0],
+        template_contents=staged_contents["template"][1],
+        template_filename=request.template_filename,
+        selected_checks=tuple(request.selected_checks),
+    )
+
+
+def _restore_local_request(request: _StagedLocalRequest) -> BasicValidationRequest:
+    def read_upload(path: str | None, fallback: str | None) -> str | None:
+        if path is None:
+            return fallback
+        upload_path = Path(path)
+        contents = upload_path.read_text(encoding="utf-8")
+        upload_path.unlink(missing_ok=True)
+        return contents
+
+    return BasicValidationRequest(
+        candidate_contents=read_upload(request.candidate_contents_path, request.candidate_contents),
+        candidate_filename=request.candidate_filename,
+        template_contents=read_upload(request.template_contents_path, request.template_contents),
+        template_filename=request.template_filename,
+        selected_checks=request.selected_checks,
+    )
 
 
 def _remove_working_directory(path: str | Path | None) -> bool:
@@ -216,7 +271,7 @@ def _run_validation(
 
 
 def _run_validation_process(
-    request: BasicValidationRequest,
+    request: BasicValidationRequest | _StagedLocalRequest,
     working_directory: str,
     result_sender: Connection,
 ) -> None:
@@ -224,6 +279,9 @@ def _run_validation_process(
     result: BasicValidationResult | BasicValidationJobError = _SERVICE_ERROR
     try:
         try:
+            if isinstance(request, _StagedLocalRequest):
+                request = _restore_local_request(request)
+
             def report_progress(stage: BasicValidationStage) -> None:
                 try:
                     result_sender.send(BasicValidationProgress(stage))
@@ -425,9 +483,44 @@ class LocalBasicValidationJobs(BasicValidationJobs):
     ) -> None:
         process = None
         try:
+            with self._lock:
+                job = self._jobs.get(job_id)
+                cancelled_before_start = job is None or job.cancel_requested.is_set()
+            if cancelled_before_start:
+                try:
+                    result_sender.close()
+                except Exception:
+                    pass
+                _remove_working_directory(working_directory)
+                with self._lock:
+                    job = self._jobs.get(job_id)
+                    if job is not None:
+                        job.starter = None
+                        job.start_event.set()
+                        job.working_directory = None
+                return
+
+            staged_request = _stage_local_request(request, working_directory)
+            with self._lock:
+                job = self._jobs.get(job_id)
+                cancelled_before_start = job is None or job.cancel_requested.is_set()
+            if cancelled_before_start:
+                try:
+                    result_sender.close()
+                except Exception:
+                    pass
+                _remove_working_directory(working_directory)
+                with self._lock:
+                    job = self._jobs.get(job_id)
+                    if job is not None:
+                        job.starter = None
+                        job.start_event.set()
+                        job.working_directory = None
+                return
+
             process = self._context.Process(
                 target=_run_validation_process,
-                args=(request, working_directory, result_sender),
+                args=(staged_request, working_directory, result_sender),
                 daemon=True,
             )
             process.start()
@@ -508,11 +601,18 @@ class LocalBasicValidationJobs(BasicValidationJobs):
         *,
         operation_id: str | None = None,
     ) -> str:
-        if any(
-            job.owner_id == owner_id and self._active(job)
-            for job in self._jobs.values()
-        ):
-            raise BasicValidationBusyError("This user's previous validation is still stopping.")
+        owner_job = next(
+            (
+                job for job in self._jobs.values()
+                if job.owner_id == owner_id and self._active(job)
+            ),
+            None,
+        )
+        if owner_job is not None:
+            raise BasicValidationBusyError(
+                "This user's previous validation is still stopping.",
+                active_job_id=owner_job.job_id,
+            )
         active = sum(self._active(job) for job in self._jobs.values())
         if active >= _MAX_OUTSTANDING_JOBS:
             raise BasicValidationBusyError("The local validation capacity is full.")
@@ -532,6 +632,7 @@ class LocalBasicValidationJobs(BasicValidationJobs):
             _remove_working_directory(working_directory)
             raise
         job = _LocalJob(
+            job_id=job_id,
             owner_id=owner_id,
             operation_id=operation_id,
             connection=result_receiver,
@@ -569,7 +670,7 @@ class LocalBasicValidationJobs(BasicValidationJobs):
     ) -> str:
         """Cancel the owner's active job safely before starting its replacement."""
         with self._replacement_lock:
-            starters: list[Thread] = []
+            starters: list[tuple[_LocalJob, Thread]] = []
             with self._lock:
                 self._purge_expired(monotonic())
                 if operation_id is not None:
@@ -589,31 +690,57 @@ class LocalBasicValidationJobs(BasicValidationJobs):
                 ]
                 for job in owner_jobs:
                     if self._collect_result(job):
+                        # A worker can publish its final result just before its
+                        # process exits. Do not leave that completed process
+                        # holding the owner's slot until result expiry.
+                        process = job.process
+                        if process is not None and not _stop_process(process):
+                            raise BasicValidationBusyError(
+                                "Your previous validation is still stopping. Try again shortly.",
+                                active_job_id=job.job_id,
+                            )
+                        self._close_job_resources(job)
                         continue
                     process = job.process
                     if process is not None and not _stop_process(process):
                         raise BasicValidationBusyError(
-                            "Your previous validation could not be stopped yet. Try again shortly."
+                            "Your previous validation could not be stopped yet. Try again shortly.",
+                            active_job_id=job.job_id,
                         )
-                    self._remove_job_directory(job)
-                    self._close_job_resources(job)
+                    starter = job.starter
+                    starter_is_running = starter is not None and starter.is_alive()
+                    if starter_is_running:
+                        job.cancel_requested.set()
+                    else:
+                        self._remove_job_directory(job)
+                        self._close_job_resources(job)
                     job.result = BasicValidationJobError(
                         "cancelled",
                         "A new validation was started, so this validation was cancelled.",
                     )
                     job.expires_at = monotonic() + _RESULT_TTL_SECONDS
-                    if job.starter is not None and job.starter.is_alive():
-                        starters.append(job.starter)
+                    if starter_is_running:
+                        starters.append((job, starter))
 
             # A starter may still be between Process.start() and attaching its
             # process handle. Let it observe the cancelled state and stop that
             # process before reserving capacity for the replacement.
-            for starter in starters:
+            for job, starter in starters:
                 starter.join(timeout=4)
                 if starter.is_alive():
                     raise BasicValidationBusyError(
-                        "Your previous validation is still stopping. Try again shortly."
+                        "Your previous validation is still stopping. Try again shortly.",
+                        active_job_id=job.job_id,
                     )
+                with self._lock:
+                    process = job.process
+                    if process is not None and not _stop_process(process):
+                        raise BasicValidationBusyError(
+                            "Your previous validation could not be stopped yet. Try again shortly.",
+                            active_job_id=job.job_id,
+                        )
+                    self._remove_job_directory(job)
+                    self._close_job_resources(job)
 
             with self._lock:
                 self._purge_expired(monotonic())

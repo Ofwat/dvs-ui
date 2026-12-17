@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 
 from application.basic_validation import BasicValidationApplication
 from application.basic_validation_models import (
+    BasicValidationBusyError,
     DEFAULT_BASIC_CHECKS,
     BasicValidationJobError,
     BasicValidationPoll,
@@ -28,6 +29,7 @@ from public_flow import (
 )
 from public_flow.demo_template import build_demo_template
 from public_flow.views import _result_detail_page, build_public_flow_page
+from public_flow.dash_adapter import _resolve_public_upload
 from public_flow.navigation import back_path_for_context, is_back_navigation, path_for_context, screen_for_context
 from services.basic_validation import validate_basic_workbooks
 
@@ -57,9 +59,17 @@ class InlineValidationJobs:
         self.result = None
         self.request = None
         self.fail_on_submit = False
+        self.busy_on_submit = False
+        self.busy_job_id = None
+        self.busy_poll = BasicValidationPoll(complete=False)
         self.cancelled_job_ids = []
 
     def submit(self, owner_id: str, request: BasicValidationRequest) -> str:
+        if self.busy_on_submit:
+            raise BasicValidationBusyError(
+                "validation is still stopping",
+                active_job_id=self.busy_job_id,
+            )
         if self.fail_on_submit:
             raise RuntimeError("simulated validation service failure")
         self.owner_id = owner_id
@@ -74,6 +84,8 @@ class InlineValidationJobs:
         return None
 
     def poll(self, owner_id: str, job_id: str):
+        if self.busy_job_id == job_id:
+            return self.busy_poll
         if owner_id != self.owner_id or job_id != "job-123":
             return BasicValidationPoll(
                 complete=True,
@@ -82,6 +94,10 @@ class InlineValidationJobs:
         return BasicValidationPoll(complete=True, result=self.result)
 
     def cancel(self, owner_id: str, job_id: str):
+        if self.busy_job_id == job_id:
+            self.cancelled_job_ids.append(job_id)
+            self.busy_job_id = None
+            return True
         if owner_id != self.owner_id or job_id != "job-123":
             return False
         self.cancelled_job_ids.append(job_id)
@@ -482,6 +498,85 @@ class PublicFlowTests(unittest.TestCase):
         self.assertEqual(context.state, FlowState.VALIDATING)
         self.assertEqual(context.workbook_filename, "retry.xlsx")
 
+    def test_busy_validation_keeps_upload_and_can_retry_without_reuploading(self):
+        self.jobs.busy_on_submit = True
+        contents = _upload(build_demo_template())
+        context = self.flow.submit_workbook(
+            self._to_upload(), self.owner_id, "already-uploaded.xlsx", contents
+        )
+
+        self.assertEqual(context.state, FlowState.VALIDATION_BUSY)
+        self.assertEqual(context.workbook_filename, "already-uploaded.xlsx")
+        self.assertEqual(context.validation_job_id, "")
+        self.assertIn("select Check workbook again", context.error)
+        self.assertTrue(context.validation_busy)
+
+        self.jobs.busy_on_submit = False
+        retried = self.flow.submit_workbook(
+            context, self.owner_id, "already-uploaded.xlsx", contents
+        )
+
+        self.assertEqual(retried.state, FlowState.VALIDATING)
+        self.assertEqual(retried.workbook_filename, "already-uploaded.xlsx")
+        self.assertEqual(retried.validation_job_id, "job-123")
+        self.assertFalse(retried.validation_busy)
+
+    def test_busy_validation_attaches_tab_to_active_job_and_releases_upload_for_retry(self):
+        self.jobs.busy_on_submit = True
+        self.jobs.busy_job_id = "existing-job"
+        contents = _upload(build_demo_template())
+        context = self.flow.submit_workbook(
+            self._to_upload(), self.owner_id, "new-upload.xlsx", contents
+        )
+
+        self.assertEqual(context.state, FlowState.VALIDATION_BUSY)
+        self.assertEqual(context.validation_job_id, "existing-job")
+        self.assertEqual(path_for_context(context), "/public-flow/checking-workbook")
+        self.assertTrue(context.validation_busy)
+
+        still_running = self.flow.poll_validation(context, self.owner_id)
+        self.assertEqual(still_running, context)
+
+        self.jobs.busy_poll = BasicValidationPoll(
+            complete=True,
+            error=BasicValidationJobError("cancelled", "The prior validation was cancelled."),
+        )
+        retry_ready = self.flow.poll_validation(context, self.owner_id)
+        self.assertEqual(retry_ready.state, FlowState.VALIDATION_BUSY)
+        self.assertEqual(retry_ready.validation_job_id, "")
+        self.assertIn("Select Check workbook", retry_ready.error)
+        self.assertEqual(retry_ready.workbook_filename, "new-upload.xlsx")
+
+        self.jobs.busy_on_submit = False
+        retried = self.flow.submit_workbook(retry_ready, self.owner_id, "new-upload.xlsx", contents)
+        self.assertEqual(retried.state, FlowState.VALIDATING)
+        self.assertEqual(retried.validation_job_id, "job-123")
+
+    def test_busy_active_job_must_be_cancelled_before_back_or_submit_transition(self):
+        context = transition(
+            transition(
+                self._to_upload(),
+                TransitionEvent.SUBMIT_WORKBOOK,
+                filename="retry.xlsx",
+            ),
+            TransitionEvent.VALIDATION_BUSY,
+            active_job_id="active-job",
+        )
+        with self.assertRaises(InvalidTransition):
+            transition(context, TransitionEvent.GO_BACK)
+        with self.assertRaises(InvalidTransition):
+            transition(context, TransitionEvent.SUBMIT_WORKBOOK, filename="retry.xlsx")
+
+    def test_busy_upload_payload_is_recovered_only_when_current_upload_is_empty(self):
+        stored = {"contents": "data:workbook", "filename": "retry.xlsx"}
+
+        self.assertEqual(_resolve_public_upload(None, None, stored), ("data:workbook", "retry.xlsx"))
+        self.assertEqual(
+            _resolve_public_upload("data:new", "new.xlsx", stored),
+            ("data:new", "new.xlsx"),
+        )
+        self.assertEqual(_resolve_public_upload(None, None, None), (None, None))
+
     def test_cancel_validation_returns_to_upload_and_clears_job_and_filename(self):
         context = self.flow.submit_workbook(
             self._to_upload(), self.owner_id, "completed.xlsx", _upload(build_demo_template())
@@ -516,6 +611,22 @@ class PublicFlowTests(unittest.TestCase):
         )
         self.assertEqual(FlowContext.from_dict(validating.to_dict()), validating)
         self.assertNotIn("contents", validating.to_dict())
+
+        busy = transition(
+            validating,
+            TransitionEvent.VALIDATION_BUSY,
+            active_job_id="attached-job-id",
+        )
+        self.assertEqual(FlowContext.from_dict(busy.to_dict()), busy)
+        self.assertTrue(busy.validation_busy)
+
+        legacy_busy = FlowContext.from_dict({
+            **context.to_dict(),
+            "state": FlowState.UPLOAD_WORKBOOK.value,
+            "workbook_filename": "retry.xlsx",
+            "validation_busy": True,
+        })
+        self.assertEqual(legacy_busy.state, FlowState.VALIDATION_BUSY)
 
     def test_malformed_or_stale_browser_context_resets_instead_of_breaking_deep_links(self):
         base_submission = {

@@ -95,11 +95,13 @@ class ManagedPublicFlow:
         owner_id: str | None = None,
     ) -> FlowContext:
         context = context or FlowContext()
-        if context.state is FlowState.VALIDATING:
+        if context.state is FlowState.VALIDATING or (
+            context.state is FlowState.VALIDATION_BUSY and context.validation_job_id
+        ):
             if not owner_id:
                 return context
             context = self.cancel_validation(context, owner_id)
-            if context.state is FlowState.VALIDATING:
+            if context.state in {FlowState.VALIDATING, FlowState.VALIDATION_BUSY} and context.validation_job_id:
                 return context
         if context.state is not FlowState.START:
             context = FlowContext()
@@ -119,7 +121,9 @@ class ManagedPublicFlow:
 
     def go_back(self, context: FlowContext, owner_id: str) -> FlowContext:
         """Move back and cancel this user's active validation before leaving it."""
-        if context.state is FlowState.VALIDATING:
+        if context.state is FlowState.VALIDATING or (
+            context.state is FlowState.VALIDATION_BUSY and context.validation_job_id
+        ):
             return self.cancel_validation(context, owner_id)
         return transition(context, TransitionEvent.GO_BACK)
 
@@ -270,11 +274,21 @@ class ManagedPublicFlow:
             job_id = self.validation.start(owner_id, request)
         except BasicValidationInputError as exc:
             return transition(context, TransitionEvent.UPLOAD_REJECTED, error=str(exc))
-        except BasicValidationBusyError:
-            return transition(
+        except BasicValidationBusyError as exc:
+            updated = transition(
                 context,
-                TransitionEvent.VALIDATION_FAILED,
-                error="A validation is already in progress for your account. Wait for it to finish, then upload your workbook again.",
+                TransitionEvent.VALIDATION_BUSY,
+                active_job_id=exc.active_job_id,
+            )
+            if exc.active_job_id:
+                return replace(
+                    updated,
+                    validation_started_at=int(time()),
+                    validation_estimated_seconds=estimate_validation_seconds(request),
+                )
+            return replace(
+                updated,
+                error="The validation service is busy. Wait for another check to finish, then select Check workbook again.",
             )
         except Exception:
             return transition(context, TransitionEvent.VALIDATION_FAILED)
@@ -287,7 +301,7 @@ class ManagedPublicFlow:
         )
 
     def poll_validation(self, context: FlowContext, owner_id: str) -> FlowContext:
-        if context.state is not FlowState.VALIDATING or not context.validation_job_id:
+        if context.state not in {FlowState.VALIDATING, FlowState.VALIDATION_BUSY} or not context.validation_job_id:
             return context
         try:
             poll = self.validation.poll(owner_id, context.validation_job_id)
@@ -303,6 +317,10 @@ class ManagedPublicFlow:
     @staticmethod
     def _context_for_poll(context: FlowContext, poll: BasicValidationPoll) -> FlowContext:
         """Apply one authoritative job poll to the flow state."""
+        if context.state is FlowState.VALIDATION_BUSY:
+            if poll.complete:
+                return transition(context, TransitionEvent.BUSY_VALIDATION_FINISHED)
+            return replace(context, error="", validation_stage=poll.stage)
         if not poll.complete:
             return replace(context, error="", validation_stage=poll.stage)
         if poll.error is not None:
@@ -328,7 +346,7 @@ class ManagedPublicFlow:
 
     def cancel_validation(self, context: FlowContext, owner_id: str) -> FlowContext:
         """Cancel only this owner's active job, resolving completion races by polling."""
-        if context.state is not FlowState.VALIDATING or not context.validation_job_id:
+        if context.state not in {FlowState.VALIDATING, FlowState.VALIDATION_BUSY} or not context.validation_job_id:
             return context
         try:
             cancelled = self.validation.cancel(owner_id, context.validation_job_id)

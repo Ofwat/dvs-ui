@@ -269,7 +269,11 @@ def build_public_flow_page(
             ]
         )
 
-    if screen == "upload-workbook" and context.state in {FlowState.UPLOAD_WORKBOOK, FlowState.SERVICE_ERROR}:
+    if screen == "upload-workbook" and context.state in {
+        FlowState.UPLOAD_WORKBOOK,
+        FlowState.VALIDATION_BUSY,
+        FlowState.SERVICE_ERROR,
+    }:
         error = context.error or None
         parts = [
             build_page_heading("Upload your workbook", hint="Upload the completed Excel workbook for this submission."),
@@ -295,7 +299,10 @@ def build_public_flow_page(
         )
         return html.Div([*([back_link] if back_link else []), *parts])
 
-    if screen == "checking-workbook" and context.state is FlowState.VALIDATING:
+    if screen == "checking-workbook" and context.state in {
+        FlowState.VALIDATING,
+        FlowState.VALIDATION_BUSY,
+    } and context.validation_job_id:
         progress_content = build_progress_region(
             build_validation_progress_content(
                 context.validation_stage,
@@ -316,6 +323,17 @@ def build_public_flow_page(
         return html.Div(
             [
                 *([back_link] if back_link else []),
+                *(
+                    [
+                        build_notification_banner(
+                            "A validation is already running",
+                            "This page is showing its progress. When it finishes, select Check workbook to run the workbook you uploaded here.",
+                            kind="info",
+                        )
+                    ]
+                    if context.state is FlowState.VALIDATION_BUSY
+                    else []
+                ),
                 progress_content,
                 *(
                     [

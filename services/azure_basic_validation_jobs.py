@@ -286,7 +286,10 @@ class AzureBasicValidationJobs(BasicValidationJobs):
                 "WHERE owner_id=:owner AND status IN ('uploading','queued','running')"
             ), {"owner": owner_id}).fetchall()
             if owner_jobs and not replace_active:
-                raise BasicValidationBusyError("This user already has a validation in progress.")
+                raise BasicValidationBusyError(
+                    "This user already has a validation in progress.",
+                    active_job_id=str(owner_jobs[0].job_id),
+                )
             if owner_jobs:
                 connection.execute(text(
                     "DELETE FROM dbo.validation_job_outbox WHERE job_id IN ("
