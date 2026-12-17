@@ -14,16 +14,24 @@ from services.identity.settings import IdentitySettings
 
 
 class DesktopLauncherTests(unittest.TestCase):
-    def test_packaged_dashboard_uses_the_rebranded_ico(self):
+    def test_desktop_packages_use_platform_specific_rebranded_icons(self):
         root = Path(__file__).resolve().parents[1]
         spec = root / "desktop_launcher.spec"
-        workflow = root / ".github" / "workflows" / "windows-desktop-release.yml"
+        workflow = root / ".github" / "workflows" / "desktop-release.yml"
+        spec_source = spec.read_text(encoding="utf-8")
+        workflow_source = workflow.read_text(encoding="utf-8")
         self.assertIn(
-            'icon=str(root / "assets" / "rebrand" / "images" / "favicon.ico")',
-            spec.read_text(encoding="utf-8"),
+            'str(root / "assets" / "rebrand" / "images" / "favicon.ico")',
+            spec_source,
         )
-        self.assertIn("--icon assets/rebrand/images/favicon.ico", workflow.read_text(encoding="utf-8"))
-        self.assertIn("console=True", spec.read_text(encoding="utf-8"))
+        self.assertIn('if sys.platform == "win32"', spec_source)
+        self.assertIn('root / ".desktop-build" / "favicon.icns"', spec_source)
+        self.assertIn("--icon assets/rebrand/images/favicon.ico", workflow_source)
+        self.assertIn("sign-windows-release", workflow_source)
+        self.assertIn("ValidationService-macos-arm64-unsigned.zip", workflow_source)
+        self.assertNotIn("sign-macos-release", workflow_source)
+        self.assertNotIn("xcrun notarytool", workflow_source)
+        self.assertIn("console=True", spec_source)
 
     def test_restart_opens_a_browser_only_when_no_existing_tab_reconnects(self):
         probe_seen = Event()
@@ -49,10 +57,46 @@ class DesktopLauncherTests(unittest.TestCase):
         with desktop_launcher._create_loopback_listener(port) as restarted_listener:
             self.assertEqual(restarted_listener.getsockname(), ("127.0.0.1", port))
 
+    def test_desktop_database_uses_persistent_platform_user_data_paths(self):
+        home = Path("C:/Users/test-user")
+
+        windows_path = desktop_launcher._desktop_database_path(
+            platform="win32",
+            environment={"LOCALAPPDATA": "C:/Users/test-user/AppData/Local"},
+            home=home,
+        )
+        macos_path = desktop_launcher._desktop_database_path(platform="darwin", environment={}, home=home)
+        linux_path = desktop_launcher._desktop_database_path(platform="linux", environment={}, home=home)
+
+        self.assertEqual(
+            windows_path,
+            Path("C:/Users/test-user/AppData/Local/Ofwat/ValidationService/validation_service.sqlite3"),
+        )
+        self.assertEqual(
+            macos_path,
+            home / "Library" / "Application Support" / "Ofwat" / "ValidationService" / "validation_service.sqlite3",
+        )
+        self.assertEqual(
+            linux_path,
+            home / ".local" / "share" / "Ofwat" / "ValidationService" / "validation_service.sqlite3",
+        )
+
+    def test_launcher_preserves_an_explicit_database_path(self):
+        launch_directory = Path.cwd()
+        with tempfile.TemporaryDirectory() as resource_directory:
+            with patch.dict(os.environ, {"DVS_DATABASE_PATH": "C:/data/custom.sqlite3"}, clear=True):
+                with (
+                    patch.object(desktop_launcher, "_launch_directory", return_value=launch_directory),
+                    patch.object(desktop_launcher, "_resource_directory", return_value=Path(resource_directory)),
+                ):
+                    desktop_launcher._configure_local_runtime()
+
+                self.assertEqual(os.environ["DVS_DATABASE_PATH"], "C:/data/custom.sqlite3")
+
     def test_dynamic_listener_port_is_used_for_local_microsoft_callback(self):
         launch_directory = Path.cwd()
         with tempfile.TemporaryDirectory() as resource_directory:
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, {"LOCALAPPDATA": "C:/Users/test-user/AppData/Local"}, clear=True):
                 with (
                     patch.object(desktop_launcher, "_launch_directory", return_value=launch_directory),
                     patch.object(desktop_launcher, "_resource_directory", return_value=Path(resource_directory)),
@@ -69,6 +113,10 @@ class DesktopLauncherTests(unittest.TestCase):
                         self.assertEqual(
                             os.environ["ENTRA_REDIRECT_URI"],
                             f"http://localhost:{port}",
+                        )
+                        self.assertEqual(
+                            os.environ["DVS_DATABASE_PATH"],
+                            str(desktop_launcher._desktop_database_path()),
                         )
                         self.assertEqual(IdentitySettings.from_environment().redirect_uri, f"http://localhost:{port}")
                     finally:
@@ -120,7 +168,7 @@ class DesktopLauncherTests(unittest.TestCase):
         launch_directory = Path.cwd()
 
         with tempfile.TemporaryDirectory() as resource_directory:
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, {"LOCALAPPDATA": "C:/Users/test-user/AppData/Local"}, clear=True):
                 with (
                     patch.object(desktop_launcher, "_launch_directory", return_value=launch_directory),
                     patch.object(desktop_launcher, "_resource_directory", return_value=Path(resource_directory)),

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from importlib.util import find_spec
+import sys
 from PyInstaller.utils.hooks import collect_data_files
 
 
@@ -36,18 +37,52 @@ analysis = Analysis(
     noarchive=False,
 )
 pyz = PYZ(analysis.pure)
-executable = EXE(
-    pyz,
-    analysis.scripts,
-    analysis.binaries,
-    analysis.datas,
-    [],
-    name="ValidationService",
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=True,
-    disable_windowed_traceback=False,
-    icon=str(root / "assets" / "rebrand" / "images" / "favicon.ico"),
-)
+if sys.platform == "darwin":
+    executable = EXE(
+        pyz,
+        analysis.scripts,
+        [],
+        exclude_binaries=True,
+        name="ValidationService",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=False,
+        disable_windowed_traceback=False,
+        icon=str(root / ".desktop-build" / "favicon.icns"),
+    )
+    collection = COLLECT(
+        executable,
+        analysis.binaries,
+        analysis.datas,
+        strip=False,
+        upx=False,
+        name="ValidationService",
+    )
+    application = BUNDLE(
+        collection,
+        name="ValidationService.app",
+        icon=str(root / ".desktop-build" / "favicon.icns"),
+        bundle_identifier="uk.gov.ofwat.validationservice",
+    )
+else:
+    executable = EXE(
+        pyz,
+        analysis.scripts,
+        analysis.binaries,
+        analysis.datas,
+        [],
+        name="ValidationService",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=True,
+        disable_windowed_traceback=False,
+        icon=(
+            str(root / "assets" / "rebrand" / "images" / "favicon.ico")
+            if sys.platform == "win32"
+            else None
+        ),
+    )

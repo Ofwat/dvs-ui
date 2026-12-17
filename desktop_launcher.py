@@ -31,6 +31,34 @@ def _launch_directory() -> Path:
     return Path(__file__).resolve().parent
 
 
+def _desktop_database_path(
+    *,
+    platform: str | None = None,
+    environment: dict[str, str] | None = None,
+    home: Path | None = None,
+) -> Path:
+    target_platform = platform or sys.platform
+    environment = os.environ if environment is None else environment
+    home_directory = Path(home) if home is not None else None
+
+    if target_platform == "win32":
+        configured_directory = environment.get("LOCALAPPDATA")
+        if configured_directory:
+            data_directory = Path(configured_directory)
+        else:
+            data_directory = (home_directory or Path.home()) / "AppData" / "Local"
+    elif target_platform == "darwin":
+        data_directory = (home_directory or Path.home()) / "Library" / "Application Support"
+    else:
+        configured_directory = environment.get("XDG_DATA_HOME")
+        if configured_directory and Path(configured_directory).is_absolute():
+            data_directory = Path(configured_directory)
+        else:
+            data_directory = (home_directory or Path.home()) / ".local" / "share"
+
+    return data_directory / "Ofwat" / "ValidationService" / "validation_service.sqlite3"
+
+
 def _configure_logging(*, smoke_test: bool = False) -> None:
     if not getattr(sys, "frozen", False):
         logging.basicConfig(level=logging.WARNING)
@@ -58,6 +86,8 @@ def _configure_local_runtime(redirect_port: int | None = None) -> None:
     # The packaged desktop app is always local-mode. It must not inherit an
     # APP_ENV=production value from the shell it was launched from.
     os.environ["APP_ENV"] = "local"
+    if not os.environ.get("DVS_DATABASE_PATH"):
+        os.environ["DVS_DATABASE_PATH"] = str(_desktop_database_path())
     if redirect_port is not None:
         os.environ["ENTRA_REDIRECT_URI"] = f"http://localhost:{redirect_port}"
         os.environ["DVS_DESKTOP_PORT"] = str(redirect_port)

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Validation Service
+Comment=Check Excel workbooks against validation rules
+Exec=ValidationService
+Icon=uk.gov.ofwat.ValidationService
+Terminal=false
+Type=Application
+Categories=Office;Utility;

@@ -38,6 +38,6 @@ The **Basic validation** route is a local developer utility. It is available onl
 
 For Azure Web Apps, set `APP_ENV=production`, `DASH_SECRET_KEY`, and the Entra settings as application configuration or Key Vault references. The app requires a shared signing key and Entra configuration outside local development. Do not deploy `.env` or the local authentication bypass setting.
 
-## Windows desktop package
+## Desktop packages
 
-The Windows release package runs the dashboard on loopback and opens it in the default browser. See [docs/windows-desktop-release.md](docs/windows-desktop-release.md) for local builds and the tagged GitHub release workflow.
+The desktop release packages run the dashboard on loopback and open it in the default browser. See [docs/windows-desktop-release.md](docs/windows-desktop-release.md) for the Windows package and [docs/desktop-release-pipeline.md](docs/desktop-release-pipeline.md) for the cross-platform tagged release workflow and signing setup.
