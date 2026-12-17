@@ -63,73 +63,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  sign-windows-release:
-    name: Sign Windows release executables
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build-windows-x64
-    runs-on: windows-latest
-    environment: desktop-signing
-    permissions:
-      actions: read # Download the unsigned executables from this workflow run.
-      contents: read # Check out is not required; this job only signs build artifacts.
-    steps:
-      - name: Download unsigned Windows executables
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ValidationService-windows-x64-unsigned
-          path: dist
-
-      - name: Sign and verify Windows executables
-        shell: pwsh
-        env:
-          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
-          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PFX_PASSWORD)) {
-            throw "Configure WINDOWS_SIGNING_PFX_BASE64 and WINDOWS_SIGNING_PFX_PASSWORD in the desktop-signing environment."
-          }
-
-          $certificatePath = Join-Path $env:RUNNER_TEMP "validation-service-signing.pfx"
-          $certificateBytes = [Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX_BASE64)
-          [System.IO.File]::WriteAllBytes($certificatePath, $certificateBytes)
-          $password = ConvertTo-SecureString $env:WINDOWS_SIGNING_PFX_PASSWORD -AsPlainText -Force
-          $certificates = @(Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password)
-          $certificate = $certificates |
-            Where-Object { $_.HasPrivateKey -and ($_.EnhancedKeyUsageList.ObjectId.Value -contains "1.3.6.1.5.5.7.3.3") } |
-            Select-Object -First 1
-          if (-not $certificate) { throw "The PFX did not contain a private key with the Code Signing usage." }
-
-          $sdkDirectory = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
-          $signTool = Get-ChildItem -LiteralPath $sdkDirectory -Filter signtool.exe -Recurse |
-            Where-Object { $_.Directory.Name -eq "x64" } |
-            Sort-Object -Property FullName -Descending |
-            Select-Object -First 1
-          if (-not $signTool) { throw "Windows SDK signtool.exe was not found." }
-
-          try {
-            foreach ($asset in @("dist\ValidationService.exe", "dist\ValidationServiceUpdater.exe")) {
-              & $signTool.FullName sign /sha1 $certificate.Thumbprint /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 /v $asset
-              if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $asset." }
-              & $signTool.FullName verify /pa /v $asset
-              if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed for $asset." }
-            }
-          } finally {
-            Remove-Item -LiteralPath $certificatePath -Force -ErrorAction SilentlyContinue
-            foreach ($importedCertificate in $certificates) {
-              Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($importedCertificate.Thumbprint)" -Force -ErrorAction SilentlyContinue
-            }
-          }
-
-      - name: Upload signed Windows executables
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ValidationService-windows-x64-signed
-          path: |
-            dist/ValidationService.exe
-            dist/ValidationServiceUpdater.exe
-          if-no-files-found: error
-          retention-days: 14
-
   build-linux-x64:
     name: Build Linux x64 AppImage
     runs-on: ubuntu-22.04
@@ -234,7 +167,7 @@ jobs:
     name: Publish tagged GitHub release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs:
-      - sign-windows-release
+      - build-windows-x64
       - build-linux-x64
       - build-macos-arm64
     runs-on: ubuntu-latest
@@ -248,10 +181,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Download Windows executables
+      - name: Download unsigned Windows executables
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ValidationService-windows-x64-signed
+          name: ValidationService-windows-x64-unsigned
           path: dist/windows
 
       - name: Download Linux AppImage
