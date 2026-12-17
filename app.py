@@ -137,6 +137,7 @@ app.layout = html.Div(
         dcc.Store(id="desktop-update-action", data={"action": "", "sequence": 0}, storage_type="memory"),
         dcc.Interval(id="desktop-update-tick", interval=2000, n_intervals=0),
         dcc.Store(id="public-flow-context", data=FlowContext().to_dict(), storage_type="session"),
+        dcc.Store(id="public-workbook-upload-payload", data=None, storage_type="memory"),
         html.A(
             "Skip to main content",
             href="#main-content",

@@ -297,13 +297,15 @@ class AdminManagementTests(unittest.TestCase):
         dash_app = Dash(__name__, server=server)
         dash_app.layout = html.Div()
         register_public_flow_callbacks(dash_app, public_flow, lambda: "admin:admin-object")
-        callback = next(
-            entry["callback"]
-            for key, entry in dash_app.callback_map.items()
-            if key.startswith("public-flow-context.data@")
-        )
-        while hasattr(callback, "__wrapped__"):
-            callback = callback.__wrapped__
+        callback = None
+        for entry in dash_app.callback_map.values():
+            candidate = entry["callback"]
+            while hasattr(candidate, "__wrapped__"):
+                candidate = candidate.__wrapped__
+            if candidate.__name__ == "navigate_public_flow":
+                callback = candidate
+                break
+        self.assertIsNotNone(callback)
 
         context = public_flow.start_admin_test(
             "admin:admin-object",
@@ -315,8 +317,9 @@ class AdminManagementTests(unittest.TestCase):
             with server.test_request_context(back_path):
                 response = callback(back_path, context.to_dict())
 
-        self.assertIsInstance(response, dict)
-        self.assertEqual(FlowContext.from_dict(response), FlowContext())
+        self.assertIsInstance(response, tuple)
+        self.assertEqual(FlowContext.from_dict(response[0]), FlowContext())
+        self.assertIsNone(response[1])
 
     def test_back_during_managed_validation_records_cancellation(self):
         class Jobs:
@@ -345,13 +348,15 @@ class AdminManagementTests(unittest.TestCase):
         dash_app = Dash(__name__, server=server)
         dash_app.layout = html.Div()
         register_public_flow_callbacks(dash_app, public_flow, lambda: "admin:admin-object")
-        callback = next(
-            entry["callback"]
-            for key, entry in dash_app.callback_map.items()
-            if key.startswith("public-flow-context.data@")
-        )
-        while hasattr(callback, "__wrapped__"):
-            callback = callback.__wrapped__
+        callback = None
+        for entry in dash_app.callback_map.values():
+            candidate = entry["callback"]
+            while hasattr(candidate, "__wrapped__"):
+                candidate = candidate.__wrapped__
+            if candidate.__name__ == "navigate_public_flow":
+                callback = candidate
+                break
+        self.assertIsNotNone(callback)
 
         submission = SampleSubmissionRepository.SAMPLE
         context = FlowContext(
@@ -368,7 +373,9 @@ class AdminManagementTests(unittest.TestCase):
             with server.test_request_context(back_path):
                 response = callback(back_path, context.to_dict())
 
-        self.assertEqual(FlowContext.from_dict(response).state, FlowState.UPLOAD_WORKBOOK)
+        self.assertIsInstance(response, tuple)
+        self.assertEqual(FlowContext.from_dict(response[0]).state, FlowState.UPLOAD_WORKBOOK)
+        self.assertIsNone(response[1])
         record_event.assert_called_once_with(
             "validation_cancelled",
             target_id="managed-validation",
