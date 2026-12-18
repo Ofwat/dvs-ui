@@ -895,4 +895,5 @@ def update_union_table(template_data, final_data):
 
 if __name__ == "__main__":
     # Keep the process-local job adapter in one web process during local runs.
-    app.run(debug=True, use_reloader=False, dev_tools_ui=False)
+    # Do not expose the interactive Werkzeug debugger from the local service.
+    app.run(debug=False, use_reloader=False, dev_tools_ui=False)

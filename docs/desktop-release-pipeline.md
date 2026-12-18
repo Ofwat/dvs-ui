@@ -6,7 +6,7 @@ The `Desktop release` workflow builds and smoke-tests desktop packages on their 
 | --- | --- | --- |
 | Windows x64 | `ValidationService.exe`, `ValidationServiceUpdater.exe` | Unsigned; Windows SmartScreen may warn or block the first launch. |
 | Linux x64 | `ValidationService-linux-x64.AppImage` | The AppImage is built on Ubuntu 22.04. The packaging tool and runtime are checked against SHA-256 digests published by their GitHub releases. |
-| macOS Apple silicon | `ValidationService-macos-arm64-unsigned.zip` containing `ValidationService.app` | Unsigned and not notarized. Gatekeeper may warn or block launch; users may need to approve it in macOS settings. |
+| macOS Apple silicon | `ValidationService-macos-arm64.zip` containing `ValidationService.app` | Unsigned and not notarized. Gatekeeper may warn or block launch; users may need to approve it in macOS settings. |
 
 The Windows updater continues to use the fixed `ValidationService.exe` and `ValidationServiceUpdater.exe` asset names. Linux and macOS packages are additional release assets; they do not use the Windows updater.
 

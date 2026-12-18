@@ -152,14 +152,14 @@ jobs:
           python -m PyInstaller --noconfirm --clean desktop_launcher.spec
           ./dist/ValidationService.app/Contents/MacOS/ValidationService --smoke-test
 
-      - name: Package unsigned macOS app
-        run: ditto -c -k --keepParent dist/ValidationService.app dist/ValidationService-macos-arm64-unsigned.zip
+      - name: Package macOS app
+        run: ditto -c -k --keepParent dist/ValidationService.app dist/ValidationService-macos-arm64.zip
 
-      - name: Upload unsigned macOS app
+      - name: Upload macOS app
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ValidationService-macos-arm64-unsigned
-          path: dist/ValidationService-macos-arm64-unsigned.zip
+          name: ValidationService-macos-arm64
+          path: dist/ValidationService-macos-arm64.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -196,7 +196,7 @@ jobs:
       - name: Download macOS app
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ValidationService-macos-arm64-unsigned
+          name: ValidationService-macos-arm64
           path: dist/macos
 
       - name: Publish desktop release assets
@@ -207,6 +207,6 @@ jobs:
             dist/windows/ValidationService.exe \
             dist/windows/ValidationServiceUpdater.exe \
             dist/linux/ValidationService-linux-x64.AppImage \
-            dist/macos/ValidationService-macos-arm64-unsigned.zip \
+            dist/macos/ValidationService-macos-arm64.zip \
             --generate-notes \
             --repo "$GITHUB_REPOSITORY"

@@ -29,7 +29,7 @@ class DesktopLauncherTests(unittest.TestCase):
         self.assertIn("--icon assets/rebrand/images/favicon.ico", workflow_source)
         self.assertIn("ValidationService-windows-x64-unsigned", workflow_source)
         self.assertNotIn("sign-windows-release", workflow_source)
-        self.assertIn("ValidationService-macos-arm64-unsigned.zip", workflow_source)
+        self.assertIn("ValidationService-macos-arm64.zip", workflow_source)
         self.assertNotIn("sign-macos-release", workflow_source)
         self.assertNotIn("xcrun notarytool", workflow_source)
         self.assertIn("console=True", spec_source)
