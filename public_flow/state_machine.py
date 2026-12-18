@@ -79,6 +79,7 @@ class FlowContext:
     workbook_filename: str = ""
     error: str = ""
     validation_job_id: str = ""
+    validation_operation_id: str = ""
     admin_test: bool = False
     validation_stage: BasicValidationStage = CHECKING_WORKBOOKS
     validation_started_at: int = 0
@@ -97,6 +98,7 @@ class FlowContext:
             "workbook_filename": self.workbook_filename,
             "error": self.error,
             "validation_job_id": self.validation_job_id,
+            "validation_operation_id": self.validation_operation_id,
             "admin_test": self.admin_test,
             "validation_stage": self.validation_stage,
             "validation_started_at": self.validation_started_at,
@@ -157,6 +159,7 @@ class FlowContext:
             workbook_filename = data.get("workbook_filename", "")
             error = data.get("error", "")
             validation_job_id = data.get("validation_job_id", "")
+            validation_operation_id = data.get("validation_operation_id", "")
             admin_test = data.get("admin_test", False)
             validation_stage = data.get("validation_stage", CHECKING_WORKBOOKS)
             validation_started_at = data.get("validation_started_at", 0)
@@ -166,7 +169,7 @@ class FlowContext:
                 # Migrate session state written before busy became an explicit FSM state.
                 state = FlowState.VALIDATION_BUSY
             if (
-                any(not isinstance(value, str) for value in (submission_id, workbook_filename, error, validation_job_id))
+                any(not isinstance(value, str) for value in (submission_id, workbook_filename, error, validation_job_id, validation_operation_id))
                 or not isinstance(admin_test, bool)
                 or validation_stage not in {CHECKING_WORKBOOKS, RUNNING_CHECKS}
                 or isinstance(validation_started_at, bool)
@@ -180,6 +183,10 @@ class FlowContext:
                 or len(workbook_filename) > 255
                 or len(error) > 4000
                 or len(validation_job_id) > 255
+                or (validation_operation_id and (
+                    len(validation_operation_id) != 32
+                    or any(character not in "0123456789abcdef" for character in validation_operation_id)
+                ))
                 or any(
                     _has_unsafe_text_character(value)
                     for value in (submission_id, workbook_filename, error, validation_job_id)
@@ -224,6 +231,7 @@ class FlowContext:
                 workbook_filename=workbook_filename,
                 error=error,
                 validation_job_id=validation_job_id,
+                validation_operation_id=validation_operation_id,
                 admin_test=admin_test,
                 validation_stage=validation_stage,
                 validation_started_at=validation_started_at,

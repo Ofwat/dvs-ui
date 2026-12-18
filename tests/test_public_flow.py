@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from threading import Barrier
 import unittest
 
 from openpyxl import load_workbook
@@ -77,7 +79,15 @@ class InlineValidationJobs:
         self.result = validate_basic_workbooks(request)
         return "job-123"
 
-    def replace(self, owner_id: str, request: BasicValidationRequest) -> str:
+    def find_operation(self, owner_id: str, operation_id: str) -> str | None:
+        return None
+
+    def replace(
+        self,
+        owner_id: str,
+        request: BasicValidationRequest,
+        operation_id: str | None = None,
+    ) -> str:
         return self.submit(owner_id, request)
 
     def validate_request(self, request: BasicValidationRequest) -> None:
@@ -183,9 +193,11 @@ class PublicFlowTests(unittest.TestCase):
         context = self.flow.submit_workbook(
             self._to_upload(), self.owner_id, "completed.xlsx", _upload(template)
         )
+        first_operation_id = context.validation_operation_id
 
         self.assertEqual(context.state, FlowState.VALIDATING)
         self.assertEqual(context.validation_job_id, "job-123")
+        self.assertEqual(len(first_operation_id), 32)
         self.assertGreater(context.validation_started_at, 0)
         self.assertGreaterEqual(context.validation_estimated_seconds, 5)
         self.assertNotIn("contents", context.to_dict())
@@ -195,6 +207,7 @@ class PublicFlowTests(unittest.TestCase):
         context = self.flow.poll_validation(context, self.owner_id)
 
         self.assertEqual(context.state, FlowState.SUCCEEDED)
+        self.assertNotEqual(context.validation_operation_id, first_operation_id)
         self.assertNotIn("validation_result", context.to_dict())
         result = self.flow.get_validation_result(self.owner_id, context.validation_job_id)
         self.assertEqual(
@@ -203,6 +216,65 @@ class PublicFlowTests(unittest.TestCase):
         )
         self.assertTrue(all(item.status == "passed" for item in result.outcomes))
         self.assertIsNone(self.flow.get_validation_result("browser:bob", context.validation_job_id))
+
+    def test_duplicate_managed_submit_clicks_share_one_validation_job(self):
+        class IdempotentJobs:
+            def __init__(self):
+                self.by_operation = {}
+                self.requests = []
+
+            def validate_request(self, request):
+                return None
+
+            def find_operation(self, owner_id, operation_id):
+                return self.by_operation.get((owner_id, operation_id))
+
+            def replace(self, owner_id, request, operation_id=None):
+                if operation_id is not None:
+                    existing = self.find_operation(owner_id, operation_id)
+                    if existing is not None:
+                        return existing
+                job_id = f"job-{len(self.requests) + 1}"
+                self.requests.append((owner_id, request, operation_id, job_id))
+                if operation_id is not None:
+                    self.by_operation[(owner_id, operation_id)] = job_id
+                return job_id
+
+            def submit(self, owner_id, request):
+                raise AssertionError("Managed flow should use the replace job API")
+
+            def poll(self, owner_id, job_id):
+                return BasicValidationPoll(complete=False)
+
+            def cancel(self, owner_id, job_id):
+                return True
+
+        jobs = IdempotentJobs()
+        flow = ManagedPublicFlow(
+            SampleSubmissionRepository(),
+            SampleTemplateRepository(),
+            BasicValidationApplication(jobs),
+        )
+        context = flow.start()
+        context = flow.find_submission(context, "browser:alice", "aaaa-bbbb-cccc-1234")
+        context = flow.continue_to_upload(context)
+        contents = _upload(build_demo_template())
+        barrier = Barrier(2)
+
+        def submit_duplicate():
+            barrier.wait(timeout=2)
+            return flow.submit_workbook(
+                context, "browser:alice", "completed.xlsx", contents
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(lambda _index: submit_duplicate(), range(2)))
+
+        self.assertEqual(len(jobs.requests), 1)
+        self.assertEqual(
+            {response.validation_job_id for response in responses},
+            {jobs.requests[0][3]},
+        )
 
     def test_workbook_with_an_unexpected_formula_shows_issues(self):
         candidate = load_workbook(BytesIO(build_demo_template()))
@@ -688,6 +760,7 @@ class PublicFlowTests(unittest.TestCase):
             {"state": "start", "validation_job_id": "bad\x00job"},
             {"state": "validating", "validation_job_id": 123},
             {"state": "validating", "validation_started_at": True},
+            {"state": "upload_workbook", "validation_operation_id": "bad-operation"},
             {"state": "validating", "validation_estimated_seconds": 1_000_000},
             {"state": "validating", "admin_test": "false"},
             {"state": "submission_found", "submission": {**base_submission, "selected_checks": ["x"] * 33}},

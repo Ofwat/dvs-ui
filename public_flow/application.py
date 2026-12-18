@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass, replace
 from time import time
 from typing import Protocol
+from uuid import uuid4
 
 from application.basic_validation import BasicValidationApplication, estimate_validation_seconds
 from application.basic_validation_models import (
@@ -125,7 +126,10 @@ class ManagedPublicFlow:
             context.state is FlowState.VALIDATION_BUSY and context.validation_job_id
         ):
             return self.cancel_validation(context, owner_id)
-        return transition(context, TransitionEvent.GO_BACK)
+        updated = transition(context, TransitionEvent.GO_BACK)
+        if updated.state is FlowState.UPLOAD_WORKBOOK:
+            return replace(updated, validation_operation_id=uuid4().hex)
+        return updated
 
     def find_submission(
         self,
@@ -230,7 +234,10 @@ class ManagedPublicFlow:
         return refreshed
 
     def continue_to_upload(self, context: FlowContext) -> FlowContext:
-        return transition(context, TransitionEvent.CONTINUE_TO_UPLOAD)
+        updated = transition(context, TransitionEvent.CONTINUE_TO_UPLOAD)
+        if updated.state is FlowState.UPLOAD_WORKBOOK:
+            return replace(updated, validation_operation_id=uuid4().hex)
+        return updated
 
     def submit_workbook(
         self,
@@ -241,6 +248,11 @@ class ManagedPublicFlow:
     ) -> FlowContext:
         if context.state is FlowState.SERVICE_ERROR:
             context = transition(context, TransitionEvent.RETRY_UPLOAD)
+            context = replace(context, validation_operation_id=uuid4().hex)
+        elif not context.validation_operation_id:
+            # Migrate older browser state into a stable request token. Current
+            # flows create this token when the user enters the upload screen.
+            context = replace(context, validation_operation_id=uuid4().hex)
         context = transition(context, TransitionEvent.SUBMIT_WORKBOOK, filename=filename)
         if context.state is not FlowState.VALIDATING:
             return context
@@ -271,7 +283,11 @@ class ManagedPublicFlow:
                 template_filename=template_filename,
                 selected_checks=context.submission.selected_checks or DEFAULT_BASIC_CHECKS,
             )
-            job_id = self.validation.start(owner_id, request)
+            job_id = self.validation.start(
+                owner_id,
+                request,
+                operation_id=context.validation_operation_id,
+            )
         except BasicValidationInputError as exc:
             return transition(context, TransitionEvent.UPLOAD_REJECTED, error=str(exc))
         except BasicValidationBusyError as exc:
@@ -325,24 +341,33 @@ class ManagedPublicFlow:
             return replace(context, error="", validation_stage=poll.stage)
         if poll.error is not None:
             if poll.error.code == "cancelled":
-                return transition(context, TransitionEvent.CANCEL_VALIDATION)
+                updated = transition(context, TransitionEvent.CANCEL_VALIDATION)
+                if updated.state is FlowState.UPLOAD_WORKBOOK:
+                    return replace(updated, validation_operation_id=uuid4().hex)
+                return updated
             if poll.error.code == "input_error":
-                return transition(
+                updated = transition(
                     context,
                     TransitionEvent.UPLOAD_REJECTED,
                     error=poll.error.message,
                 )
-            return transition(
+                return replace(updated, validation_operation_id=uuid4().hex)
+            updated = transition(
                 context,
                 TransitionEvent.VALIDATION_FAILED,
                 error=poll.error.message
                 or "We could not check this workbook. Upload it again and try again.",
             )
+            return replace(updated, validation_operation_id=uuid4().hex)
         if poll.result is None:
-            return transition(context, TransitionEvent.VALIDATION_FAILED)
+            updated = transition(context, TransitionEvent.VALIDATION_FAILED)
+            return replace(updated, validation_operation_id=uuid4().hex)
         status = poll.result.status
         event = TransitionEvent.VALIDATION_SUCCEEDED if status == "passed" else TransitionEvent.VALIDATION_HAS_ISSUES
-        return transition(context, event)
+        return replace(
+            transition(context, event),
+            validation_operation_id=uuid4().hex,
+        )
 
     def cancel_validation(self, context: FlowContext, owner_id: str) -> FlowContext:
         """Cancel only this owner's active job, resolving completion races by polling."""
@@ -360,7 +385,10 @@ class ManagedPublicFlow:
                 _LOGGER.warning("Managed validation status poll failed (%s)", type(exc).__name__)
                 return replace(context, error=_POLL_RETRY_MESSAGE)
             return self._context_for_poll(context, poll)
-        return transition(context, TransitionEvent.CANCEL_VALIDATION)
+        updated = transition(context, TransitionEvent.CANCEL_VALIDATION)
+        if updated.state is FlowState.UPLOAD_WORKBOOK:
+            return replace(updated, validation_operation_id=uuid4().hex)
+        return updated
 
     def recover_unavailable_submission(self, context: FlowContext, owner_id: str) -> FlowContext:
         """Stop a validation and clear session state after its configured access is revoked."""

@@ -56,6 +56,8 @@ stateDiagram-v2
 | `NeedsChanges` | Validation completed and found workbook issues. | Submission, file, issue summary and report reference |
 | `ViewIssueDetails` | The user is viewing details for one issue category. | Results plus selected issue category and detail-page position if applicable |
 
+Each visit to `UploadWorkbook` carries a fresh opaque validation operation ID in the tab's flow context. Duplicate submissions from the same rendered state reuse that ID, so a repeated click or callback retry attaches to the accepted job instead of cancelling and replacing it. The application rotates the ID when a run reaches a terminal result or the user returns to upload for another attempt. Separate tabs keep separate flow contexts; a new request from another tab still follows the one-active-job-per-user replacement rule.
+
 ## Transitions
 
 | Current state | User or system event | Guard or result | Next state |

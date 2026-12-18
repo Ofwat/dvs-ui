@@ -334,6 +334,27 @@ class LocalBasicValidationJobTests(unittest.TestCase):
         self.assertFalse(context.processes[0].terminated)
         self.assertFalse(jobs.poll("browser:alice", first_id).complete)
 
+    def test_simultaneous_retries_with_same_operation_id_create_one_job(self):
+        start_gate = Event()
+        context = FakeProcessContext(start_gate=start_gate)
+        jobs = self.create_jobs(context)
+        request = BasicValidationRequest(None, None, None, None, ())
+        operation_id = "d" * 32
+        barrier = Barrier(16)
+
+        def retry_once():
+            barrier.wait(timeout=2)
+            return jobs.replace("browser:alice", request, operation_id=operation_id)
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            job_ids = list(pool.map(lambda _index: retry_once(), range(16)))
+
+        start_gate.set()
+        self.assertEqual(len(set(job_ids)), 1)
+        self.assertEqual(len(context.processes), 1)
+        self.wait_for_start(jobs, job_ids[0])
+        self.assertFalse(jobs.poll("browser:alice", job_ids[0]).complete)
+
     def test_replacement_is_serialized_for_simultaneous_same_owner_starts(self):
         jobs = self.create_jobs(FakeProcessContext())
         request = BasicValidationRequest(None, None, None, None, ())

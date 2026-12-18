@@ -467,17 +467,28 @@ class AdminManagementTests(unittest.TestCase):
         class Jobs:
             def __init__(self):
                 self.submissions = []
+                self.operations = {}
 
             def validate_request(self, request):
                 return None
+
+            def find_operation(self, owner_id, operation_id):
+                return self.operations.get((owner_id, operation_id))
 
             def submit(self, owner_id, request):
                 job_id = f"job-{len(self.submissions) + 1}"
                 self.submissions.append((owner_id, request, job_id))
                 return job_id
 
-            def replace(self, owner_id, request):
-                return self.submit(owner_id, request)
+            def replace(self, owner_id, request, operation_id=None):
+                if operation_id is not None:
+                    existing = self.find_operation(owner_id, operation_id)
+                    if existing is not None:
+                        return existing
+                job_id = self.submit(owner_id, request)
+                if operation_id is not None:
+                    self.operations[(owner_id, operation_id)] = job_id
+                return job_id
 
             def poll(self, owner_id, job_id):
                 item = next((item for item in self.submissions if item[2] == job_id), None)
