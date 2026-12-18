@@ -903,8 +903,14 @@ def validation_progress_message(stage: str) -> str:
 def validation_progress_detail(stage: str) -> str:
     """Give a short explanation of the current validation stage."""
     if stage == "running_checks":
-        return "Comparing sheets and formulas, and checking for errors."
-    return "Opening both workbooks and checking that they can be compared."
+        return (
+            "We’re comparing worksheet structure and formulas, then checking for "
+            "Excel errors and unexpected formulas. Large workbooks can take several minutes."
+        )
+    return (
+        "We’re checking that both files are valid workbooks and can be compared. "
+        "This can take several minutes for large files. The checks will start when this is done."
+    )
 
 
 def _duration_text(seconds: int) -> str:

@@ -42,10 +42,10 @@ from application.basic_validation_models import (
 from services.basic_validation import (
     _template_input_colours,
     MAX_CELLS_SCANNED,
-    MAX_IN_MEMORY_CELLS_PER_WORKBOOK,
+    _WorkbookProfile,
+    _inspect_workbook,
     _validation_config,
-    _should_use_in_memory_mode,
-    _workbook_scan_profile,
+    _validate_workbook_profiles,
     validate_basic_request,
     validate_basic_workbooks,
 )
@@ -449,37 +449,25 @@ class BasicValidationTests(unittest.TestCase):
             ["formula_difference", "sheet_structure", "formula_error", "unexpected_formula"],
         )
 
-    def test_dataprepkit_scan_limit_is_bounded_for_large_workbooks(self):
-        config = _validation_config(
-            {"formula_difference"}, [], read_only=True
-        )
-
+    def test_dataprepkit_scan_limit_is_bounded_and_read_only_mode_is_disabled(self):
+        config = _validation_config({"formula_difference"}, [])
         self.assertEqual(config["runtime"]["max_cells_scanned"], MAX_CELLS_SCANNED)
         self.assertEqual(MAX_CELLS_SCANNED, 1_000_000)
-        self.assertEqual(MAX_IN_MEMORY_CELLS_PER_WORKBOOK, 350_000)
-
-    def test_workbooks_between_memory_threshold_and_scan_limit_are_allowed_read_only(self):
-        with patch(
-            "services.basic_validation._workbook_scan_profile",
-            side_effect=[(MAX_CELLS_SCANNED, False), (1, False)],
-        ):
-            self.assertFalse(_should_use_in_memory_mode(b"candidate", b"template"))
+        self.assertFalse(config["runtime"]["read_only"])
 
     def test_large_candidate_or_template_is_rejected_before_check_engine_runs(self):
-        with patch(
-            "services.basic_validation._workbook_scan_profile",
-            side_effect=[(MAX_CELLS_SCANNED + 1, False), (1, False)],
-        ):
-            with self.assertRaises(BasicValidationInputError) as candidate_error:
-                _should_use_in_memory_mode(b"candidate", b"template")
+        with self.assertRaises(BasicValidationInputError) as candidate_error:
+            _validate_workbook_profiles(
+                _WorkbookProfile(("Sheet1",), MAX_CELLS_SCANNED + 1, False),
+                _WorkbookProfile(("Sheet1",), 1, False),
+            )
         self.assertEqual(candidate_error.exception.field, "candidate_upload")
 
-        with patch(
-            "services.basic_validation._workbook_scan_profile",
-            side_effect=[(1, False), (MAX_CELLS_SCANNED + 1, False)],
-        ):
-            with self.assertRaises(BasicValidationInputError) as template_error:
-                _should_use_in_memory_mode(b"candidate", b"template")
+        with self.assertRaises(BasicValidationInputError) as template_error:
+            _validate_workbook_profiles(
+                _WorkbookProfile(("Sheet1",), 1, False),
+                _WorkbookProfile(("Sheet1",), MAX_CELLS_SCANNED + 1, False),
+            )
         self.assertEqual(template_error.exception.field, "template_upload")
 
     def test_page_uses_shared_progress_region(self):
@@ -980,13 +968,6 @@ class BasicValidationTests(unittest.TestCase):
         template_bytes = base64.b64decode(encoded)
 
         self.assertEqual(_template_input_colours(template_bytes), ["#FFFF00"])
-        self.assertTrue(_should_use_in_memory_mode(template_bytes, template_bytes))
-
-    def test_small_workbooks_use_dataprepkit_in_memory_mode(self):
-        workbook = Workbook()
-        contents = base64.b64decode(_upload(workbook).partition(",")[2])
-
-        self.assertTrue(_should_use_in_memory_mode(contents, contents))
 
     def test_cell_budget_counts_populated_cells_across_all_sheets(self):
         workbook = Workbook()
@@ -995,18 +976,7 @@ class BasicValidationTests(unittest.TestCase):
         second_sheet["B2"] = "second"
         contents = base64.b64decode(_upload(workbook).partition(",")[2])
 
-        self.assertEqual(_workbook_scan_profile(contents)[0], 2)
-
-    def test_workbook_over_scan_limit_is_rejected_before_check_engine(self):
-        with patch(
-            "services.basic_validation._workbook_scan_profile",
-            side_effect=[
-                (MAX_CELLS_SCANNED + 1, False),
-                (1, False),
-            ],
-        ):
-            with self.assertRaises(BasicValidationInputError):
-                _should_use_in_memory_mode(b"candidate", b"template")
+        self.assertEqual(_inspect_workbook(contents).stored_cell_count, 2)
 
     def test_request_preflight_leaves_populated_cell_scan_to_the_worker(self):
         workbook = Workbook()
@@ -1025,8 +995,11 @@ class BasicValidationTests(unittest.TestCase):
             validate_basic_request(request)
 
             with patch(
-                "services.basic_validation._workbook_scan_profile",
-                side_effect=[(2, False), (2, False)],
+                "services.basic_validation._inspect_workbook",
+                side_effect=[
+                    _WorkbookProfile(("Sheet1",), 2, False),
+                    _WorkbookProfile(("Sheet1",), 2, False),
+                ],
             ):
                 with self.assertRaises(BasicValidationInputError) as error:
                     validate_basic_workbooks(request)

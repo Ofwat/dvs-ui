@@ -892,7 +892,8 @@ class PublicFlowTests(unittest.TestCase):
 
         self.assertEqual(page.children[0].className, "govuk-back-link")
         self.assertEqual(page.children[0].href, "/public-flow/upload-workbook")
-        self.assertIn("Opening both workbooks", str(page))
+        self.assertIn("valid workbooks and can be compared", str(page))
+        self.assertIn("several minutes for large files", str(page))
         self.assertIn("Estimated time: about", str(page))
 
     def test_checking_workbook_shows_retry_guidance_without_dropping_progress(self):

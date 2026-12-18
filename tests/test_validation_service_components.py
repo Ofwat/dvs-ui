@@ -40,6 +40,7 @@ from components.validation_service import (
     build_warning_button,
     build_warning_text,
     build_validation_progress_content,
+    validation_progress_detail,
     validation_progress_timing,
 )
 from components.component_preview import (
@@ -583,10 +584,17 @@ class ValidationServiceComponentTests(unittest.TestCase):
         )
         self.assertEqual(content[0].children, "Checking your workbooks")
         self.assertEqual(content[0]._type, "H1")
-        self.assertEqual(content[1].children, "Opening both workbooks and checking that they can be compared.")
+        self.assertIn("valid workbooks and can be compared", content[1].children)
+        self.assertIn("several minutes for large files", content[1].children)
+        self.assertIn("checks will start when this is done", content[1].children)
         self.assertIn("Time elapsed: 12 seconds", content[2].children)
         self.assertIn("Estimated time: about 45 seconds", content[2].children)
         self.assertEqual(content[2].id, "shared-progress-elapsed")
+
+        checking_detail = validation_progress_detail("running_checks")
+        self.assertIn("worksheet structure and formulas", checking_detail)
+        self.assertIn("Excel errors and unexpected formulas", checking_detail)
+        self.assertIn("Large workbooks can take several minutes", checking_detail)
 
     def test_validation_progress_timing_handles_long_runs_without_promising_a_deadline(self):
         text = validation_progress_timing(120, 60)

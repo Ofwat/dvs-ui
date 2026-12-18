@@ -36,10 +36,6 @@ MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
 MAX_PART_BYTES = 128 * 1024 * 1024
 MAX_WORKBOOK_XML_BYTES = 16 * 1024 * 1024
 MAX_PACKAGE_METADATA_BYTES = 16 * 1024 * 1024
-# DataPrepKit's read-only formula comparison reopens worksheets for individual
-# coordinates. Keep moderately sized workbooks in memory to avoid multiplying
-# that I/O cost across large worksheet ranges.
-MAX_IN_MEMORY_CELLS_PER_WORKBOOK = 350_000
 # Keep pathological but valid spreadsheets inside a predictable worker budget.
 MAX_CELLS_SCANNED = 1_000_000
 SPARSE_DIMENSION_MIN_AREA = 250_000
@@ -317,8 +313,6 @@ def _template_input_colours(template_bytes: bytes) -> list[str]:
 def _validation_config(
     selected_checks: set[str],
     input_colours: list[str],
-    *,
-    read_only: bool,
 ) -> dict[str, Any]:
     checks = [
         {
@@ -361,7 +355,7 @@ def _validation_config(
         "workbook_checks": [check for check in checks if check["rule_code"] in selected_checks],
         "runtime": {
             "max_cells_scanned": MAX_CELLS_SCANNED,
-            "read_only": read_only,
+            "read_only": False,
             "macro_policy": "reject",
             "missing_formula_cache_action": "not_run",
         },
@@ -386,48 +380,6 @@ def _shape_change_description(actual: dict[str, int], expected: dict[str, int]) 
         verb = "were" if count != 1 else "was"
         changes.append(f"{count} {label}{plural} {verb} {action}")
     return " and ".join(changes).capitalize() + "." if changes else "Worksheet dimensions differ."
-
-
-def _workbook_scan_profile(workbook_bytes: bytes) -> tuple[int, bool]:
-    """Return total stored cells and whether any sheet has an inflated sparse range."""
-    profile = _inspect_workbook(workbook_bytes)
-    return profile.stored_cell_count, profile.has_inflated_sparse_range
-
-
-def _should_use_in_memory_mode(candidate_bytes: bytes, template_bytes: bytes) -> bool:
-    """Choose DataPrepKit's in-memory workbook mode for manageable cell counts.
-
-    DataPrepKit's read-only formula comparison seeks cells by coordinate, which
-    repeatedly reparses worksheets. Keep moderate workbooks in memory and reserve
-    read-only mode for workbooks above the existing per-workbook cell limit.
-    """
-    profiles = _workbook_profiles_within_limits(candidate_bytes, template_bytes)
-    return all(
-        cell_count <= MAX_IN_MEMORY_CELLS_PER_WORKBOOK
-        for cell_count, _is_sparse in profiles
-    )
-
-
-def _workbook_profiles_within_limits(
-    candidate_bytes: bytes,
-    template_bytes: bytes,
-) -> tuple[tuple[int, bool], tuple[int, bool]]:
-    profiles = (
-        _workbook_scan_profile(candidate_bytes),
-        _workbook_scan_profile(template_bytes),
-    )
-    for profile, label, field in zip(
-        profiles,
-        ("final Excel workbook", "Excel template"),
-        ("candidate_upload", "template_upload"),
-    ):
-        if profile[0] > MAX_CELLS_SCANNED:
-            raise BasicValidationInputError(
-                f"The {label} contains too many populated cells to process safely. "
-                f"Each workbook must have no more than {MAX_CELLS_SCANNED:,} populated cells.",
-                field,
-            )
-    return profiles
 
 
 def _validate_workbook_profiles(
@@ -640,11 +592,7 @@ def validate_basic_workbooks(
     candidate_sheet_names = candidate_profile.sheet_names
     template_sheet_names = template_profile.sheet_names
     input_colours = list(template_profile.input_colours)
-    profiles = _validate_workbook_profiles(candidate_profile, template_profile)
-    use_in_memory_mode = all(
-        cell_count <= MAX_IN_MEMORY_CELLS_PER_WORKBOOK
-        for cell_count, _is_sparse in profiles
-    )
+    _validate_workbook_profiles(candidate_profile, template_profile)
 
     try:
         from dataprepkit.validation import load_validation_config, validate_excel
@@ -671,7 +619,6 @@ def validate_basic_workbooks(
             _validation_config(
                 selected,
                 input_colours,
-                read_only=not use_in_memory_mode,
             )
         )
         if progress_callback is not None:
