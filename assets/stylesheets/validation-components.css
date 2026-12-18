@@ -38,7 +38,7 @@
   overflow-x: auto;
 }
 
-.app-table-scroll:focus {
+.app-table-scroll:focus-visible {
   outline: 3px solid var(--govuk-focus-colour, #fd0);
   outline-offset: 0;
   box-shadow: inset 0 0 0 2px var(--govuk-input-border-colour, #0b0c0c);

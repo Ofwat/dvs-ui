@@ -282,7 +282,11 @@ function initialiseGovukFrontend() {
               !moduleElement.querySelector('input[type="radio"]')
             ) return;
             try {
-              const instance = new Module(moduleElement);
+              const moduleOptions = moduleName === "govuk-notification-banner" &&
+                moduleElement.dataset.disableAutoFocus === "true"
+                ? { disableAutoFocus: true }
+                : undefined;
+              const instance = new Module(moduleElement, moduleOptions);
               moduleInstances.set(moduleElement, instance);
               initialisedModules.add(moduleElement);
             } catch (error) {

@@ -546,6 +546,10 @@ class ValidationServiceComponentTests(unittest.TestCase):
         failure = build_notification_banner("Your workbook needs changes", "123 issues found.", kind="failure")
         self.assertIn("govuk-notification-banner--success", success.className)
         self.assertEqual(failure.className, "govuk-notification-banner")
+        for banner in (success, failure):
+            props = banner.to_plotly_json()["props"]
+            self.assertEqual(props["role"], "alert")
+            self.assertEqual(props["data-disable-auto-focus"], "true")
 
     def test_progress_uses_a_clamped_native_progress_value(self):
         component = build_progress_indicator("Checking workbook", value=120, maximum=100)

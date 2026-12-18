@@ -714,6 +714,8 @@ def build_notification_banner(title: str, message: str, *, kind: str = "success"
         **{
             "aria-labelledby": "notification-banner-title",
             "data-module": "govuk-notification-banner",
+            # Keep the live alert announcement without focusing a non-interactive banner.
+            "data-disable-auto-focus": "true",
         },
     )
 
