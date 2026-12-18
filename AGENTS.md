@@ -22,6 +22,7 @@
   - `detect-secrets scan`
 - Use zizmor's auditor persona so lower-confidence findings are visible; do not treat a clean default-persona scan as a complete workflow audit. If `zizmor` or `detect-secrets` is unavailable, use `uvx --from zizmor zizmor --persona auditor .github/workflows` and `uvx --from detect-secrets detect-secrets scan` when available. Do not add scanner dependencies or generated scanner environments to the repository.
 - Run the secrets scan against the working tree. Review newly reported candidates before committing. Do not suppress a candidate merely because it resembles a known false positive; confirm its source and purpose first.
+- GitHub Actions runs the same workflow audit and a `detect-secrets-hook` scan of all tracked files in `.github/workflows/security-checks.yml`. The committed `.secrets.baseline` records only the seven reviewed candidates below; CI must check against this baseline and must not regenerate it automatically.
 - Known `detect-secrets` false positives from the scan on 13 December 2026:
   - `assets/javascripts/govuk-frontend-6.5.1.min.mjs:1` and `examples/plotlydash-basic/assets/javascripts/govuk-frontend-5.14.0.min.js:1`: vendor GOV.UK Frontend bundles; the keyword detector matches the word `password` in minified library code.
   - `docker-compose.yml:8`: `DASH_SECRET_KEY` uses the documented `local-docker-only-change-me` development placeholder. Confirm deployments override it with a private value; never reuse the placeholder outside local development.
