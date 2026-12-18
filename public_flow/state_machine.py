@@ -46,6 +46,7 @@ class TransitionEvent(str, Enum):
     VALIDATION_FAILED = "validation_failed"
     RETRY_UPLOAD = "retry_upload"
     UPLOAD_CORRECTED_WORKBOOK = "upload_corrected_workbook"
+    SUBMISSION_ACCESS_REVOKED = "submission_access_revoked"
     RESET = "reset"
 
 
@@ -249,6 +250,15 @@ def transition(
     active_job_id: str | None = None,
 ) -> FlowContext:
     """Return a new context for an event, without performing side effects."""
+    if event is TransitionEvent.SUBMISSION_ACCESS_REVOKED:
+        return FlowContext(
+            state=FlowState.ENTER_SUBMISSION_ID,
+            error=(
+                "This submission is no longer available. Enter another submission ID "
+                "or contact the person who invited you."
+            ),
+        )
+
     if event is TransitionEvent.RESET:
         return FlowContext(state=FlowState.ENTER_SUBMISSION_ID)
 

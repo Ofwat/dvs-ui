@@ -589,6 +589,26 @@ class PublicFlowTests(unittest.TestCase):
         self.assertEqual(context.workbook_filename, "")
         self.assertEqual(self.jobs.cancelled_job_ids, ["job-123"])
 
+    def test_revoked_submission_access_resets_the_flow_and_discards_stale_context(self):
+        context = FlowContext(
+            state=FlowState.VALIDATING,
+            submission_id=SampleSubmissionRepository.SAMPLE.submission_id,
+            submission=SampleSubmissionRepository.SAMPLE,
+            workbook_filename="candidate.xlsx",
+            validation_job_id="active-job",
+            admin_test=True,
+        )
+
+        recovered = transition(context, TransitionEvent.SUBMISSION_ACCESS_REVOKED)
+
+        self.assertEqual(recovered.state, FlowState.ENTER_SUBMISSION_ID)
+        self.assertIsNone(recovered.submission)
+        self.assertEqual(recovered.submission_id, "")
+        self.assertEqual(recovered.workbook_filename, "")
+        self.assertEqual(recovered.validation_job_id, "")
+        self.assertIn("submission is no longer available", recovered.error)
+        self.assertEqual(FlowContext.from_dict(recovered.to_dict()), recovered)
+
     def test_uppercase_xlsx_extension_is_accepted(self):
         context = self.flow.submit_workbook(
             self._to_upload(), self.owner_id, "completed.XLSX", _upload(build_demo_template())

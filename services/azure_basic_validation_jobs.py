@@ -385,6 +385,11 @@ class AzureBasicValidationJobs(BasicValidationJobs):
                 "service_error", "We could not find this validation. Upload your workbooks and try again."
             ))
         stage = progress_stage if progress_stage in {CHECKING_WORKBOOKS, RUNNING_CHECKS} else CHECKING_WORKBOOKS
+        if status == "uploading":
+            # A concurrent tab can attach to this owner-scoped reservation while
+            # the first request is still writing the uploads to Blob Storage.
+            # It is active work, not a completed service failure.
+            return BasicValidationPoll(complete=False, stage=stage)
         if status in {"queued", "running"}:
             # Polling is also a recovery opportunity for a temporarily unavailable dispatcher.
             try:
@@ -406,7 +411,7 @@ class AzureBasicValidationJobs(BasicValidationJobs):
                 "UPDATE dbo.validation_jobs SET status='cancelled', error_code='cancelled', "
                 "error_message='Validation was cancelled. Upload your workbook again to start a new validation.', "
                 "updated_at=SYSUTCDATETIME(), expires_at=DATEADD(second,:ttl,SYSUTCDATETIME()) "
-                "WHERE job_id=:job AND owner_id=:owner AND status IN ('queued','running')"
+                "WHERE job_id=:job AND owner_id=:owner AND status IN ('uploading','queued','running')"
             ), {"job": job_id, "owner": owner_id, "ttl": _RESULT_TTL_SECONDS})
             if result.rowcount != 1:
                 return False

@@ -362,6 +362,17 @@ class ManagedPublicFlow:
             return self._context_for_poll(context, poll)
         return transition(context, TransitionEvent.CANCEL_VALIDATION)
 
+    def recover_unavailable_submission(self, context: FlowContext, owner_id: str) -> FlowContext:
+        """Stop a validation and clear session state after its configured access is revoked."""
+        if context.state in {FlowState.VALIDATING, FlowState.VALIDATION_BUSY} and context.validation_job_id:
+            stopped = self.cancel_validation(context, owner_id)
+            if stopped.state in {FlowState.VALIDATING, FlowState.VALIDATION_BUSY} and stopped.validation_job_id:
+                _LOGGER.warning(
+                    "Validation could not be stopped after submission access was revoked",
+                    extra={"job_id": context.validation_job_id},
+                )
+        return transition(context, TransitionEvent.SUBMISSION_ACCESS_REVOKED)
+
     def get_validation_result(self, owner_id: str, job_id: str) -> BasicValidationResult | None:
         """Read a completed, owner-scoped result through the validation API."""
         poll = self.validation.poll(owner_id, job_id)

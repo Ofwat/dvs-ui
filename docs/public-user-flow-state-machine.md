@@ -23,6 +23,8 @@ stateDiagram-v2
     UploadWorkbook --> SubmissionFound: Back
     UploadWorkbook --> UploadWorkbook: File missing or invalid
     UploadWorkbook --> Validating: Submit valid XLSX
+    Validating --> EnterSubmissionID: Company access is revoked
+    ValidationBusy --> EnterSubmissionID: Company access is revoked
     Validating --> ValidationBusy: Start is blocked by an existing job or service capacity
     ValidationBusy --> ValidationBusy: Follow an owner-scoped active job
     ValidationBusy --> ValidationBusy: Existing job ends; clear its ID and retain this upload for retry
@@ -72,6 +74,7 @@ stateDiagram-v2
 | `SubmissionFound` | Download template | Download succeeds or fails | Remain in `SubmissionFound` |
 | `UploadWorkbook` | Submit upload | No file, wrong file type, or other upload validation error | `UploadWorkbook` with an accessible error summary and field error |
 | `UploadWorkbook` | Submit upload | File is an accepted XLSX and submission is open | `Validating` |
+| `Validating` or `ValidationBusy` | Poll detects that the configured company or submission is no longer available to this user | Cancel the owner-scoped job, clear the stale submission and job context, and explain that the user must enter an available submission ID. Do not expose validation results after access is revoked. | `EnterSubmissionID` |
 | `Validating` | Validation API reports an owner-scoped job is still active or capacity is full | Retain the attempted upload and move to `ValidationBusy`; attach only to the owner's job when its ID is returned. | `ValidationBusy` |
 | `ValidationBusy` | Attached job is cancelled or completes | Clear the old job ID, keep this tab's upload in memory, and offer a retry. Never present the other run's result as this tab's result. | `ValidationBusy` (upload view) |
 | `ValidationBusy` | Service capacity becomes available | Start this tab's retained upload on retry. | `Validating` |

@@ -84,6 +84,44 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         except LookupError:
             abort(403)
 
+    def refresh_or_recover_active_validation(context: FlowContext) -> FlowContext | None:
+        """Refresh trusted config, or cancel and clear a job whose access was revoked."""
+        if (
+            context.state not in {FlowState.VALIDATING, FlowState.VALIDATION_BUSY}
+            or not context.validation_job_id
+        ):
+            return None
+        principal = current_principal()
+        if principal is None:
+            abort(401)
+        owner_id = owner_id_provider()
+        company_access = lambda submission_id, company_id, email: flow.can_access_configured_company(
+            owner_id, submission_id, company_id, email
+        )
+        available = can_access_context(context, principal, company_access)
+        if available:
+            try:
+                refreshed = flow.refresh_context_submission(
+                    context,
+                    owner_id,
+                    submitter_email=principal.email,
+                    administrator=principal.role == "admin",
+                )
+                return refreshed
+            except LookupError:
+                available = False
+        if available:
+            return context
+        unavailable = flow.recover_unavailable_submission(context, owner_id)
+        record_request_event(
+            "validation_access_revoked",
+            target_id="managed-validation",
+            target_type="job",
+            status="access_revoked",
+            correlation_id=context.validation_job_id,
+        )
+        return unavailable
+
     @app.server.get("/submission-files/<submission_id>/template")
     def download_submission_template(submission_id: str):
         principal = current_principal()
@@ -294,7 +332,13 @@ def register_public_flow_callbacks(app, flow: ManagedPublicFlow, owner_id_provid
         if not n_intervals:
             raise PreventUpdate
         context = FlowContext.from_dict(raw_context)
-        context = require_flow_access(context)
+        refreshed = refresh_or_recover_active_validation(context)
+        if refreshed is None:
+            context = require_flow_access(context)
+        else:
+            context = refreshed
+            if context.state is FlowState.ENTER_SUBMISSION_ID:
+                return path_for_context(context), context.to_dict()
         updated = flow.poll_validation(context, owner_id_provider())
         if updated == context:
             raise PreventUpdate

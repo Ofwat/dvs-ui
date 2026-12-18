@@ -22,6 +22,7 @@ from public_flow.application import ManagedPublicFlow, SampleSubmissionRepositor
 from public_flow.authorization import can_access_context, context_requires_admin
 from public_flow.dash_adapter import register_public_flow_callbacks
 from public_flow.state_machine import FlowContext, FlowState, Submission
+from public_flow.views import PUBLIC_FLOW_START_PATH
 from application.basic_validation import BasicValidationApplication
 from application.basic_validation_models import BasicValidationJobError, BasicValidationPoll
 from services.identity.models import Principal
@@ -382,6 +383,84 @@ class AdminManagementTests(unittest.TestCase):
             target_type="job",
             status="cancelled",
             correlation_id="job-id",
+        )
+
+    def test_poll_recovers_when_admin_removes_company_during_validation(self):
+        class Jobs:
+            def __init__(self):
+                self.cancelled = []
+                self.polled = []
+
+            def cancel(self, owner_id, job_id):
+                self.cancelled.append((owner_id, job_id))
+                return True
+
+            def poll(self, owner_id, job_id):
+                self.polled.append((owner_id, job_id))
+                return BasicValidationPoll(complete=False)
+
+        owner_id = "user:tenant:user-object"
+        email = "analyst@anglianwater.co.uk"
+        principal = Principal("tenant", "user-object", email, "Analyst", "Anglian Water", "user")
+        company = self.submission.companies[0]
+        jobs = Jobs()
+        public_flow = ManagedPublicFlow(
+            ConfiguredSubmissionRepository(self.repository),
+            ConfiguredTemplateRepository(self.repository),
+            BasicValidationApplication(jobs),
+        )
+        resolved = public_flow.find_submission(
+            FlowContext(state=FlowState.ENTER_SUBMISSION_ID),
+            owner_id,
+            self.submission.submission_id,
+            submitter_email=email,
+        )
+        context = FlowContext(
+            state=FlowState.VALIDATING,
+            submission_id=resolved.submission_id,
+            submission=resolved.submission,
+            workbook_filename="candidate.xlsx",
+            validation_job_id="active-job",
+        )
+        self.application.remove_company(
+            ADMIN, self.submission.submission_id, company.company_id, self.submission.version
+        )
+
+        server = Flask("revoked-managed-validation-access")
+        server.secret_key = "test-only-secret"
+        dash_app = Dash(__name__, server=server)
+        dash_app.layout = html.Div()
+        register_public_flow_callbacks(dash_app, public_flow, lambda: owner_id)
+        callback = None
+        for entry in dash_app.callback_map.values():
+            candidate = entry["callback"]
+            while hasattr(candidate, "__wrapped__"):
+                candidate = candidate.__wrapped__
+            if candidate.__name__ == "poll_public_workbook":
+                callback = candidate
+                break
+        self.assertIsNotNone(callback)
+
+        with patch("public_flow.dash_adapter.current_principal", return_value=principal), patch(
+            "public_flow.dash_adapter.record_request_event"
+        ) as record_event:
+            with server.test_request_context("/public-flow/checking-workbook"):
+                path, raw_recovered = callback(1, context.to_dict())
+
+        recovered = FlowContext.from_dict(raw_recovered)
+        self.assertEqual(path, PUBLIC_FLOW_START_PATH)
+        self.assertEqual(recovered.state, FlowState.ENTER_SUBMISSION_ID)
+        self.assertIsNone(recovered.submission)
+        self.assertEqual(recovered.validation_job_id, "")
+        self.assertIn("submission is no longer available", recovered.error)
+        self.assertEqual(jobs.cancelled, [(owner_id, "active-job")])
+        self.assertEqual(jobs.polled, [])
+        record_event.assert_called_once_with(
+            "validation_access_revoked",
+            target_id="managed-validation",
+            target_type="job",
+            status="access_revoked",
+            correlation_id="active-job",
         )
 
     def test_two_admins_testing_different_companies_get_separate_owners_and_templates(self):
